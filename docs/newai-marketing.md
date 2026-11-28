@@ -1,26 +1,38 @@
 # NewAI marketing website
 
-The public marketing site is live at `https://www.newai.xin`. Signup, login, and legal links use `https://app.newai.xin`. It is also available at `https://app.newai.xin/marketing`; preview locally at `http://localhost:3000/marketing`.
+The marketing host is `https://www.newai.xin`. Signup, login, and legal links use `https://app.newai.xin`. Preview the marketing homepage and pricing locally at `http://localhost:3000/marketing` and `http://localhost:3000/pricing`.
 
-Production deployment: `dpl_AjTemA7KdGUecUgGmozQWtYFwKJh`, built from commit `366fa99c` plus the selected reference-style marketing changes and actual CRM sample-data exports. Both the app and www aliases point to this deployment. Vercel reports an auto-renewing SSL certificate for www, and public HTTPS checks passed on 28 November 2026.
+The redesigned homepage and pricing page went live on 28 November 2026 on deployment `dpl_3WRBhZCepqhD2VQ1CqaVB2mFMK6y`, built from `85e3370c` and the marketing changes. The build was staged with automatic domain assignment disabled, then assigned to `www.newai.xin`. The app and legacy CRM domains still point to `dpl_GaX41Ds3P1WmnABzoZktaNxq7cVG`. The shared project's next automatic production promotion can reassign the marketing domain.
+
+The brand color update was published to `www.newai.xin` on deployment `dpl_3cHkvfVMA1uSiHZ5qeZd9Jd2i4dE` on 28 November 2026. The app domain stayed on its existing deployment.
+
+The previous marketing release was deployed as `dpl_AjTemA7KdGUecUgGmozQWtYFwKJh` from commit `366fa99c` plus the reference-style landing page and actual CRM sample-data exports. Public HTTPS checks passed on 28 November 2026.
 
 ## Content and design
 
-`components/marketing/marketing-site.tsx` exports the current design from `reference-marketing-site.tsx`. The user-supplied reference informed the white canvas, bold black sans-serif typography, black buttons, fine orbit lines, floating connection icons, violet illustration, and product card layouts. The NewAI logo and actual CRM interfaces remain the product identity. `marketing-data.ts` retains the 16 feature groups and FAQs; Beta labels and access-control explanations are preserved. There are no invented customer endorsements, testimonials, or usage statistics.
+`components/marketing/marketing-site.tsx` describes the sales journey from buyer inquiry to purchase order, with an interactive example workspace, a filterable feature directory, and integration availability. `marketing-data.ts` holds the feature copy and FAQs. The homepage and pricing page share navigation and footer components.
 
-The hero uses a compact, expandable actual-CRM tour. Additional email, workflow, and purchase-order previews use the same isolated sample-data exports. The three-step "How it works" section has keyboard-accessible tabs. The full feature directory retains category filters, and small-screen navigation and FAQs remain functional.
+Public pricing uses `lib/billing/plans.ts` and `lib/billing/features.ts` for monthly and annual CNY prices, package limits, and feature details. Plan links carry the selected plan and billing period into signup. Applying that selection at checkout requires the app-side preselection change, which is local.
 
-The product tour now displays the actual CRM interface, rendered from the production HomeWorkspace, EmailInboxWorkspace, FlowBuilder, PurchaseOrderRegister, WorkspaceSidebar, and WorkspacePageHeader components. `components/marketing/crm-demo-source.tsx` supplies synthetic companies, email messages, orders, team members, workflow steps, and an AI credit balance. It does not read a database or mailbox. The source route `/marketing/demo-source` is available only on localhost in development and returns not-found in production.
+The interactive hero workspace renders inline with sample data. Each view links to a full-size read-only export of the actual CRM interface. `components/marketing/crm-demo-source.tsx` supplies synthetic companies, email messages, orders, team members, workflow steps, and an AI credit balance for those exports. The source route `/marketing/demo-source` is available only on localhost in development.
 
-`components/marketing/crm-product-tour.tsx` switches between four static exports in `public/marketing/crm-demo/`. They retain the CRM's actual markup, fonts, styles, sidebar, and controls. The scaled desktop preview has keyboard-accessible tabs and a full-size link. Exports contain no scripts, navigable CRM links, or live form actions. Their iframe and HTTP Content Security Policy disable scripts and API connections; controls are read-only. Only sample data is published.
+The four static exports in `public/marketing/crm-demo/` retain the CRM’s actual markup, fonts, styles, sidebar, and controls. The exports contain sample data, and HTTP Content Security Policy disables scripts, API connections, and form submission.
 
 To regenerate after changing the real CRM, run the local development server, then `node --experimental-strip-types scripts/export-marketing-crm-demo.mjs`. The exporter downloads only local styles/fonts, resolves streamed markup without executing scripts, and applies the shared `formatCredits` helper to the fixture credit balance. It rejects non-local source servers and external resource URLs.
 
-Active page styles are scoped in `components/marketing/reference-marketing.module.css`, with CRM tour chrome in `crm-product-tour.module.css`. The page reuses the existing NewAI vector logo. `app/marketing/page.tsx` defines the title, description, canonical URL, and sharing metadata. The sharing image source and PNG in `public/marketing/` match the new black, white, and violet design.
+Homepage styles are scoped in `components/marketing/marketing.module.css`. `app/marketing/page.tsx` defines homepage metadata and the sharing image in `public/marketing/`.
+
+The homepage, pricing, shared navigation, preview, and sharing image use the original NewAI logo palette. The shared app tokens are navy `#0A2D53` and orange-red `#F43425`.
+
+Built-in ImageGen created the editorial photo saved at `public/marketing/wholesale-worktable.webp` using this brief.
+
+```text
+Use case: photorealistic-natural. Create a wide editorial photograph for NewAI's B2B CRM landing page, of a small wholesale supplier's working table as two people review a product sample and paperwork together. Show only naturally posed arms and hands at the edge, natural wooden table, open kraft sample box holding neatly packed neutral manufactured goods, a paper material swatch and order sheets with indistinct marks, warm daylight from one side. Composition deliberately calm, commercially usable, landscape about 3:2, slight elevated 3/4 view, warm oat and olive tones with soft moss green details, subtle film grain. Elegant and orderly but feels like real working sales operations. No legible text, no logos, no watermark, no computer screen or fake app UI.
+```
 
 ## Domain routing
 
-`proxy.ts` handles the exact `www.newai.xin` and `newai.xin` hosts before staff authentication or customer portal lookup. The www root rewrites to `/marketing`, while the apex redirects permanently to www. The public host serves its own robots file and sitemap. Account/legal paths redirect to the app; other non-asset paths return 404. Local and platform-host previews at `/marketing` bypass staff authentication only for that exact public page.
+`proxy.ts` handles the exact `www.newai.xin` and `newai.xin` hosts before staff authentication or customer portal lookup. The www root rewrites to `/marketing`, public `/pricing` rewrites to `/marketing/pricing`, and the apex redirects permanently to www. The public host serves its own robots file and sitemap. Account and legal paths redirect to the app. Local and platform-host previews bypass staff authentication for the marketing homepage and pricing page.
 
 Both domains are attached to the existing `filazoo-crm` Vercel project. Vercel reported external authoritative DNS at `dns9.hichina.com` and `dns10.hichina.com`. The following records were recommended by Vercel on 28 November 2026:
 
@@ -33,12 +45,6 @@ The www CNAME became active during deployment and Vercel now reports `misconfigu
 
 ## Verification
 
-- `npx tsc --noEmit --incremental false`
-- `npm run build`
-- `node --experimental-strip-types --test tests/marketing-routing.test.ts tests/marketing-crm-demo.test.ts tests/portal-domains.test.ts` — 18 passing checks.
-- React/DOM smoke checks exercised all product views, all feature filters, mobile navigation, FAQ disclosure, internal anchors, signup/login links, and Beta labels.
-- HTTP requests with the www Host header returned the marketing page, robots file, and sitemap; the apex returned a 308 redirect; an app API on the marketing host returned 404.
-
-The redesign was visually inspected in Chrome on desktop: the hero, violet product card section, workflow preview, and feature grid rendered successfully. The inspection exposed an initially hidden canvas layer in the workflow export; the exporter now resolves that initial measurement state for its fixed desktop viewport, and the sample workflow uses valid action settings. A regression check requires visible workflow nodes and rejects validation errors. Small-screen behavior, preview scaling, category filters, workflow steps, expandable demo, mobile navigation, FAQs, and internal links passed React/DOM smoke checks. Mobile screenshots were not inspected.
-
-The release checkout at `tmp/newai-marketing-release` contains the committed application base plus only the marketing-related changes. It excludes unrelated work in progress from the main checkout.
+- Run `npm run build` and the marketing, portal domain, and billing regression tests.
+- In a browser, check the four product views and full-size CRM export links, feature filters, FAQ disclosures, mobile navigation, and monthly and annual pricing.
+- On the public host, confirm homepage and pricing responses, sitemap entries, the apex redirect, and a 404 for staff routes.

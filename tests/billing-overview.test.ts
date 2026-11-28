@@ -68,6 +68,43 @@ test("only the workspace owner sees the credit checkout on the administrator usa
   }
 });
 
+test("public pricing can preselect a package and period for a new workspace only", async () => {
+  type Query = { new?: string; plan?: string; period?: string };
+  type PlanFormProps = { initialPlan?: plans.PlanId; initialPeriod?: plans.BillingPeriod; activePlan?: string; activePeriod?: plans.BillingPeriod };
+  let selected: PlanFormProps | undefined;
+  const { default: subscribe } = component("../app/subscribe/page.tsx", {
+    "next/link": { default: () => null },
+    "@/components/account-setup-progress": { AccountSetupProgress: () => null },
+    "@/components/ui/button": { buttonVariants: () => "" },
+    "@/lib/auth": { requireViewer: async () => ({ id: "owner" }), getWorkspaceViewer: async () => ({ workspaceId: "existing" }) },
+    "@/lib/data/workspaces": { listMyWorkspaces: async () => [{ id: "existing", ownerId: "owner" }] },
+    "@/lib/billing/data": { workspaceSubscription: async () => ({ activePlan: "starter", billingPeriod: "monthly", catalogVersion: 6, paidUntil: "2099-01-01T00:00:00Z" }) },
+    "@/lib/billing/alipay": { alipayReady: () => true },
+    "@/lib/billing/plans": plans,
+    "./plan-form": { PlanForm: (props: PlanFormProps) => { selected = props; return null; } },
+    "./legacy-plan-form": {},
+    "./existing-plan-form": {},
+    "./subscribe.css": {},
+  });
+  const renderSubscription = subscribe as (props: { searchParams: Promise<Query> }) => Promise<ReactNode>;
+  const render = async (query: Query) => renderToStaticMarkup(await renderSubscription({ searchParams: Promise.resolve(query) }));
+
+  await render({ new: "1", plan: "pro", period: "annual" });
+  assert.equal(selected?.initialPlan, "pro");
+  assert.equal(selected?.initialPeriod, "annual");
+  assert.equal(selected?.activePlan, undefined);
+
+  await render({ new: "1", plan: "team", period: "annual" });
+  assert.equal(selected?.initialPlan, undefined);
+  assert.equal(selected?.initialPeriod, undefined);
+
+  await render({ plan: "business", period: "annual" });
+  assert.equal(selected?.initialPlan, undefined);
+  assert.equal(selected?.initialPeriod, undefined);
+  assert.equal(selected?.activePlan, "starter");
+  assert.equal(selected?.activePeriod, "monthly");
+});
+
 test("credit availability ignores rounded legacy percentages and handles empty and low balances", () => {
   const renderSummary = CreditSummary as (props: { credits: credits.CreditBalance }) => ReactNode;
   const balance = { includedMicros: 72000000, topupMicros: 0, remainingMicros: 71999000, usedMicros: 1000, percent: 1, resetsAt: "2026-12-01T00:00:00Z" };

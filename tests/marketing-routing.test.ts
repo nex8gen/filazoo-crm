@@ -36,6 +36,29 @@ test("www renders public marketing without session or customer data reads", asyn
   assert.deepEqual(calls, { session: 0, portal: 0 });
 });
 
+test("pricing is public on marketing and platform hosts", async () => {
+  const { calls, proxy } = fixture();
+  for (const host of ["www.newai.xin", "localhost:3000", "app.newai.xin"]) {
+    const response = await proxy(request(host, "/pricing?utm_source=home"));
+    assert.equal(response.headers.get("x-middleware-request-x-newai-marketing"), "1");
+    const target = new URL(response.headers.get("x-middleware-rewrite")!);
+    assert.equal(target.pathname, "/marketing/pricing");
+    assert.equal(target.search, "?utm_source=home");
+    assert.equal(response.headers.get("x-robots-tag"), host === "www.newai.xin" ? null : "noindex, follow");
+  }
+  const duplicate = await proxy(request("www.newai.xin", "/marketing/pricing?utm_source=home"));
+  assert.equal(duplicate.status, 308);
+  assert.equal(duplicate.headers.get("location"), "https://www.newai.xin/pricing?utm_source=home");
+  const preview = await proxy(request("localhost:3000", "/marketing/pricing"));
+  assert.equal(preview.headers.get("x-middleware-request-x-newai-marketing"), "1");
+  assert.equal(preview.headers.get("x-robots-tag"), "noindex, follow");
+  assert.deepEqual(calls, { session: 0, portal: 0 });
+
+  const customer = await proxy(request("customer.example.com", "/pricing", { "x-newai-marketing": "1" }));
+  assert.equal(customer.status, 404);
+  assert.equal(calls.portal, 1);
+});
+
 test("apex canonicalizes to www and account links use the application origin", async () => {
   const { proxy } = fixture();
   const apex = await proxy(request("newai.xin", "/?utm_source=direct"));
@@ -52,9 +75,13 @@ test("marketing SEO routes work without authentication, unknown pages and APIs f
   const { calls, proxy } = fixture();
   const robots = await proxy(request("www.newai.xin", "/robots.txt"));
   assert.equal(robots.status, 200);
-  assert.match(await robots.text(), /Sitemap: https:\/\/www\.newai\.xin\/sitemap\.xml/);
+  const robotsText = await robots.text();
+  assert.match(robotsText, /Sitemap: https:\/\/www\.newai\.xin\/sitemap\.xml/);
+  assert.match(robotsText, /Allow: \/pricing\$/);
   const sitemap = await proxy(request("www.newai.xin", "/sitemap.xml"));
-  assert.match(await sitemap.text(), /<loc>https:\/\/www\.newai\.xin\/<\/loc>/);
+  const sitemapText = await sitemap.text();
+  assert.match(sitemapText, /<loc>https:\/\/www\.newai\.xin\/<\/loc>/);
+  assert.match(sitemapText, /<loc>https:\/\/www\.newai\.xin\/pricing<\/loc>/);
   for (const path of ["/companies", "/api/ai/assistant", "/marketing/private"]) {
     const response = await proxy(request("www.newai.xin", path));
     assert.equal(response.status, 404);

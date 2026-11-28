@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { plans, planPrice, type BillingPeriod } from "@/lib/billing/plans";
+import { plans, planPrice, type BillingPeriod, type PlanId } from "@/lib/billing/plans";
 import { formatCredits, MICROS_PER_CREDIT } from "@/lib/billing/credits";
 import { planFeatureGroups, type PlanFeature } from "@/lib/billing/features";
 import { ALIPAY_ICON_PATH } from "@/lib/payment-icons";
@@ -39,10 +39,10 @@ function FeatureAvailability({ feature }: { feature: PlanFeature }) {
   }
 }
 
-export function PlanForm({ workspaceId, activePlan, activePeriod = "monthly", enabled }: { workspaceId?: string; activePlan?: string; activePeriod?: BillingPeriod; enabled: boolean }) {
+export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, initialPeriod, enabled }: { workspaceId?: string; activePlan?: string; activePeriod?: BillingPeriod; initialPlan?: PlanId; initialPeriod?: BillingPeriod; enabled: boolean }) {
   const [state, action, pending] = useActionState(startCheckout, {});
-  const [selectedPlan, setSelectedPlan] = useState(activePlan || "starter");
-  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>(activePeriod);
+  const [selectedPlan, setSelectedPlan] = useState(activePlan || initialPlan || "starter");
+  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>(activePeriod ?? initialPeriod ?? "monthly");
   const [discountCode, setDiscountCode] = useState("");
   const [appliedCode, setAppliedCode] = useState("");
   const [discountError, setDiscountError] = useState("");

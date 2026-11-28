@@ -13,7 +13,7 @@ export const planFeatureGroups: PlanFeatureGroup[] = [
   { id: "customers", title: "Customer management", features: [
     { id: "profiles", label: "Company and contact profiles" },
     { id: "segments", label: "Customer segments and tags" },
-    { id: "pipeline", label: "Sales pipeline and lead ownership" },
+    { id: "pipeline", label: "Lead assignment and account ownership" },
     { id: "activity", label: "Customer notes and activity history" },
   ] },
   { id: "email", title: "Email and marketing", features: [

@@ -48,6 +48,9 @@ function notification(changes: Record<string, string> = {}) {
 
 test("signup and auth callbacks retain billing destinations while invitations retain team access", () => {
   assert.equal(signupDestination(undefined), "/subscribe");
+  const publicPlan = "/subscribe?new=1&plan=pro&period=annual";
+  assert.equal(signupDestination(publicPlan), publicPlan);
+  assert.equal(loginDestination(publicPlan), publicPlan);
   assert.equal(loginDestination("/subscribe?workspace=abc"), "/subscribe?workspace=abc");
   assert.equal(loginDestination("//attacker.test"), "/");
   assert.equal(signupDestination("/join/team"), "/join/team");

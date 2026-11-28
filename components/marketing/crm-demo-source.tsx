@@ -38,7 +38,7 @@ const flow: AutomationFlow = { id: "demo-flow", name: "New inquiry follow-up", t
 export function CrmDemoSource({ view }: { view: string }) {
   const path = view === "orders" ? "/purchase-orders" : view === "home" ? "/" : `/${view}`;
   const canvas = view === "email" || view === "workflow";
-  return <div id="marketing-crm-demo" data-workspace-shell data-email-workspace={view === "email" || undefined} style={{ "--workspace-sidebar-width": "14.75rem" } as React.CSSProperties} className="h-dvh overflow-hidden text-foreground">
+  return <div id="marketing-crm-demo" data-workspace-shell data-email-workspace={view === "email" || undefined} className="h-dvh overflow-hidden text-foreground">
     <WorkspaceSidebar pathname={path} expanded onToggle={() => {}} onSearch={() => {}} userMenu={<span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-medium text-primary">JL</span>} />
     <div data-home={view === "home" || undefined} className="workspace-page ml-[var(--workspace-sidebar-width)] flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background">
       <WorkspacePageHeader pathname={path} />

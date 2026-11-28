@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { WorkspaceAiLaunchRequest } from "@/components/workspace-ai-assistant";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSelectedLayoutSegment, useSelectedLayoutSegments } from "next/navigation";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Gauge, Menu, Search } from "lucide-react";
 import { navigation } from "@/lib/navigation";
 import { Button } from "@/components/ui/button";
@@ -120,7 +120,7 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
   const AiContainer = isHome ? "main" : "aside";
 
   return (
-    <div data-workspace-shell data-email-workspace={pathname === "/email" || undefined} data-settings={isSettings || undefined} style={{ "--workspace-sidebar-width": effectiveSidebarExpanded ? "14.75rem" : "3.5rem" } as CSSProperties} className="h-dvh overflow-hidden text-foreground">
+    <div data-workspace-shell data-email-workspace={pathname === "/email" || undefined} data-settings={isSettings || undefined} className="h-dvh overflow-hidden text-foreground">
       <a href={pageAiOpen ? "#workspace-ai-content" : "#workspace-content"} className="sr-only fixed left-4 top-2 z-[100] rounded-md bg-primary px-4 py-2 text-primary-foreground focus:not-sr-only">Skip to content</a>
       <Button ref={navigationTriggerRef} aria-label="Open navigation" aria-expanded={mobileOpen} variant="outline" size="icon" className="fixed bottom-4 left-4 z-50 rounded-full bg-background shadow-md lg:hidden" onClick={() => setMobileOpen(true)}><Menu /></Button>
 

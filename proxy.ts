@@ -7,6 +7,8 @@ import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN } from "@/lib/m
 
 export async function proxy(request: NextRequest) {
   const hostname = portalRequestHost(request.headers.get("host") || request.nextUrl.host);
+  const pricing = /^\/pricing\/?$/.test(request.nextUrl.pathname);
+  const pricingPreview = /^\/marketing\/pricing\/?$/.test(request.nextUrl.pathname);
   const demoAsset = /^\/marketing\/crm-demo\/(?:home|email|workflow|orders)\.html$/.test(request.nextUrl.pathname)
     || /^\/marketing\/crm-demo\/assets\/[a-zA-Z0-9_.-]+\.(?:css|woff2?|ttf|otf|png|svg)$/.test(request.nextUrl.pathname);
   if ((isMarketingHost(hostname) || isPlatformHost(hostname)) && demoAsset) {
@@ -20,12 +22,13 @@ export async function proxy(request: NextRequest) {
   // The public brand site never reads staff sessions or customer records.
   if (isMarketingHost(hostname)) {
     if (hostname === "newai.xin") return NextResponse.redirect(new URL(request.nextUrl.pathname + request.nextUrl.search, MARKETING_ORIGIN), 308);
-    if (request.nextUrl.pathname === "/robots.txt") return new NextResponse(`User-agent: *\nAllow: /$\nDisallow: /marketing\nSitemap: ${MARKETING_ORIGIN}/sitemap.xml\n`, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
-    if (request.nextUrl.pathname === "/sitemap.xml") return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${MARKETING_ORIGIN}/</loc></url></urlset>`, { headers: { "Content-Type": "application/xml; charset=utf-8" } });
+    if (request.nextUrl.pathname === "/robots.txt") return new NextResponse(`User-agent: *\nAllow: /$\nAllow: /pricing$\nDisallow: /marketing\nSitemap: ${MARKETING_ORIGIN}/sitemap.xml\n`, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    if (request.nextUrl.pathname === "/sitemap.xml") return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${MARKETING_ORIGIN}/</loc></url><url><loc>${MARKETING_ORIGIN}/pricing</loc></url></urlset>`, { headers: { "Content-Type": "application/xml; charset=utf-8" } });
     if (request.nextUrl.pathname === "/marketing" || request.nextUrl.pathname === "/marketing/") return NextResponse.redirect(new URL("/" + request.nextUrl.search, MARKETING_ORIGIN), 308);
-    if (request.nextUrl.pathname === "/") {
+    if (pricingPreview) return NextResponse.redirect(new URL("/pricing" + request.nextUrl.search, MARKETING_ORIGIN), 308);
+    if (request.nextUrl.pathname === "/" || pricing) {
       const url = request.nextUrl.clone();
-      url.pathname = "/marketing";
+      url.pathname = pricing ? "/marketing/pricing" : "/marketing";
       const requestHeaders = new Headers(request.headers);
       requestHeaders.set("x-newai-marketing", "1");
       return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
@@ -35,9 +38,15 @@ export async function proxy(request: NextRequest) {
     }
     return new NextResponse("Page not found.", { status: 404, headers: { "X-Robots-Tag": "noindex", "Content-Type": "text/plain; charset=utf-8" } });
   }
-  if (isPlatformHost(hostname) && (request.nextUrl.pathname === "/marketing" || request.nextUrl.pathname === "/marketing/")) {
+  if (isPlatformHost(hostname) && (pricing || pricingPreview || request.nextUrl.pathname === "/marketing" || request.nextUrl.pathname === "/marketing/")) {
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set("x-newai-marketing", "1");
+    if (pricing) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/marketing/pricing";
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders }, headers: { "X-Robots-Tag": "noindex, follow" } });
+    }
+    if (pricingPreview) return NextResponse.next({ request: { headers: requestHeaders }, headers: { "X-Robots-Tag": "noindex, follow" } });
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
   request.headers.delete("x-newai-marketing");

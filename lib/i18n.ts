@@ -30,6 +30,9 @@ import { zhCNBilling } from "./i18n-billing.ts";
 import { zhCNCredits } from "./i18n-credits.ts";
 import { zhCNAlipayAuth } from "./i18n-alipay-auth.ts";
 import { zhCNAccountSecurity } from "./i18n-account-security.ts";
+import { zhCNMarketing } from "./i18n-marketing.ts";
+import { zhCNMarketingPreview } from "./i18n-marketing-preview.ts";
+import { zhCNMarketingPricing } from "./i18n-marketing-pricing.ts";
 
 import type { AppLanguage } from "./app-language.ts";
 export type { AppLanguage } from "./app-language.ts";
@@ -38,6 +41,9 @@ export { LANGUAGE_STORAGE_KEY } from "./app-language.ts";
 // Product terminology is centralized so sales, catalog, mailbox, and
 // automation screens use consistent professional Chinese wording.
 const zhCN: Record<string, string> = {
+  ...zhCNMarketing,
+  ...zhCNMarketingPreview,
+  ...zhCNMarketingPricing,
   ...zhCNWorkspaceSettings,
   ...zhCNAccountSecurity,
   ...zhCNCredits,
