@@ -124,12 +124,14 @@ export function SetupWizard({ workspaceName, canInvite, canAddCustomer }: { work
             </div> : null}
             <label className={styles.field}>Email history<select name="historyLimit" value={draft.historyLimit} onChange={event => update("historyLimit", event.target.value)}>{[50, 500, 1000, 5000].map(limit => <option key={limit} value={limit}>Latest {limit.toLocaleString("en-US")} emails per folder</option>)}</select><span className={styles.hint}>Imports Inbox and Sent. New messages keep syncing automatically.</span></label>
           </> : <>
-            <Field label="Company name" name="name" draft={draft} update={update} required minLength={2} maxLength={160} autoComplete="organization" placeholder="Acme Industries" />
+            <div className={styles.grid}>
+              <Field label="Company name" name="name" draft={draft} update={update} required maxLength={160} autoComplete="organization" placeholder="Acme Industries" />
+              <Field label="Business email" name="contactEmail" type="email" draft={draft} update={update} required maxLength={320} autoComplete="email" placeholder="alex@company.com" />
+            </div>
             <Field label="Website (optional)" name="website" draft={draft} update={update} maxLength={500} autoComplete="url" placeholder="example.com" />
-            <div className={styles.grid}><Field label="Country" name="country" draft={draft} update={update} required minLength={2} maxLength={100} autoComplete="country-name" placeholder="e.g. China" /><Field label="City (optional)" name="city" draft={draft} update={update} maxLength={100} autoComplete="address-level2" /></div>
-            <Field label="Customer segment" name="segment" draft={draft} update={update} required minLength={2} maxLength={120} placeholder="e.g. Wholesale" />
-            <div className={styles.grid}><Field label="Contact name (optional)" name="contactName" draft={draft} update={update} maxLength={120} autoComplete="name" /><Field label={draft.contactName?.trim() ? "Contact email" : "Contact email (optional)"} name="contactEmail" type="email" draft={draft} update={update} required={Boolean(draft.contactName?.trim())} maxLength={320} autoComplete="email" /></div>
-            <input type="hidden" name="contactRole" value="" />
+            <div className={styles.grid}><Field label="Country (optional)" name="country" draft={draft} update={update} maxLength={100} autoComplete="country-name" placeholder="e.g. China" /><Field label="City (optional)" name="city" draft={draft} update={update} maxLength={100} autoComplete="address-level2" /></div>
+            <Field label="Customer segment (optional)" name="segment" draft={draft} update={update} maxLength={120} placeholder="e.g. Wholesale" />
+            <Field label="Contact name (optional)" name="contactName" draft={draft} update={update} maxLength={120} autoComplete="name" />
           </>}
         </fieldset>
         {result?.error ? <p role="alert" className={styles.error}>{result.error}</p> : null}

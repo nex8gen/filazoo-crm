@@ -95,9 +95,9 @@ test("inline setup creates an invitation, connects email, creates a customer and
     assert.equal(ui.host.querySelector<HTMLInputElement>('[name="password"]')!.value, "");
     assert.equal(ui.host.querySelector('fieldset')!.disabled, true);
     await ui.click("Next");
+    assert.deepEqual([...ui.host.querySelectorAll<HTMLInputElement>("input[required]")].map(input => input.name), ["name", "contactEmail"]);
     await ui.edit("name", "Acme Industries");
-    await ui.edit("country", "China");
-    await ui.edit("segment", "Wholesale");
+    await ui.edit("contactEmail", "alex@company.com");
     await ui.submit();
     assert.equal(ui.title(), "You're ready to go");
     assert.deepEqual(ui.calls.map(call => call.operation), ["invite", "gmail", "customer"]);
@@ -105,7 +105,9 @@ test("inline setup creates an invitation, connects email, creates a customer and
     assert.equal(ui.calls[1].values.mailboxScope, "personal");
     assert.deepEqual(JSON.parse(String(ui.calls[1].values.syncPreferences)), { historyLimit: 500, historyFolders: "inbox_sent", historyPaused: false });
     assert.equal(ui.calls[2].values.name, "Acme Industries");
-    assert.equal(ui.calls[2].values.contactRole, "");
+    assert.equal(ui.calls[2].values.contactEmail, "alex@company.com");
+    assert.equal(ui.calls[2].values.country, "");
+    assert.equal(ui.calls[2].values.segment, "");
     await ui.click("Back");
     await ui.click("Next");
     assert.equal(ui.calls.length, 3);

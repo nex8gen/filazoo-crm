@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { plans, planPrice, type BillingPeriod, type PlanId } from "@/lib/billing/plans";
 import { formatCredits, MICROS_PER_CREDIT } from "@/lib/billing/credits";
-import { planFeatureGroups, type PlanFeature } from "@/lib/billing/features";
+import { planFeatureGroups, planIncludesFeature, type PlanFeature } from "@/lib/billing/features";
 import { ALIPAY_ICON_PATH } from "@/lib/payment-icons";
 import { startCheckout } from "./actions";
 import { applySubscriptionDiscount } from "./discount-actions";
@@ -24,13 +24,16 @@ const comparisonGroups: { title: string; rows: { label: string; value: (plan: ty
     { label: "Customer companies", value: plan => number(plan.companies) },
     { label: "Products", value: plan => number(plan.products) },
     { label: "Connected mailboxes", value: plan => number(plan.mailboxes) },
-    { label: "Saved workflows", value: plan => number(plan.flows) },
-    { label: "Workflow emails / month", value: plan => number(plan.workflowEmails) },
+    { label: "Saved workflows", value: plan => planIncludesFeature(plan.id, "workflow") ? number(plan.flows) : "Unavailable" },
+    { label: "Workflow emails / month", value: plan => planIncludesFeature(plan.id, "workflow") ? number(plan.workflowEmails) : "Unavailable" },
     { label: "Document storage", value: plan => `${plan.documentBytes / 1e9} GB` },
   ] },
 ];
 
-function FeatureAvailability({ feature }: { feature: PlanFeature }) {
+function FeatureAvailability({ feature, plan }: { feature: PlanFeature; plan: PlanId }) {
+  if (feature.workspaceFeature && !planIncludesFeature(plan, feature.workspaceFeature)) {
+    return <span className="subscription-feature-status subscription-feature-limited">Unavailable</span>;
+  }
   switch (feature.availability) {
     case "credits": return <span className="subscription-feature-status"><AiIcon className="size-[14px]" aria-hidden="true" /><span>Uses AI credits</span></span>;
     case "connection": return <span className="subscription-feature-status">Account required</span>;
@@ -90,8 +93,10 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
           <><strong>{number(plan.companies)}</strong> customer companies</>,
           <><strong>{number(plan.products)}</strong> products</>,
           <><strong>{plan.mailboxes}</strong> connected {plan.mailboxes === 1 ? "mailbox" : "mailboxes"}</>,
-          <><strong>{plan.flows}</strong> saved workflows</>,
-          <><strong>{number(plan.workflowEmails)}</strong> workflow emails / month</>,
+          ...(planIncludesFeature(plan.id, "workflow") ? [
+            <><strong>{plan.flows}</strong> saved workflows</>,
+            <><strong>{number(plan.workflowEmails)}</strong> workflow emails / month</>,
+          ] : []),
           <><strong>{plan.documentBytes / 1e9} GB</strong> document storage</>,
         ];
         return <label key={plan.id} className="subscription-plan-option"><Card className="subscription-plan-card" data-plan={plan.id} data-selected={checked} data-disabled={disabled}>
@@ -107,7 +112,7 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
         </Card></label>;
       })}</div>
     </fieldset>
-    <div className="subscription-everything"><CircleCheck size={19} aria-hidden="true" /><p><strong>The whole toolkit, on every plan.</strong> CRM, email, products, quotations, invoices, tasks, workflows, reporting, and AI.</p></div>
+    <div className="subscription-everything"><CircleCheck size={19} aria-hidden="true" /><p>Pro and Business include marketing campaigns, the website builder, and workflows.</p></div>
     <section className="subscription-comparison" aria-labelledby="subscription-comparison-title">
       <div className="subscription-comparison-heading">
         <h2 id="subscription-comparison-title">Find the right plan for you</h2>
@@ -152,7 +157,7 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
             <TableBody id={`feature-details-${group.id}`} hidden={!expandedFeatures[group.id]} aria-labelledby={`feature-heading-${group.id}`}>
               {group.features.map(feature => <TableRow key={feature.id} data-feature={feature.id}>
                 <TableHead scope="row"><span className="subscription-feature-label">{feature.label}{feature.beta ? <span className="subscription-feature-beta">Beta</span> : null}</span>{feature.note ? <span className="subscription-feature-note">{feature.note}</span> : null}</TableHead>
-                {plans.map(plan => <TableCell key={plan.id} data-plan={plan.id} data-selected={selectedPlan === plan.id}><FeatureAvailability feature={feature} /></TableCell>)}
+                {plans.map(plan => <TableCell key={plan.id} data-plan={plan.id} data-selected={selectedPlan === plan.id}><FeatureAvailability feature={feature} plan={plan.id} /></TableCell>)}
               </TableRow>)}
             </TableBody>
           </Fragment>)}

@@ -20,9 +20,9 @@ import { buildRecordPresentation, type RecordEvidence } from "@/lib/ai/record-pr
 import type { CrmRead } from "@/lib/ai/crm-tools";
 import { startChatSession } from "@/lib/ai/chat-session";
 import { HistoryError } from "@/lib/ai/chat-history-server";
-import { savedPageContext } from "@/lib/ai/chat-history";
+import { savedPageContext, type AssistantClarification } from "@/lib/ai/chat-history";
 import { invoiceReadinessQuestion } from "@/lib/ai/invoice-readiness";
-import { isInvoiceCreationRequest } from "@/lib/ai/assistant-intent";
+import { isCustomerCreationRequest, isInvoiceCreationRequest } from "@/lib/ai/assistant-intent";
 import type { WorkspaceAction } from "@/lib/ai/workspace-assistant";
 import { workspaceSessionUnavailableResponse } from "@/lib/workspace-session-response";
 import type { CustomerInsightContext } from "@/lib/ai/customer-intelligence-records";
@@ -76,6 +76,7 @@ async function assistantResponse(request: Request, report: (progress: ResearchPr
     parsed.data.pageText = "";
     if (parsed.data.pageContext) { delete parsed.data.pageContext.flowDraft; delete parsed.data.pageContext.flowUnsaved; delete parsed.data.pageContext.flowAnalytics; }
   }
+  const customerCreationInChat = parsed.data.mode === "analyze" && isCustomerCreationRequest(parsed.data.messages.at(-1)!.content);
   const gatewayToken = resolveGatewayToken(process.env);
   if (!gatewayToken) {
     return Response.json({ error: "AI assistance is not configured. Ask your administrator to connect an AI provider." }, { status: 503, headers: responseHeaders });
@@ -89,8 +90,33 @@ async function assistantResponse(request: Request, report: (progress: ResearchPr
       parsed.data.completedActionIds = session.completedActionIds;
     }
   } catch (error) { return Response.json({ error: error instanceof HistoryError ? error.message : "Unable to open saved conversation." }, { status: error instanceof HistoryError ? error.status : 503, headers: responseHeaders }); }
+  if (customerCreationInChat) {
+    let reason = viewer.role === "viewer" ? "Your workspace role has read-only access to customer records." : undefined;
+    if (!reason) {
+      try {
+        aiActionApproval(policy, { type: "create_company" }, "ask");
+      } catch (error) {
+        reason = error instanceof AiPolicyError ? error.message : "Unable to verify AI access.";
+      }
+    }
+    const output = translateUiText(reason ?? "I can prepare this customer for review in Agent. Select Prepare in Agent to continue.", parsed.data.language);
+    const payload = { output, actions: [], ...(reason ? { agentHandoffBlocked: true } : {}) };
+    try {
+      return Response.json(session ? await session.complete(payload) : payload, { headers: responseHeaders });
+    } catch (error) {
+      return Response.json({ error: error instanceof HistoryError ? error.message : "Unable to save the assistant reply." }, { status: error instanceof HistoryError ? error.status : 503, headers: responseHeaders });
+    } finally { await session?.flush(); }
+  }
   const responseViewer = viewer, responsePolicy = policy, responseInput = parsed.data;
-  async function reply(payload: { output: string; [key: string]: unknown }) {
+  async function reply(payload: { output: string; clarification?: AssistantClarification; [key: string]: unknown }) {
+    if (payload.clarification) {
+      let question = translateUiText(payload.clarification.question, responseInput.language);
+      if (restricted) {
+        const reminder = responseInput.language === "zh-CN" ? "请在回答中一并写上您的原始请求。" : "Include your original request in your answer.";
+        question = `${question.slice(0, 1800 - reminder.length - 1).trimEnd()}\n${reminder}`;
+      }
+      payload = { ...payload, output: question, clarification: { question } };
+    }
     if (responsePolicy.data.customers && responsePolicy.data.emails && !payload.clarification && !payload.salesReview) {
       try {
         const { loadConversationPresentation } = await import("@/lib/ai/customer-email-history");
@@ -216,14 +242,14 @@ async function assistantResponse(request: Request, report: (progress: ResearchPr
       const question = parsed.data.language === "zh-CN"
         ? fields?.name ? `我可以为 ${fields.name} 准备发票草稿。请告诉我要包含哪些产品、颜色或规格，以及各自的数量。如果要根据已保存的采购订单开票，请提供订单编号。` : "您要为哪位客户创建发票草稿？请提供公司名称或业务邮箱，以及需要的产品、颜色和数量。"
         : fields?.name ? `I'll prepare a draft invoice for ${fields.name}. Which products, colors or variants, and quantities should I include? If you want to use a saved purchase order, tell me its reference.` : "Which customer should I create the draft invoice for? Please give their company name or business email, along with the products, colors and quantities to include.";
-      return await reply({ output: translateUiText(question, parsed.data.language), clarification: { question }, actions: [] });
+      return await reply({ output: question, clarification: { question }, actions: [] });
     }
     const researchTarget = parsed.data.webSearch ? companyResearchForRequest({ messages: parsed.data.messages,
       currentCompany: fields?.name ? { id: serverData?.currentCompanyId ?? undefined, fields: { name: fields.name, website: fields.website, email: fields.contactEmail, contact: fields.contactName, country: fields.country, city: fields.city } } : undefined,
       choices: serverData?.customerChoices,
     }) : undefined;
     if (parsed.data.webSearch && !researchTarget) options.prompt += "\n\nNo public web research was performed for this turn. Continue the latest user request using verified CRM lookups where relevant or general knowledge for general questions. Do not claim to have searched the web. Web search being enabled does not require a company identity; do not ask for a company for an unrelated product or workspace question.";
-    if (researchTarget?.question) return await reply({ output: translateUiText(researchTarget.question, parsed.data.language), clarification: { question: translateUiText(researchTarget.question, parsed.data.language) }, actions: [] });
+    if (researchTarget?.question) return await reply({ output: researchTarget.question, clarification: { question: researchTarget.question }, actions: [] });
     const research = parsed.data.webSearch && researchTarget?.identity ? await researchCustomer({ usageUserId: viewer.id,
       identity: researchTarget.identity,
       questions: parsed.data.messages.filter((message) => message.role === "user").map((message) => message.content),
@@ -273,7 +299,7 @@ async function assistantResponse(request: Request, report: (progress: ResearchPr
           // or proposal from that response has run; never salvage its actions.
           if (protocolRepairs++ === 0) {
             escalateModel = true;
-            options.prompt += agentMode ? "\n\nSERVER_PROTOCOL_CORRECTION: Your previous response could not be parsed. Nothing from it was executed or saved. Continue the original user task. Choose ONE response: a focused FILAZOO_QUESTION_JSON question if required details are missing; exactly one lookup marker with valid JSON if saved records can resolve it; or a plain summary and a valid action array if all required details are known. Never combine protocols. Do not claim the previous response succeeded." : "\n\nSERVER_PROTOCOL_CORRECTION: Return either a plain answer or one valid read-only CRM/email lookup. Do not combine protocols or emit mutation actions. The previous response was not executed.";
+            options.prompt += agentMode ? "\n\nSERVER_PROTOCOL_CORRECTION: Your previous response could not be parsed. Nothing from it was executed or saved. Continue the original user task. Choose ONE response: a focused FILAZOO_QUESTION_JSON question if required details are missing; exactly one lookup marker with valid JSON if saved records can resolve it; or a plain summary and a valid action array if all required details are known. Never combine protocols. Do not claim the previous response succeeded." : "\n\nSERVER_PROTOCOL_CORRECTION: Return a plain answer, one valid read-only CRM/email lookup, or one FILAZOO_QUESTION_JSON question if the user needs to clarify. Do not combine protocols or emit mutation actions. The previous response was not executed.";
             output = await generate();
             continue;
           }
@@ -291,7 +317,11 @@ async function assistantResponse(request: Request, report: (progress: ResearchPr
             output = await generate();
             continue;
           }
-          return await reply({ output: translateUiText(answerOnly ? "I could not verify that detail. Which part of the saved draft would you like me to check? No changes were prepared." : skippedInvoiceWork ? "I could not resolve the invoice request. No actions were prepared. Please try again with the customer's full name or business email." : candidate.output, parsed.data.language), actions: [] });
+          if (answerOnly) {
+            const question = parsed.data.language === "zh-CN" ? "您想让我核对已保存草稿的哪一部分？" : "Which part of the saved draft would you like me to check?";
+            return await reply({ output: question, clarification: { question }, actions: [] });
+          }
+          return await reply({ output: translateUiText(skippedInvoiceWork ? "I could not resolve the invoice request. No actions were prepared. Please try again with the customer's full name or business email." : candidate.output, parsed.data.language), actions: [] });
         }
         if (search && emailReads === 12) return await reply({ output: translateUiText("I reached the email lookup limit for this task. The analysis is incomplete; please continue with a specific customer or conversation.", parsed.data.language), actions: [] });
         const lookups = crmBatch ?? (crmRead ? [crmRead] : []);

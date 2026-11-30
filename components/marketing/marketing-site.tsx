@@ -1,8 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, ArrowRight, ArrowUpRight, Box, Building2, Check, ChevronDown, ClipboardCheck, FileText, Globe2, Mail, MessageCircle, Package, Play, ShieldCheck, Sparkles, Workflow } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, Box, Building2, Check, ChevronDown, ClipboardCheck, Download, FileText, Globe2, Mail, MessageCircle, Package, Play, ShieldCheck, Sparkles, Workflow } from "lucide-react";
 import { planPrice, plans } from "@/lib/billing/plans";
-import { MARKETING_APP_ORIGIN } from "@/lib/marketing";
+import { MARKETING_APP_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "@/lib/marketing";
 import { MarketingFooter, MarketingHeader } from "./marketing-chrome";
 import { faqs } from "./marketing-data";
 import { MarketingFeatureDirectory } from "./marketing-feature-directory";
@@ -46,6 +46,7 @@ export function MarketingSite() {
               <div className={styles.heroActions}>
                 <a className={styles.primary} href={`${app}/signup`}>Get started <ArrowUpRight size={18} aria-hidden="true" /></a>
                 <a className={styles.secondary} href="#product-tour"><Play size={15} aria-hidden="true" /> Explore the CRM</a>
+                <a className={styles.secondary} href={WINDOWS_DOWNLOAD_PATH} download><Download size={17} aria-hidden="true" /> Download for Windows</a>
               </div>
               <Link className={styles.heroNote} href="/pricing" prefetch={false}>Workspace plans from {yuan.format(planPrice(plans[0], "monthly").monthlyFen / 100)}/month (CNY) <ArrowRight size={13} aria-hidden="true" /></Link>
             </div>

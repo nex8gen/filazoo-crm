@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { AiIcon } from "@/components/ai-icon";
-import { AgentIcon } from "@/components/agent-icon";
+import { AgentMascot } from "@/components/agent-mascot";
 import { HomePromptIcon } from "@/components/home-prompt-icon";
 import { useLanguage } from "@/components/language-provider";
 import { getPageAiPrompts } from "@/lib/page-ai-prompts";
@@ -40,7 +40,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
     <div
       ref={root}
       role="group"
-      aria-label="Filazoo AI"
+      aria-label="NewAI"
       data-expanded={expanded}
       className="workspace-ai-launcher fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 z-[55] sm:right-7"
       onPointerEnter={event => { if (event.pointerType !== "touch") setExpanded(true); }}
@@ -67,7 +67,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
         <button
           ref={chatTrigger}
           type="button"
-          aria-label="Open Filazoo Chat"
+          aria-label="Open NewAI Chat"
           aria-expanded={expanded && suggestionMode === "chat"}
           aria-controls={expanded && suggestionMode === "chat" ? promptsId : undefined}
           className="workspace-ai-launcher-option"
@@ -79,7 +79,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
           <span aria-hidden="true" className="workspace-ai-launcher-idle">
             <span className="workspace-ai-launcher-idle-track">
               <span className="workspace-ai-launcher-idle-chat"><AiIcon className="size-12" /></span>
-              <span className="workspace-ai-launcher-idle-agent"><AgentIcon className="size-10" /></span>
+              <span className="workspace-ai-launcher-idle-agent"><AgentMascot className="size-10" liveSize={expanded ? undefined : 40} /></span>
               <span className="workspace-ai-launcher-idle-chat-return"><AiIcon className="size-12" /></span>
             </span>
           </span>
@@ -88,7 +88,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
         <button
           id={agentId}
           type="button"
-          aria-label="Open Filazoo Agent"
+          aria-label="Open NewAI Agent"
           aria-hidden={!expanded}
           disabled={!expanded}
           aria-expanded={expanded && suggestionMode === "agent"}
@@ -99,7 +99,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
           onFocus={() => setSuggestionMode("agent")}
           onClick={event => chooseMode("agent", event.detail)}
         >
-          <AgentIcon className="workspace-ai-launcher-agent-icon" />
+          <AgentMascot className="workspace-ai-launcher-agent-icon" liveSize={expanded ? 36 : undefined} />
         </button>
       </div>
       </div>

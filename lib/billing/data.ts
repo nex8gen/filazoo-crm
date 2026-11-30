@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { createSupabaseControl } from "../supabase/control.ts";
 import { workspaceIdSchema } from "../workspaces.ts";
 import { queryPayment } from "./alipay.ts";
@@ -39,7 +40,7 @@ export async function refreshPayment(order: SubscriptionOrder) {
   if (current.error) throw new Error("Unable to check payment status.");
   return current.data as SubscriptionOrder;
 }
-export async function workspaceSubscription(workspaceId: string) {
+export const workspaceSubscription = cache(async (workspaceId: string) => {
   const db = createSupabaseControl();
   const [subscription, payments, complimentary] = await Promise.all([
     db.from("workspace_subscriptions").select("grandfathered").eq("workspace_id", workspaceId).single(),
@@ -52,4 +53,4 @@ export async function workspaceSubscription(workspaceId: string) {
   const latest = payments.data[0];
   const gift = complimentary.data as { plan: string; seats: number; expiresAt: string | null; catalogVersion?: number } | null;
   return { billingPeriod: (active?.period_months === 12 ? "annual" : "monthly") as "annual" | "monthly", grandfathered: !gift && subscription.data.grandfathered as boolean, complimentary: Boolean(gift), activePlan: gift?.plan ?? active?.plan_id as string | undefined, seats: gift?.seats ?? active?.seats as number | undefined, catalogVersion: gift ? gift.catalogVersion ?? 2 : active?.catalog_version as number | undefined, legacyRenewalPlan: !gift && latest?.catalog_version === 1 ? latest.plan_id as string : undefined, paidUntil: latest?.period_end as string | undefined };
-}
+});

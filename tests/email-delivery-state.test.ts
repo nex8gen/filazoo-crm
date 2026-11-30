@@ -23,6 +23,9 @@ function setup(role = "operator") {
   tables.suppression = [];
   let assignmentError = false;
   let reassignDuringPreparation = false;
+  let starter = false;
+  let downgradeDuringPreparation = false;
+  class WorkspaceFeatureUnavailableError extends Error {}
   const db = { from(table: string) {
     let action = "select", value: Row = {}, one = false, head = false;
     const filters: Array<[string, unknown]> = [];
@@ -65,7 +68,12 @@ function setup(role = "operator") {
   let entered: (() => void) | undefined;
   let block = false;
   const dependencies: Record<string, unknown> = {
-    "../workspace-context.ts": { currentWorkspaceContext: () => undefined },
+    "../workspace-context.ts": { currentWorkspaceContext: () => ({ workspaceId: "workspace" }) },
+    "../billing/feature-access.ts": { WorkspaceFeatureUnavailableError, requireWorkspaceFeature: async (workspaceId: string, feature: string) => {
+      assert.equal(workspaceId, "workspace");
+      assert.equal(feature, "marketing-campaigns");
+      if (starter) throw new WorkspaceFeatureUnavailableError("Upgrade to Pro to use marketing campaigns.");
+    } },
     "node:crypto": { createHash }, "../email-workbench": { emailSendSchema },
     "../email-send-failure.ts": sendFailure,
     "../supabase/admin.ts": { createSupabaseAdmin: () => db },
@@ -79,6 +87,7 @@ function setup(role = "operator") {
     "@/lib/email-threading": threading, "@/lib/email-content": content,
     "@/lib/data/email-footers": { prepareUserEmail: async (_id: string, message: unknown) => {
       if (reassignDuringPreparation) tables.pipeline[0].owner_id = "other-manager";
+      if (downgradeDuringPreparation) starter = true;
       return message;
     } },
     "@/lib/mailer": { sendMailboxEmail: async (_config: unknown, message: { messageId: string }) => { sends++; entered?.(); if (block) await new Promise<void>((resolve) => { release = resolve; }); if (failure) throw failure; return { messageId: message.messageId }; } },
@@ -94,8 +103,8 @@ function setup(role = "operator") {
   dependencies["./campaign-send-guard.ts"] = load("../lib/data/campaign-send-guard.ts");
   const { deliverEmail } = load("../lib/data/manual-email-send.ts");
   const input = { to: "buyer@example.test", text: "Hello", subject: "Order", requestId: crypto.randomUUID() };
-  const viewer = { id: "actor", role };
-  return { input, viewer, send: (message: unknown = input, actor = viewer) => deliverEmail(actor, message), process: () => delivery.processScheduledEmails(deliverEmail), tables, sends: () => sends, reassignDuringPreparation: () => { reassignDuringPreparation = true; }, failAssignment: () => { assignmentError = true; }, fail: (error = new Error("Connection closed after DATA")) => { failure = error; }, recover: () => { failure = undefined; }, block: () => { block = true; return new Promise<void>((resolve) => { entered = resolve; }); }, release: () => release?.() };
+  const viewer = { id: "actor", role, workspaceId: "workspace" };
+  return { input, viewer, send: (message: unknown = input, actor = viewer) => deliverEmail(actor, message), process: () => delivery.processScheduledEmails(deliverEmail), tables, sends: () => sends, reassignDuringPreparation: () => { reassignDuringPreparation = true; }, downgrade: () => { starter = true; }, downgradeDuringPreparation: () => { downgradeDuringPreparation = true; }, failAssignment: () => { assignmentError = true; }, fail: (error = new Error("Connection closed after DATA")) => { failure = error; }, recover: () => { failure = undefined; }, block: () => { block = true; return new Promise<void>((resolve) => { entered = resolve; }); }, release: () => release?.() };
 }
 
 async function queueManagerCampaign() {
@@ -129,6 +138,17 @@ test("reassignment while preparing a campaign is caught by the final guard befor
   await mock.process();
   assert.equal(mock.sends(), 0);
   assert.equal(mock.tables.email_send_operations[0].status, "cancelled");
+});
+
+test("scheduled campaigns are skipped if the workspace downgrades before delivery or during preparation", async () => {
+  for (const downgrade of ["downgrade", "downgradeDuringPreparation"] as const) {
+    const mock = await queueManagerCampaign();
+    mock[downgrade]();
+    await mock.process();
+    assert.equal(mock.sends(), 0);
+    assert.equal(mock.tables.email_send_operations[0].status, "cancelled");
+    assert.match(String((mock.tables.email_send_operations[0].result as Row).reason), /Upgrade to Pro/);
+  }
 });
 
 test("database failures before campaign submission are recorded without calling SMTP", async () => {
@@ -205,6 +225,7 @@ test("scheduling reserves a delivery without contacting SMTP", async () => {
 
 test("due scheduled mail reuses the manual delivery path and repeated ticks cannot resend it", async () => {
   const mock = setup();
+  mock.downgrade();
   await mock.send({ ...mock.input, scheduleAt: new Date(Date.now() + 3600_000).toISOString() } as typeof mock.input);
   mock.tables.email_send_operations[0].scheduled_at = new Date(Date.now() - 1000).toISOString();
   assert.equal(await mock.process(), 1); assert.equal(mock.sends(), 1);

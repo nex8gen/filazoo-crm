@@ -4,7 +4,7 @@ import type { WorkspaceViewer } from "../auth";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { getViewerMailboxes } from "../data/mailboxes";
 import { getAssignedEmailContacts } from "../data/email-access";
-import { conversationMemory, conversationScope, historyCutoff, type ConversationInput, type HistoryReference, type HistoryMessage } from "./chat-history";
+import { conversationMemory, conversationScope, historyCutoff, type ConversationInput, type HistoryReference, type HistoryMessage, type HistoryMessageAttachments } from "./chat-history";
 import type { AiUsage } from "./chat-usage";
 import type { AgentActionResult } from "./agent-actions";
 import type { EmailInboxBackendData } from "../email-inbox";
@@ -94,6 +94,40 @@ export async function conversationMessages(id: string, limit = 40, before?: numb
   const visible = rows.slice(0, limit).reverse();
   const messages = visible.map(({ id: messageId, role, content, metadata }) => ({ ...metadata, id: messageId, role, content })) as HistoryMessage[];
   return { messages, hasMore: rows.length > limit, before: visible[0]?.turn };
+}
+
+function messageAttachments(messageId: string, value: unknown): HistoryMessageAttachments[] {
+  if (!Array.isArray(value)) return [];
+  const names = value.filter((name): name is string => typeof name === "string" && name.length > 0);
+  return names.length ? [{ messageId, names }] : [];
+}
+
+export async function conversationAttachments(id: string, page: Awaited<ReturnType<typeof conversationMessages>>) {
+  const recent = page.messages.flatMap(message => message.role === "user" ? messageAttachments(message.id, message.attachmentNames) : []);
+  if (!page.hasMore || page.before === undefined) return recent;
+
+  const db = createSupabaseAdmin();
+  const older: HistoryMessageAttachments[] = [];
+  let afterTurn = 0;
+  let remaining = Infinity;
+  do {
+    const { data, error, count } = await db.from("ai_chat_messages")
+      .select("id,turn,names:metadata->attachmentNames", afterTurn === 0 ? { count: "exact" } : undefined)
+      .eq("conversation_id", id)
+      .eq("role", "user")
+      .not("metadata->attachmentNames->0", "is", null)
+      .gt("turn", afterTurn)
+      .lt("turn", page.before)
+      .order("turn")
+      .limit(200);
+    if (error) throw new HistoryError("Unable to read conversation files.", 503);
+    if (!data?.length) break;
+    for (const message of data) older.push(...messageAttachments(message.id, message.names));
+    afterTurn = data[data.length - 1].turn;
+    remaining = (count ?? remaining) - data.length;
+  } while (remaining > 0);
+
+  return [...older, ...recent];
 }
 
 export async function conversationActions(id: string, viewer: WorkspaceViewer, messageIds?: string[]) {

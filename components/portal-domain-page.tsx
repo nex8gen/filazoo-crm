@@ -2,6 +2,7 @@ import { headers, cookies } from "next/headers";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { LockKeyhole } from "lucide-react";
+import { workspaceHasFeature } from "@/lib/billing/feature-access";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
 import { withWorkspaceContext } from "@/lib/workspace-context";
 import { getPublishedPortalDesign } from "@/lib/data/portal-design";
@@ -15,6 +16,7 @@ import { PortalWebsite } from "@/components/portal-website";
 export async function PortalDomainPage({ page = "home" }: { page?: string }) {
   const domain = await findPortalDomain(portalRequestHost((await headers()).get("host") || ""));
   if (!domain || domain.status !== "connected") notFound();
+  if (page !== "account" && !await workspaceHasFeature(domain.workspace_id, "website")) notFound();
   const design = await withWorkspaceContext(domain.workspace_id, getPublishedPortalDesign);
   if (page !== "account") {
     const pageId = page === "home" ? "home" : page.replace(/^pages\//, "");

@@ -116,6 +116,7 @@ test("restricted context never loads disabled CRM resources", async () => {
   const unexpected = () => { throw new Error("Disabled CRM data was loaded"); };
   const context = load<{ loadAgentContext: (input: unknown, viewer: unknown) => Promise<Record<string, unknown>> }>("../lib/ai/agent-context.ts", {
     "zod": { z }, "../data/ai-settings": gates(policy), "../ai-policy": rules,
+    "../billing/feature-access": { workspaceHasFeature: unexpected },
     "../supabase/admin": { createSupabaseAdmin: () => ({ from: unexpected }) },
     "../data/invoice-connections": { invoiceBootstrap: unexpected, invoiceCustomers: unexpected },
     "../data/invoice-banks": { invoiceBankAccounts: unexpected }, "../data/invoice-payment-methods": { invoicePaymentMethods: unexpected },
@@ -130,7 +131,7 @@ test("restricted context never loads disabled CRM resources", async () => {
 });
 
 type Post = { POST: (request: Request) => Promise<Response> };
-function assistantFixture(policy: rules.AiPolicy) {
+function assistantFixture(policy: rules.AiPolicy, modelAnswer = "Answer") {
   const calls: string[] = [];
   let sessionCalls = 0;
   const route = load<Post>("../app/api/ai/assistant/route.ts", {
@@ -139,7 +140,7 @@ function assistantFixture(policy: rules.AiPolicy) {
     "@/lib/data/ai-settings": gates(policy), "@/lib/ai-policy": rules,
     "@/lib/auth": { getWorkspaceViewer: async () => ({ id: userId, role: "admin" }) },
     "@/lib/ai/workspace-assistant": assistant, "@/lib/i18n": { translateUiText: (text: string) => text },
-    "@/lib/ai/gateway": { generateGatewayText: async ({ prompt }: { prompt: string }) => { calls.push(prompt); return "Answer"; } },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ prompt }: { prompt: string }) => { calls.push(prompt); return modelAnswer; } },
      "@/lib/ai/agent-context": { loadAgentContext: async () => ({}) }, "@/lib/ai/agent-execution": {},
     "@/lib/ai/assistant-provider-error": {}, "@/lib/ai/customer-research": {}, "@/lib/ai/image-input": images,
     "@/lib/ai/crm-tools": tools, "@/lib/ai/crm-records": {},
@@ -160,8 +161,12 @@ for (const disabled of ["enabled", "chat", "webSearch"] as const) test(`assistan
 });
 test("revoked CRM access removes earlier turns and snapshots before model invocation", async () => {
   const policy = rules.defaultAiPolicy(); policy.data.customers = false;
-  const fixture = assistantFixture(policy);
-  assert.equal((await fixture.POST(fixture.request())).status, 200);
+  const fixture = assistantFixture(policy, 'FILAZOO_QUESTION_JSON: {"question":"What would you like help with?"}');
+  const response = await fixture.POST(fixture.request());
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.output, "What would you like help with?\nInclude your original request in your answer.");
+  assert.deepEqual(body.clarification, { question: body.output });
   assert.equal(fixture.sessionCalls(), 0);
   assert.equal(fixture.calls.length, 1);
   assert.doesNotMatch(fixture.calls[0], /PRIVATE PAGE SNAPSHOT|Earlier private/);

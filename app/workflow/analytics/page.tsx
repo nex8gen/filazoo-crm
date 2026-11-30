@@ -3,15 +3,18 @@ import Link from "next/link";
 import { FlowAnalytics } from "@/components/flow-analytics";
 import { FlowViewToggle } from "@/components/flow-view-toggle";
 import { PageActions } from "@/components/page-header";
+import { PlanUpgradeBanner } from "@/components/plan-upgrade-banner";
 import { NotificationToast } from "@/components/ui/notification-toast";
 import { getFlowAnalytics } from "@/lib/data/flow-analytics";
 import { analyticsRange } from "@/lib/flow-analytics";
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workspaceHasFeature } from "@/lib/billing/feature-access";
 
 export const metadata: Metadata = { title: "Workflow analytics" };
 
 export default async function WorkflowAnalyticsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  if (!(await workspaceHasFeature(viewer.workspaceId, "workflow"))) return <PlanUpgradeBanner feature="workflow" workspaceId={viewer.workspaceId} />;
   const params = await searchParams;
   let data;
   try { data = await getFlowAnalytics(analyticsRange(params.range)); }

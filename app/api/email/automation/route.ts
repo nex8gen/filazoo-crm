@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { requireWorkspaceMember } from "@/lib/auth";
 import { saveEmailAutomationSettings } from "@/lib/data/email-state";
 import { getEmailInboxBackendData } from "@/lib/email-inbox";
@@ -17,7 +18,9 @@ const automationSchema = z.object({
 });
 
 export async function GET() {
-  await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const data = await getEmailInboxBackendData();
   return Response.json({ ok: true, flow: data.automation, mode: data.mode, updatedAt: new Date().toISOString() }, {
     headers: { "Cache-Control": "no-store" },
@@ -27,6 +30,8 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const parsed = automationSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ ok: false, error: "Invalid automation settings." }, { status: 400 });

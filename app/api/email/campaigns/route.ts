@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getWorkspaceViewer } from "@/lib/auth";
+import { requireWorkspaceFeature, WorkspaceFeatureUnavailableError } from "@/lib/billing/feature-access";
 import { campaignConfigSchema } from "@/lib/email-campaigns";
 import { marketingYearSchema } from "@/lib/marketing-assets";
 import { MarketingAssetError } from "@/lib/data/marketing-assets";
@@ -8,12 +9,16 @@ import { getCampaignOptions, getCampaignDeliverySummary, queueCampaign, resolveC
 export const maxDuration = 240;
 const headers = { "Cache-Control": "private, no-store" };
 function failure(error: unknown) {
-  return Response.json({ error: error instanceof MarketingAssetError ? error.message : "Unable to load or update this campaign. Please try again." }, { status: error instanceof MarketingAssetError ? error.status : 503, headers });
+  const known = error instanceof MarketingAssetError || error instanceof WorkspaceFeatureUnavailableError;
+  return Response.json({ error: known ? error.message : "Unable to load or update this campaign. Please try again." }, { status: known ? error.status : 503, headers });
 }
 export async function GET() {
   const viewer = await getWorkspaceViewer();
   if (!viewer) return Response.json({ error: "Sign in to an active workspace." }, { status: 401, headers });
-  try { return Response.json(await getCampaignOptions(viewer), { headers }); }
+  try {
+    await requireWorkspaceFeature(viewer.workspaceId, "marketing-campaigns");
+    return Response.json(await getCampaignOptions(viewer), { headers });
+  }
   catch (error) { return failure(error); }
 }
 const inputSchema = z.discriminatedUnion("action", [
@@ -29,6 +34,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "Check the campaign settings." }, { status: 400, headers });
   if (parsed.data.action === "queue" && viewer.role === "viewer") return Response.json({ error: "Your role cannot send campaigns." }, { status: 403, headers });
   try {
+    await requireWorkspaceFeature(viewer.workspaceId, "marketing-campaigns");
     const input = parsed.data;
     if (input.action === "delivery") return Response.json(await getCampaignDeliverySummary(viewer, input.id), { headers });
     if (input.action === "preview") {

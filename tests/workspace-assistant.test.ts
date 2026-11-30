@@ -7,6 +7,7 @@ test("Chat and legacy Agent share the same answer-first response contract", () =
   for (const mode of ["analyze", "work"] as const) {
     const instruction = workspaceAssistantInstruction(mode, "2026-11-27T04:00:00Z");
     assert.ok(instruction.includes(answerStyleInstruction));
+    assert.match(instruction, /one short plain-text question.+FILAZOO_QUESTION_JSON/);
     assert.doesNotMatch(instruction, /For prospect comparisons give a ranked table|Small relevant emoji are welcome/);
   }
 });
@@ -42,10 +43,17 @@ test("keeps page evidence separate and supports executable work with honest resu
 });
 
 test("extracts only valid reviewable workspace actions", () => {
-  const valid = extractWorkspaceActions('I prepared this company for review.\nFILAZOO_ACTIONS_JSON: [{"type":"create_company","company":{"name":"Acme","website":"","country":"US","city":"","segment":"Retail","contactName":"","contactRole":"","contactEmail":""}}]');
+  const valid = extractWorkspaceActions('I prepared this company for review.\nFILAZOO_ACTIONS_JSON: [{"type":"create_company","company":{"name":"Acme","contactEmail":"Buyer@EXAMPLE.COM"}}]');
   assert.equal(valid.output, "I prepared this company for review.");
   assert.equal(valid.actions[0]?.type, "create_company");
   assert.equal(valid.actions[0]?.type === "create_company" && valid.actions[0].company.name, "Acme");
+  if (valid.actions[0]?.type === "create_company") {
+    assert.equal(valid.actions[0].company.contactEmail, "buyer@example.com");
+    assert.equal(valid.actions[0].company.country, "");
+    assert.equal(valid.actions[0].company.segment, "");
+  }
+  const missingEmail = extractWorkspaceActions('FILAZOO_ACTIONS_JSON: [{"type":"create_company","company":{"name":"Acme","country":"US","segment":"Retail"}}]');
+  assert.deepEqual(missingEmail.actions, []);
   assert.deepEqual(extractWorkspaceActions("Normal answer").actions, []);
   assert.deepEqual(extractWorkspaceActions("Review.\nFILAZOO_ACTIONS_JSON: [{\"type\":\"delete_company\"}]").actions, []);
 });

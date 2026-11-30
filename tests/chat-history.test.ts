@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import { createClient } from "@supabase/supabase-js";
 import * as history from "../lib/ai/chat-history.ts";
 import { parseAiUsage, trackAiUsage } from "../lib/ai/chat-usage.ts";
 import * as assistant from "../lib/ai/workspace-assistant.ts";
@@ -290,8 +291,15 @@ test("an inbox can restore and continue a saved agent conversation from another 
     messages: [{ id: requestId, role: "assistant", content: "Remembered answer" }], hasMore: false, actionResults: {},
   };
   let restored: unknown;
+  let fileAccess = true;
   const hook = load("../components/use-ai-conversation.ts", {
-    fetch: async (url: string) => { assert.equal(url, `/api/ai/history/${conversationId}`); return Response.json(detail); },
+    fetch: async (url: string) => {
+      if (url === `/api/ai/history/${conversationId}?files=true`) {
+        return fileAccess ? Response.json({ ...detail, attachments: [{ messageId: requestId, names: ["quote.pdf"] }] }) : Response.json({ error: "Conversation unavailable." }, { status: 404 });
+      }
+      assert.equal(url, `/api/ai/history/${conversationId}`);
+      return Response.json(detail);
+    },
     react: {
       useRef: (initial: unknown) => { const index = cursor++; return slots[index] ??= { current: initial }; },
       useState: (initial: unknown) => {
@@ -303,8 +311,8 @@ test("an inbox can restore and continue a saved agent conversation from another 
     },
     "@/lib/ai/chat-history": history,
   });
-  type Controller = { open: (id: string) => Promise<boolean>; ensure: (id: string) => Promise<unknown>; conversation: typeof detail.conversation | null; newConversation: () => void };
-  const render = (all: boolean, page = false, pathname = "/companies") => { cursor = 0; return (hook.useAiConversation as (...args: unknown[]) => Controller)({ ...scopeInput, pathname }, (value: unknown) => { restored = value; }, false, all, false, page); };
+  type Controller = { open: (id: string) => Promise<boolean>; ensure: (id: string) => Promise<unknown>; conversation: typeof detail.conversation | null; newConversation: () => void; recheckAccess: () => Promise<boolean> | undefined; accessUnverified?: boolean; attachments?: { names: string[] }[] };
+  const render = (all: boolean, page = false, pathname = "/companies", includeFiles = false) => { cursor = 0; return (hook.useAiConversation as (...args: unknown[]) => Controller)({ ...scopeInput, pathname }, (value: unknown) => { restored = value; }, false, all, false, page, includeFiles); };
   assert.equal(await render(false).open(conversationId), false);
   assert.equal(restored, undefined);
   assert.equal(await render(false, true).open(conversationId), false, "page browsing cannot open another page's conversation");
@@ -315,6 +323,14 @@ test("an inbox can restore and continue a saved agent conversation from another 
   assert.equal(controller.conversation?.pageContext.emailId, "original-email");
   assert.equal(controller.conversation?.mode, "agent");
   assert.deepEqual(JSON.parse(JSON.stringify(await controller.ensure(requestId))), { conversationId, requestId, version: 3 });
+  const checked = render(true, true, "/companies", true).recheckAccess();
+  assert.equal(render(true).accessUnverified, true, "hide previously loaded data while rechecking");
+  assert.equal(await checked, true);
+  assert.equal(render(true).attachments?.[0]?.names[0], "quote.pdf");
+  assert.deepEqual(restored, detail, "re-entering the page preserves currently loaded messages and drafts");
+  fileAccess = false;
+  assert.equal(await render(true, true, "/companies", true).recheckAccess(), false);
+  assert.equal(render(true).accessUnverified, true, "revoked access keeps the saved conversation hidden");
   controller.newConversation();
   assert.equal(render(true).conversation, null);
 });
@@ -410,6 +426,67 @@ test("saved turns retain all attachment names while excluding their raw file and
   const saved = JSON.parse(JSON.stringify(args));
   assert.deepEqual(saved.p_user_message.attachmentNames, ["photo.png", "notes.txt"]);
   assert.doesNotMatch(JSON.stringify(args), /private (?:image|file) bytes/);
+});
+
+test("only authorized initial history reads include all attachment names, even beyond the message page", async () => {
+  let allowed = false;
+  const attachmentReads: string[] = [];
+  const db = createClient("https://example.invalid", "synthetic", { global: { fetch: async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.pathname, "/rest/v1/ai_chat_messages");
+    assert.equal(url.searchParams.get("select"), "id,turn,names:metadata->attachmentNames");
+    assert.equal(url.searchParams.get("conversation_id"), `eq.${conversationId}`);
+    assert.equal(url.searchParams.get("role"), "eq.user");
+    assert.equal(url.searchParams.get("metadata->attachmentNames->0"), "not.is.null");
+    assert.equal(url.searchParams.get("order"), "turn.asc");
+    const [after, before] = url.searchParams.getAll("turn");
+    assert.equal(before, "lt.25");
+    attachmentReads.push(after);
+    if (after === "gt.0") {
+      assert.equal(new Headers(init?.headers).get("Prefer"), "count=exact");
+      return Response.json([{ id: "older", turn: 3, names: ["notes.txt", 7] }], { status: 206, headers: { "Content-Range": "0-0/2" } });
+    }
+    assert.equal(after, "gt.3");
+    return Response.json([{ id: "another", turn: 8, names: ["photo.png"] }]);
+  } } });
+  const server = load("../lib/ai/chat-history-server.ts", {
+    "../supabase/admin": { createSupabaseAdmin: () => db }, "../data/mailboxes": {}, "../data/email-access": {}, "./chat-history": history,
+  });
+  const HistoryError = server.HistoryError as new (message: string, status?: number) => Error;
+  const route = load("../app/api/ai/history/[id]/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/supabase/admin": {}, "@/lib/ai/chat-history": history,
+    "@/lib/ai/chat-history-server": {
+      ...server,
+      ownedConversation: async () => {
+        if (!allowed) throw new HistoryError("Conversation unavailable.", 404);
+        return { id: conversationId };
+      },
+      conversationMessages: async () => ({ before: 25, hasMore: true, messages: [
+        { id: "newer", role: "user", content: "Hello", attachmentNames: ["new.pdf"] },
+        { id: "reply", role: "assistant", content: "Hello", attachmentNames: ["ignored.pdf"] },
+      ] }),
+      conversationActions: async () => ({}),
+    },
+  });
+  const get = (query: string) => (route.GET as Handler)(req("GET", undefined, `http://localhost:3000/api/ai/history/${conversationId}${query}`), { params: Promise.resolve({ id: conversationId }) });
+
+  const denied = await get("?files=true");
+  assert.equal(denied.status, 404);
+  assert.deepEqual(attachmentReads, []);
+  allowed = true;
+  for (const query of ["", "?before=25&files=true"]) assert.equal("attachments" in await (await get(query)).json(), false);
+  assert.deepEqual(attachmentReads, []);
+
+  const response = await get("?files=true");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual((await response.json()).attachments, [
+    { messageId: "older", names: ["notes.txt"] },
+    { messageId: "another", names: ["photo.png"] },
+    { messageId: "newer", names: ["new.pdf"] },
+  ]);
+  assert.deepEqual(attachmentReads, ["gt.0", "gt.3"]);
 });
 
 test("a changed sales assignment or disabled mailbox invalidates the saved access fingerprint", async () => {

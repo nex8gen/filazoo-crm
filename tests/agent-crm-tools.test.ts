@@ -39,6 +39,7 @@ const request = new Request("http://localhost:3000/api/ai/assistant/action");
 
 function moduleUnderTest<T>(file: string, dependencies: Record<string, unknown>): T {
   dependencies["./workflow-contract"] = workflowContract;
+  dependencies["../billing/feature-access"] ??= { requireWorkspaceFeature: async () => {} };
   dependencies["./document-intent"] = documentIntent;
   dependencies["../customer-tags.ts"] = customerTags;
   const exports = {};

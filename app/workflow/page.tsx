@@ -2,7 +2,9 @@ import { NotificationToast } from "@/components/ui/notification-toast";
 import type { Metadata } from "next";
 import { getWorkspaceSettings } from "@/lib/data/workspace-settings";
 import { FlowBuilder } from "@/components/flow-builder";
+import { PlanUpgradeBanner } from "@/components/plan-upgrade-banner";
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workspaceHasFeature } from "@/lib/billing/feature-access";
 import { listFlowFilterOptions, listFlowMemberOptions, listWorkspaceFlows } from "@/lib/data/flows";
 import { getViewerMailboxes } from "@/lib/data/mailboxes";
 import { flowMailboxOptions } from "@/lib/flow-mailboxes";
@@ -17,6 +19,7 @@ export const metadata: Metadata = { title: "Workflow" };
 
 export default async function AiAgentPage({ searchParams }: PageProps<"/workflow">) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  if (!(await workspaceHasFeature(viewer.workspaceId, "workflow"))) return <PlanUpgradeBanner feature="workflow" workspaceId={viewer.workspaceId} />;
   const params = await searchParams;
   const canEdit = viewer.role !== "viewer";
   let initialDraft: FlowInput | undefined;

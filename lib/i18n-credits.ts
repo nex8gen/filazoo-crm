@@ -1,4 +1,13 @@
 export const zhCNCredits: Record<string, string> = {
+  "Upgrade to Pro": "升级至专业版",
+  "View subscription": "查看订阅",
+  "Unavailable": "不可用",
+  "Pro and Business": "专业版和商业版",
+  "Upgrade your workspace plan to create, schedule and track marketing campaigns.": "升级工作空间套餐，即可创建、安排和追踪营销活动。",
+  "Upgrade your workspace plan to build and publish a website for your business.": "升级工作空间套餐，即可为您的企业创建并发布网站。",
+  "Upgrade your workspace plan to build workflows and automate follow-ups.": "升级工作空间套餐，即可创建工作流并自动跟进客户。",
+  "Pro and Business include marketing campaigns, the website builder, and workflows.": "专业版和商业版包含营销活动、网站搭建工具和工作流。",
+  "Website builder, themes and domains": "网站搭建、主题和域名",
   "Workflow emails / month": "每月工作流邮件",
   "workflow emails / month": "封工作流邮件 / 月",
   "No package limit": "套餐不限量",

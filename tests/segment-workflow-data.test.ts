@@ -7,7 +7,7 @@ import { summarizeSegmentWorkflows, type SegmentWorkflowMetric } from "../lib/se
 import { isEmailScopedFlow } from "../lib/flows.ts";
 
 type Row = Record<string, unknown>;
-function fixture(role: string | null = "admin", fail = false) {
+function fixture(role: string | null = "admin", fail = false, workflowIncluded = true) {
   const rows: Record<string, Row[]> = {
     flows: [
       { id: "flow", name: "Segment workflow", status: "live", trigger_type: "company_segment_changed", trigger_config: { segment: "Wholesale" } },
@@ -20,6 +20,7 @@ function fixture(role: string | null = "admin", fail = false) {
   const calls: string[] = [];
   const dependencies: Record<string, unknown> = {
     "server-only": {},
+    "../billing/feature-access.ts": { workspaceHasFeature: async () => workflowIncluded },
     "../auth.ts": { requireWorkspaceMember: async () => { if (!role) throw new Error("Access denied"); return { role }; } },
     "./crm.ts": { getCrmDataMode: () => "live" },
     "../flows.ts": { isEmailScopedFlow },
@@ -70,4 +71,10 @@ test("read-only viewers may inspect activity, auth failures stop queries and dat
   await assert.rejects(() => denied.load([]), /Access denied/);
   assert.equal(denied.calls.length, 0);
   await assert.rejects(() => fixture("admin", true).load([]), /Database unavailable/);
+});
+
+test("Starter can use Segments without reading saved workflow activity", async () => {
+  const app = fixture("admin", false, false);
+  assert.equal((await app.load([])).length, 0);
+  assert.deepEqual(app.calls, []);
 });

@@ -1,8 +1,11 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { listFlowRunInsights } from "@/lib/data/flow-runtime";
 
 export async function GET(request: Request, context: RouteContext<"/api/flows/[id]/runs">) {
-  await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const { id } = await context.params;
   const params = new URL(request.url).searchParams;
   const status = params.get("status") || "all";

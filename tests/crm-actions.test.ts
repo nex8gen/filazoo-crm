@@ -40,6 +40,7 @@ const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     let source: string | undefined;
     if (specifier === "server-only") source = "export {};";
+      if (specifier === "../billing/feature-access.ts") source = "export async function requireWorkspaceFeature() {}";
     if (specifier === "@/lib/auth" || specifier === "../auth.ts") source = `${runtime} export async function getWorkspaceViewer() { return null; } export async function requireWorkspaceMember(roles) { if (roles && !roles.includes(state.role)) throw new Error('Access denied'); return {id: 'actor', role: state.role}; }`;
     if (specifier === "@/lib/supabase/admin" || specifier === "../supabase/admin.ts") source = `${runtime} export function createSupabaseAdmin() { return admin; }`;
     if (specifier === "next/cache") source = `${runtime} export function revalidatePath(path) { state.paths.push(path); }`;
@@ -73,15 +74,28 @@ test("manually created companies belong to their creator for every writable role
     state.role = role;
     state.calls = [];
     const data = new FormData();
-    Object.entries({ name: "My Company", website: "", country: "US", city: "", segment: "B2B", contactName: "", contactRole: "", contactEmail: "", ownerId: otherId }).forEach(([key, value]) => data.set(key, value));
+    Object.entries({ name: "X", contactEmail: " Buyer@Example.com ", ownerId: otherId }).forEach(([key, value]) => data.set(key, value));
     assert.ok((await createCompany(undefined, data))?.success);
+    const companyWrite = state.calls.findIndex(call => call[0] === "from" && call[1] === "companies");
+    assert.deepEqual(state.calls[companyWrite + 1], ["insert", { name: "X", website: null, domain: null, country: null, city: null, segment: null, source: "manual", status: "new" }]);
     const pipelineWrite = state.calls.findIndex(call => call[0] === "from" && call[1] === "pipeline");
     assert.deepEqual(state.calls[pipelineWrite + 1], ["insert", { company_id: id, owner_id: "actor" }]);
+    const contactWrite = state.calls.findIndex(call => call[0] === "from" && call[1] === "contacts");
+    assert.deepEqual(state.calls[contactWrite + 1], ["insert", { company_id: id, email: "buyer@example.com", name: null, role: null, verification_status: "unverified" }]);
     assert.ok(!state.calls.some(call => call[0] === "rpc"));
   }
 });
 
-test("partial profile saves validate only requested fields and retain strict creation requirements", async () => {
+test("company creation requires a name and a valid email before writing any records", async () => {
+  for (const fields of [{ name: "Imported lead" }, { contactEmail: "buyer@example.com" }, { name: "Imported lead", contactEmail: "invalid" }]) {
+    const data = new FormData();
+    Object.entries(fields).forEach(([key, value]) => data.set(key, value));
+    assert.ok((await createCompany(undefined, data))?.error);
+    assert.deepEqual(state.calls, []);
+  }
+});
+
+test("partial profile saves validate only requested fields", async () => {
   const examples = {
     name: "Customer", website: "example.invalid", country: "United States", city: "Tarrytown", segment: "Manufacturing",
     contactName: "Jimmy", contactRole: "Buyer", contactEmail: "buyer@example.invalid", summary: "Keep account notes", tags: "PLA, PETG", fitScore: 8,
@@ -95,11 +109,6 @@ test("partial profile saves validate only requested fields and retain strict cre
     assert.deepEqual(args.p_changes, { [field]: field === "website" ? "https://example.invalid/" : value });
     assert.ok(!state.calls.some((call) => call[0] === "from"));
   }
-  state.calls = [];
-  const incompleteCreation = new FormData();
-  incompleteCreation.set("name", "Imported lead");
-  assert.ok((await createCompany(undefined, incompleteCreation))?.error);
-  assert.deepEqual(state.calls, []);
 });
 
 test("all shipping and billing fields save independently without filling missing company data", async () => {

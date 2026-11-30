@@ -33,6 +33,7 @@ import { normalizeMessageId } from "../email-threading.ts";
 import { FlowReplyNotNeeded, flowCatalogAttached } from "../ai/flow-reply.ts";
 import { flowRecoveryState, flowRunActionId } from "../flow-recovery.ts";
 import { assignedCustomerSender, validateAssignedCustomerSending } from "./flow-sender.ts";
+import { workspaceAllowsFlowRuntime } from "./workflow-access.ts";
 
 type RunRow = {
   id: string;
@@ -580,14 +581,14 @@ async function executeAction(run: RunRow, flow: FlowRow, step: FlowStep, facts: 
       const saved = await saveSharedEmailTag({ messageKey, tag: step.config.category, companyId: run.company_id, contactEmail: contact?.email, source: "flow",
         ...(!/^(company:|shopify:)/.test(run.conversation_id) ? { conversationKeys: [`conversation:${run.conversation_id}`] } : {}) });
       await logRun(run.id, step, { action: "category_changed", category: step.config.category, reason: step.config.reason || null });
-      if (saved.categoryChanged) await enrollMatchingFlows({ type: "category_changed", conversationId: run.conversation_id, messageKey,
+      if (saved.categoryChanged) await enrollAllowedFlows({ type: "category_changed", conversationId: run.conversation_id, messageKey,
         contactId: run.contact_id, companyId: run.company_id, category: step.config.category, eventKey: `category:${run.id}:${step.id}` }, { deferExecution: true });
       return;
     }
     const { data: previous } = await admin.from("email_inbox_state").select("category").eq("user_id", flow.user_id).eq("message_key", messageKey).maybeSingle().throwOnError();
     await admin.from("email_inbox_state").upsert({ user_id: flow.user_id, message_key: messageKey, category: step.config.category, updated_at: new Date().toISOString() }, { onConflict: "user_id,message_key", ignoreDuplicates: false }).throwOnError();
     await logRun(run.id, step, { action: "category_changed", category: step.config.category, reason: step.config.reason || null });
-    if (previous?.category !== step.config.category) await enrollMatchingFlows({ type: "category_changed", conversationId: run.conversation_id, messageKey,
+    if (previous?.category !== step.config.category) await enrollAllowedFlows({ type: "category_changed", conversationId: run.conversation_id, messageKey,
       contactId: run.contact_id, companyId: run.company_id, category: String(step.config.category), eventKey: `category:${run.id}:${step.id}` }, { deferExecution: true });
   } else if (step.type === "update_company") {
     if (!run.company_id) throw new Error("Update company requires a company-backed workflow run.");
@@ -603,7 +604,7 @@ async function executeAction(run: RunRow, flow: FlowRow, step: FlowStep, facts: 
     if (failed?.error) throw failed.error;
     await insertActionOnce("events", run, step, { company_id: run.company_id, actor_id: flow.user_id, type: "flow_company_updated", data: { summary: step.config.note || "Company fields updated by automation.", flow_id: flow.id } });
     await logRun(run.id, step, { action: "company_updated", companyStatus: step.config.companyStatus || null, segment: step.config.segment || null });
-    if (step.config.segment && previous.segment !== step.config.segment) await enrollMatchingFlows({
+    if (step.config.segment && previous.segment !== step.config.segment) await enrollAllowedFlows({
       type: "company_segment_changed", conversationId: run.conversation_id, contactId: run.contact_id, companyId: run.company_id,
       segment: String(step.config.segment), eventKey: `segment:${run.id}:${step.id}`,
     }, { deferExecution: true });
@@ -630,6 +631,11 @@ async function executeAction(run: RunRow, flow: FlowRow, step: FlowStep, facts: 
 }
 
 export async function processFlowRun(runId: string, options: { deadline?: number } = {}) {
+  if (!await workspaceAllowsFlowRuntime()) return { status: "plan_blocked", processed: 0 };
+  return processAllowedFlowRun(runId, options);
+}
+
+async function processAllowedFlowRun(runId: string, options: { deadline?: number } = {}) {
   const admin = createSupabaseAdmin();
   const { data: runData, error: runError } = await admin.from("flow_runs").select("id,flow_id,conversation_id,contact_id,company_id,current_step,status,next_run_at,started_at,context").eq("id", runId).maybeSingle();
   if (runError || !runData) throw new Error(runError?.message || "Workflow run not found.");
@@ -787,6 +793,11 @@ export async function processFlowRun(runId: string, options: { deadline?: number
 }
 
 export async function enrollMatchingFlows(event: TriggerEvent, options: { deferExecution?: boolean } = {}) {
+  if (!await workspaceAllowsFlowRuntime()) return [];
+  return enrollAllowedFlows(event, options);
+}
+
+async function enrollAllowedFlows(event: TriggerEvent, options: { deferExecution?: boolean } = {}) {
   const admin = createSupabaseAdmin();
   let flowQuery = admin.from("flows").select("id,user_id,trigger_type,trigger_config,status").eq("status", "live").eq("trigger_type", event.type);
   if (event.type === "new_lead" || event.type === "lead_added_to_list") {
@@ -851,7 +862,7 @@ export async function enrollMatchingFlows(event: TriggerEvent, options: { deferE
       continue;
     }
     await logRun(run.id, null, { action: "enrolled", trigger: event.type });
-    const execution = options.deferExecution ? { status: "queued" } : await processFlowRun(run.id);
+    const execution = options.deferExecution ? { status: "queued" } : await processAllowedFlowRun(run.id);
     results.push({ flowId: row.id, runId: run.id, enrolled: true, reason: execution.status });
     } catch (error) {
       results.push({ flowId: row.id, enrolled: false, reason: error instanceof Error ? error.message : "Workflow enrollment failed." });
@@ -864,10 +875,11 @@ export async function enrollMatchingFlows(event: TriggerEvent, options: { deferE
 // enrollment using the same durable contact ID without duplicate deliveries.
 export async function enrollNewLeadFlows(contactId: string, origin?: { source: "shopify" | "meta"; id: string }, options: { deferExecution?: boolean } = {}) {
   try {
-    const results = await enrollMatchingFlows({ type: "new_lead", contactId, conversationId: "", inquirySource: origin?.source, inquiryId: origin?.id }, options);
+    if (!await workspaceAllowsFlowRuntime()) return [];
+    const results = await enrollAllowedFlows({ type: "new_lead", contactId, conversationId: "", inquirySource: origin?.source, inquiryId: origin?.id }, options);
     const { data: contact } = await createSupabaseAdmin().from("contacts").select("consent_source").eq("id", contactId).maybeSingle().throwOnError();
     const listId = flowLeadListForSource(contact?.consent_source);
-    if (listId) results.push(...await enrollMatchingFlows({ type: "lead_added_to_list", contactId, listId, conversationId: "", inquirySource: origin?.source, inquiryId: origin?.id }, options));
+    if (listId) results.push(...await enrollAllowedFlows({ type: "lead_added_to_list", contactId, listId, conversationId: "", inquirySource: origin?.source, inquiryId: origin?.id }, options));
     return results;
   } catch (error) {
     console.error("Lead saved, but new-lead flow enrollment failed:", error);
@@ -876,6 +888,11 @@ export async function enrollNewLeadFlows(contactId: string, origin?: { source: "
 }
 
 export async function scanTimeBasedFlowTriggers(flowId?: string, onError?: (failure: { flowId: string; error: string }) => void, options: { deadline?: number; deferExecution?: boolean } = {}) {
+  if (!await workspaceAllowsFlowRuntime()) return 0;
+  return scanAllowedFlowTriggers(flowId, onError, options);
+}
+
+async function scanAllowedFlowTriggers(flowId?: string, onError?: (failure: { flowId: string; error: string }) => void, options: { deadline?: number; deferExecution?: boolean } = {}) {
   const admin = createSupabaseAdmin();
   let query = admin.from("flows").select("id,user_id,trigger_type,trigger_config,status,lead_enrollment_started_at,email_enrollment_started_at").eq("status", "live").in("trigger_type", ["new_lead", "lead_added_to_list", "email_received", "no_reply", "company_segment_changed", "dormant_customer"]);
   if (flowId) query = query.eq("id", flowId);
@@ -894,7 +911,7 @@ export async function scanTimeBasedFlowTriggers(flowId?: string, onError?: (fail
   }
   let enrolled = 0;
   const expired = () => Boolean(options.deadline && Date.now() >= options.deadline);
-  const enroll = (event: TriggerEvent) => enrollMatchingFlows(event, options);
+  const enroll = (event: TriggerEvent) => enrollAllowedFlows(event, options);
   for (const flow of scheduled as (FlowRow & { lead_enrollment_started_at: string | null; email_enrollment_started_at: string | null })[]) {
     if (expired()) break;
     try {
@@ -1047,7 +1064,7 @@ export async function processDueFlowRuns(limit = 50, options: { syncMailbox?: bo
   let projectionIncomplete = false;
   const scanTriggers = async () => {
     if (options.scanTriggers === false) return;
-    try { await scanTimeBasedFlowTriggers(undefined, failure => results.push({ ...failure, phase: "trigger_scan", status: "error" }), { deadline, deferExecution: deadline !== undefined }); }
+    try { await scanAllowedFlowTriggers(undefined, failure => results.push({ ...failure, phase: "trigger_scan", status: "error" }), { deadline, deferExecution: deadline !== undefined }); }
     catch (error) { results.push({ phase: "trigger_scan", status: "error", error: error instanceof Error ? error.message : "Unable to scan workflow triggers." }); }
   };
   // Receipts must be visible before a waiting action checks whether somebody replied.
@@ -1064,6 +1081,8 @@ export async function processDueFlowRuns(limit = 50, options: { syncMailbox?: bo
       }
     } catch (error) { return [{ phase: "mailbox_sync", status: "error", error: workflowErrorMessage(error) }]; }
   }
+  // The intake projection also feeds customer email history in the CRM.
+  if (!await workspaceAllowsFlowRuntime()) return results;
   // Intake never executes actions. Leave interrupted/due-run reads to resume
   // so they cannot consume the short slice reserved for receipt enrollment.
   if (limit === 0) { await scanTriggers(); return results; }
@@ -1097,7 +1116,7 @@ export async function processDueFlowRuns(limit = 50, options: { syncMailbox?: bo
         continue;
       }
     }
-    try { results.push({ runId: run.id, ...(await processFlowRun(run.id, { deadline: actionDeadline })) }); }
+    try { results.push({ runId: run.id, ...(await processAllowedFlowRun(run.id, { deadline: actionDeadline })) }); }
     catch (error) { results.push({ runId: run.id, status: "error", error: error instanceof Error ? error.message : "Unable to process this run." }); }
   }
   await scanTriggers();

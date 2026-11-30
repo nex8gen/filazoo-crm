@@ -9,7 +9,7 @@ import * as designTools from "../lib/portal-design.ts";
 import * as themeTools from "../lib/portal-themes.ts";
 import { translateUiText } from "../lib/i18n.ts";
 
-function actions(role = "admin") {
+function actions(role = "admin", hasWebsite = true) {
   const writes: unknown[][] = [];
   const invalidated: unknown[][] = [];
   let scoped = false;
@@ -19,6 +19,7 @@ function actions(role = "admin") {
     zod: { z },
     "next/cache": { revalidatePath: (...args: unknown[]) => invalidated.push(args) },
     "@/lib/auth": { requireWorkspaceMember: async (allowed: string[]) => { assert.deepEqual([...allowed], ["admin"]); if (role !== "admin") throw new Error("Forbidden"); return { id: "admin-id", workspaceId: "workspace-a", workspaceName: "Test business" }; } },
+    "@/lib/billing/feature-access": { requireWorkspaceFeature: async (workspaceId: string, feature: string) => { assert.equal(workspaceId, "workspace-a"); assert.equal(feature, "website"); if (!hasWebsite) throw new Error("Upgrade to Pro"); } },
     "@/lib/workspace-context": { withWorkspaceViewer: async (viewer: { workspaceId: string }, work: () => unknown) => { assert.equal(viewer.workspaceId, "workspace-a"); scoped = true; try { return await work(); } finally { scoped = false; } } },
     "@/lib/portal-design": designTools,
     "@/lib/portal-themes": themeTools,
@@ -31,13 +32,15 @@ function actions(role = "admin") {
   return { api: exports, writes, invalidated };
 }
 
-test("all theme mutations require an admin, including direct server action requests", async () => {
-  const { api, writes } = actions("viewer");
-  await assert.rejects(api.changePortalTheme({ themeId: "current", revision: 2, action: "remove" }), /Forbidden/);
-  await assert.rejects(api.createPortalTheme({ templateId: "studio", revision: 2 }), /Forbidden/);
-  await assert.rejects(api.publishPortalTheme({ themeId: "current", revision: 2 }), /Forbidden/);
-  await assert.rejects(api.updatePortalDesign({ design: designTools.defaultPortalDesign(), revision: 2, publish: true }), /Forbidden/);
-  assert.equal(writes.length, 0);
+test("all theme mutations require an admin on a plan with Website access", async () => {
+  for (const [role, hasWebsite, message] of [["viewer", true, /Forbidden/], ["admin", false, /Upgrade to Pro/]] as const) {
+    const { api, writes } = actions(role, hasWebsite);
+    await assert.rejects(api.changePortalTheme({ themeId: "current", revision: 2, action: "remove" }), message);
+    await assert.rejects(api.createPortalTheme({ templateId: "studio", revision: 2 }), message);
+    await assert.rejects(api.publishPortalTheme({ themeId: "current", revision: 2 }), message);
+    await assert.rejects(api.updatePortalDesign({ design: designTools.defaultPortalDesign(), revision: 2, publish: true }), message);
+    assert.equal(writes.length, 0);
+  }
 });
 
 test("library actions validate input and bind mutations to the authenticated workspace before revalidation", async () => {

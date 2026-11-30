@@ -5,10 +5,17 @@ import { env } from "../env.ts";
 import { evaluateSend } from "../outreach-policy.ts";
 import { CampaignDeliveryBlocked } from "../email-send-failure.ts";
 import { isCampaignContactEligible } from "../campaign-contact-eligibility.ts";
+import { requireWorkspaceFeature, WorkspaceFeatureUnavailableError } from "../billing/feature-access.ts";
 
 /** Recheck mutable eligibility at delivery, including after an attachment/footer is prepared. */
 export async function assertCampaignDelivery(viewer: WorkspaceViewer, input: EmailSendInput) {
   if (!input.campaign) return;
+  try {
+    await requireWorkspaceFeature(viewer.workspaceId, "marketing-campaigns");
+  } catch (error) {
+    if (error instanceof WorkspaceFeatureUnavailableError) throw new CampaignDeliveryBlocked(error.message);
+    throw error;
+  }
   const db = createSupabaseAdmin();
   const { data: campaign } = await db.from("marketing_assets").select("id,dispatch").eq("id", input.campaign.id).maybeSingle().throwOnError();
   if (!campaign?.dispatch || campaign.dispatch.userId !== viewer.id) throw new CampaignDeliveryBlocked("This campaign is not queued by this sender.");

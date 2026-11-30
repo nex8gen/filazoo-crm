@@ -2,7 +2,9 @@ import { NotificationToast } from "@/components/ui/notification-toast";
 import Link from "next/link";
 import { getWorkspaceSettings } from "@/lib/data/workspace-settings";
 import { FlowBuilder } from "@/components/flow-builder";
+import { PlanUpgradeBanner } from "@/components/plan-upgrade-banner";
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workspaceHasFeature } from "@/lib/billing/feature-access";
 import { resolveEmailFlowScope } from "@/lib/data/email-flows";
 import { listEmailFlows, listFlowFilterOptions, listFlowMemberOptions } from "@/lib/data/flows";
 import { getViewerMailboxes } from "@/lib/data/mailboxes";
@@ -14,6 +16,7 @@ export const metadata = { title: "Email workflows" };
 
 export default async function EmailFlowsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  if (!(await workspaceHasFeature(viewer.workspaceId, "workflow"))) return <PlanUpgradeBanner feature="workflow" workspaceId={viewer.workspaceId} />;
   const params = await searchParams;
   let scope: JsonConfig;
   try {

@@ -400,7 +400,7 @@ export async function getEmailInboxBackendData({ syncMailbox = true, history = f
   // There is nothing to enrich when access rules exclude the saved messages.
   const [companyResult, automation] = await Promise.all([
     visibleInbox.length ? (interactive ? optional(signal => listInboxCompanies([...visibleInbox].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, 100), assignedContacts, signal), { companies: [] }) : listInboxCompanies(visibleInbox, assignedContacts)) : Promise.resolve({ companies: [] }),
-    optional(signal => getEmailAutomationSettings(viewer.id, visibleInbox.filter((item) => item.direction === "inbound").length, signal), { enabled: false, queueCount: 0, steps: [] }),
+    optional(signal => getEmailAutomationSettings(viewer, visibleInbox.filter((item) => item.direction === "inbound").length, signal), { enabled: false, queueCount: 0, steps: [] }),
   ]);
 
   const companiesByEmail = new Map(companyResult.companies.filter((company) => company.email).map((company) => [company.email.toLowerCase(), company]));

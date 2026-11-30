@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import { homePrompts } from "../lib/home-prompts.ts";
 import * as history from "../lib/ai/chat-history.ts";
 import * as researchRequest from "../lib/ai/research-request.ts";
 import * as researchProgress from "../lib/ai/research-progress.ts";
@@ -29,6 +30,7 @@ for (const turnOff of [false, true]) test(`Analytics composer sends explicit com
   const completed = new Promise<void>(resolve => { finish = resolve; });
   const controller = { scope: history.conversationScope({ mode: "chat", pathname: "/analytics", pageContext: {} }), conversation: null, loading: false, ensure: async () => undefined, accept: () => finish() };
   const dependencies: Record<string, unknown> = {
+    "@/lib/home-prompts": { homePrompts },
     react, "next/navigation": { usePathname: () => "/analytics", useRouter: () => ({}) }, "motion/react": { motion: ui },
     "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
     "@/components/use-ai-conversation": { useAiConversation: () => controller },

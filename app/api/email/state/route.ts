@@ -25,7 +25,10 @@ export async function POST(request: Request) {
       const { data: contact } = parsed.data.contactEmail
         ? await createSupabaseAdmin().from("contacts").select("id,company_id").eq("email", parsed.data.contactEmail).maybeSingle()
         : { data: null };
-      automation = await enrollMatchingFlows({ type: "category_changed", conversationId: parsed.data.threadId || parsed.data.messageKey, messageKey: parsed.data.tagMessageKey ?? parsed.data.messageKey, contactId: contact?.id ?? null, companyId: contact?.company_id ?? null, category: parsed.data.category });
+      automation = await enrollMatchingFlows({ type: "category_changed", conversationId: parsed.data.threadId || parsed.data.messageKey, messageKey: parsed.data.tagMessageKey ?? parsed.data.messageKey, contactId: contact?.id ?? null, companyId: contact?.company_id ?? null, category: parsed.data.category }).catch(error => {
+        console.warn("Customer tag saved, but workflow enrollment failed.", error instanceof Error ? error.message : "Unknown error");
+        return [];
+      });
     }
     return Response.json({ ok: true, state: parsed.data, automation }, { status: 200 });
   } catch (error) {

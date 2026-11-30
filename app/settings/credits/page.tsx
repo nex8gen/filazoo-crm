@@ -3,6 +3,7 @@ import { ArrowUpRight, Building2, Package, Mail, Workflow, Send, HardDrive, User
 import { requireWorkspaceMember } from "@/lib/auth";
 import { billingOverview } from "@/lib/billing/overview";
 import { formatCredits, MICROS_PER_CREDIT, formatUsagePercent, usagePercent } from "@/lib/billing/credits";
+import { planIncludesFeature, workspaceFeatures } from "@/lib/billing/features";
 import { findPlan, plans } from "@/lib/billing/plans";
 import { alipayReady } from "@/lib/billing/alipay";
 import { getRechargePricing } from "@/lib/billing/recharge-pricing";
@@ -48,6 +49,8 @@ export default async function CreditsSettingsPage() {
   }
   const overview = await billingOverview(viewer).catch(() => null);
   if (!overview) return <Unavailable />;
+  const workflowsAvailable = overview.grandfathered || planIncludesFeature(overview.plan, "workflow");
+  const visibleResources = workflowsAvailable ? resources : resources.filter(({ key }) => key !== "flows" && key !== "workflowEmails");
   const subscriptionUrl = `/subscribe?workspace=${viewer.workspaceId}`;
   const isOwner = viewer.ownerId === viewer.id;
   const canManageSubscription = isOwner && !overview.complimentary && !overview.grandfathered;
@@ -76,7 +79,7 @@ export default async function CreditsSettingsPage() {
       <div className="settings-row-heading"><h2 id="workspace-usage-title">Workspace usage</h2></div>
       <div className="billing-card billing-usage-section">
       <div className="billing-resource-columns" aria-hidden="true"><span>Resource</span><div className="billing-resource-data"><span>Used / limit</span><span>Usage</span></div><span>Action</span></div>
-      <div className="billing-resource-grid">{resources.map(({ key, label, icon: Icon, href }) => {
+      <div className="billing-resource-grid">{visibleResources.map(({ key, label, icon: Icon, href }) => {
         const used = overview.usage[key] ?? 0;
         const cap = overview.limits[key];
         const percent = usagePercent(used, cap);
@@ -97,7 +100,11 @@ export default async function CreditsSettingsPage() {
       <div className="billing-comparison-scroll" tabIndex={0} role="region" aria-label="Plan comparison"><table><caption>Current workspace packages. Existing and complimentary workspace terms may differ. Prices shown in CNY, billed monthly.</caption><thead><tr><th scope="col">Included in your plan</th>{plans.map(plan => <th scope="col" key={plan.id}>{plan.name}{overview.plan === plan.id && !overview.grandfathered ? <span className="billing-small">{overview.complimentary ? "Complimentary access" : "Your plan"}</span> : null}<span className="billing-comparison-price"><span data-no-translate>¥{plan.amountFen / 100}</span><small> / month</small></span></th>)}</tr></thead><tbody>
         <tr><th scope="row">Included users</th>{plans.map(plan => <td key={plan.id} data-no-translate>{plan.members}</td>)}</tr>
         <tr><th scope="row">Monthly AI credits</th>{plans.map(plan => <td key={plan.id} data-no-translate>{formatCredits(plan.credits * MICROS_PER_CREDIT)}</td>)}</tr>
-        {resources.map(({ key, label }) => <tr key={key}><th scope="row">{label}</th>{plans.map(plan => <td key={plan.id} data-no-translate>{count(plan[key], key === "documentBytes")}</td>)}</tr>)}
+        {resources.map(({ key, label }) => <tr key={key}><th scope="row">{label}</th>{plans.map(plan => {
+          const locked = (key === "flows" || key === "workflowEmails") && !planIncludesFeature(plan.id, "workflow");
+          return <td key={plan.id} data-no-translate={locked ? undefined : true}>{locked ? "Unavailable" : count(plan[key], key === "documentBytes")}</td>;
+        })}</tr>)}
+        {(["marketing-campaigns", "website"] as const).map(feature => <tr key={feature}><th scope="row">{workspaceFeatures[feature].label}</th>{plans.map(plan => <td key={plan.id}>{planIncludesFeature(plan.id, feature) ? "Included" : "Unavailable"}</td>)}</tr>)}
       </tbody></table></div>
     </details>
     <footer className="billing-footer"><Link href={aiSettingsUrl}><SlidersHorizontal aria-hidden="true" />AI settings</Link></footer>

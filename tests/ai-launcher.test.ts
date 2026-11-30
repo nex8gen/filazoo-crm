@@ -52,7 +52,7 @@ async function mount(pathname = "/email") {
   }).outputText;
   vm.runInNewContext(code, { exports, document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, require: (name: string) => {
     if (name === "@/components/ai-icon") return { AiIcon: () => null };
-    if (name === "@/components/agent-icon") return { AgentIcon: () => null };
+    if (name === "@/components/agent-mascot") return { AgentMascot: ({ liveSize }: { liveSize?: number }) => React.createElement("span", { "data-live-size": liveSize }) };
     if (name === "@/components/home-prompt-icon") return { HomePromptIcon: ({ name }: { name: string }) => React.createElement("span", { "data-prompt-artwork": name }) };
     if (name === "@/components/language-provider") return { useLanguage: () => ({ t: (value: string) => value }) };
     if (name === "@/lib/page-ai-prompts") return { getPageAiPrompts };
@@ -64,7 +64,7 @@ async function mount(pathname = "/email") {
   async function render(route = pathname) {
     await React.act(async () => root.render(React.createElement(exports.AiLauncher, { key: route, pathname: route, onSelect: (mode, prompt) => launches.push({ mode, prompt }) })));
   }
-  function control(mode: "chat" | "agent") { return host.querySelector<HTMLButtonElement>(`[aria-label="Open Filazoo ${mode === "chat" ? "Chat" : "Agent"}"]`)!; }
+  function control(mode: "chat" | "agent") { return host.querySelector<HTMLButtonElement>(`[aria-label="Open NewAI ${mode === "chat" ? "Chat" : "Agent"}"]`)!; }
   function capsules() { return [...host.querySelectorAll<HTMLButtonElement>(".workspace-ai-launcher-prompt")]; }
   async function pointer(target: Element, type: string, pointerType = "mouse", relatedTarget: EventTarget | null = null) {
     const event = new dom.window.MouseEvent(type, { bubbles: true, relatedTarget });
@@ -74,6 +74,24 @@ async function mount(pathname = "/email") {
   await render();
   return { host, launches, render, control, capsules, pointer, close: async () => { await React.act(async () => root.unmount()); host.remove(); } };
 }
+
+test("the Agent orb animates in the collapsed and expanded launcher slots", async () => {
+  const ui = await mount();
+  try {
+    const idle = ui.host.querySelector(".workspace-ai-launcher-idle-agent")!;
+    const active = ui.control("agent");
+    assert.ok(idle.querySelector('[data-live-size="40"]'));
+    assert.equal(active.querySelector("[data-live-size]"), null);
+
+    await ui.pointer(ui.control("chat"), "pointerover");
+    assert.equal(idle.querySelector("[data-live-size]"), null);
+    assert.ok(active.querySelector('[data-live-size="36"]'));
+
+    await ui.pointer(ui.host.querySelector(".workspace-ai-launcher")!, "pointerout", "mouse", document.body);
+    assert.ok(idle.querySelector('[data-live-size="40"]'));
+    assert.equal(active.querySelector("[data-live-size]"), null);
+  } finally { await ui.close(); }
+});
 
 test("each hovered icon exposes only its own capsules, using home artwork and the correct handoff mode", async () => {
   const ui = await mount();

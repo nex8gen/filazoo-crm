@@ -83,8 +83,10 @@ test("customer search removes filter operators before building the PostgREST exp
 test("customer endpoint validates input and serves successful option reads without caching", async () => {
   let calls = 0;
   let authorized = true;
+  let workflowIncluded = true;
   const route = load("../app/api/flows/customers/route.ts", {
-    "@/lib/auth": { requireWorkspaceMember: async () => { if (!authorized) throw new Error("Authentication required"); } },
+    "@/lib/auth": { requireWorkspaceMember: async () => { if (!authorized) throw new Error("Authentication required"); return { workspaceId: "workspace" }; } },
+    "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => workflowIncluded ? undefined : new Response(null, { status: 403 }) },
     "@/lib/flow-customers": customerTypes,
     "@/lib/data/flow-customers": { listFlowCustomers: async () => { calls++; return { companies: [{ id: companyId, name: "Company" }], hasMore: false }; } },
   }).GET;
@@ -93,6 +95,8 @@ test("customer endpoint validates input and serves successful option reads witho
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal((await response.json()).companies[0].id, companyId);
   assert.equal((await route(new Request("https://crm.example.com/api/flows/customers?companyId=bad")) as Response).status, 400);
+  workflowIncluded = false;
+  assert.equal((await route(new Request("https://crm.example.com/api/flows/customers?kind=companies")) as Response).status, 403);
   authorized = false;
   await assert.rejects(route(new Request("https://crm.example.com/api/flows/customers?kind=companies")), /Authentication required/);
   assert.equal(calls, 1);

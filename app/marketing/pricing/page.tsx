@@ -3,7 +3,7 @@ import { ArrowDown, ArrowRight, Check, ChevronDown, CircleCheck, ShieldCheck } f
 import { MarketingFooter, MarketingHeader } from "@/components/marketing/marketing-chrome";
 import { MarketingPlanName } from "@/components/marketing/marketing-plan-name";
 import { formatCredits, MICROS_PER_CREDIT } from "@/lib/billing/credits";
-import { planFeatureGroups, type PlanFeature } from "@/lib/billing/features";
+import { planFeatureGroups, planIncludesFeature, type PlanFeature } from "@/lib/billing/features";
 import { plans } from "@/lib/billing/plans";
 import { MARKETING_APP_ORIGIN, MARKETING_ORIGIN } from "@/lib/marketing";
 import { PlanCards } from "./plan-cards";
@@ -28,8 +28,8 @@ const limits: { label: string; value: (plan: Plan) => string | number }[] = [
   { label: "Customer companies", value: plan => number.format(plan.companies) },
   { label: "Catalog products", value: plan => number.format(plan.products) },
   { label: "Connected mailboxes", value: plan => plan.mailboxes },
-  { label: "Saved workflows", value: plan => plan.flows },
-  { label: "Workflow emails per month", value: plan => number.format(plan.workflowEmails) },
+  { label: "Saved workflows", value: plan => planIncludesFeature(plan.id, "workflow") ? plan.flows : "Unavailable" },
+  { label: "Workflow emails per month", value: plan => planIncludesFeature(plan.id, "workflow") ? number.format(plan.workflowEmails) : "Unavailable" },
   { label: "Document storage", value: plan => `${plan.documentBytes / 1_000_000_000} GB` },
 ];
 
@@ -105,11 +105,12 @@ export default function PricingPage() {
                     {group.features.map(feature => <li key={feature.id}>
                       <Check size={16} aria-hidden="true" />
                       <div><span>{feature.label}</span>{feature.note && <small>{feature.note}</small>}</div>
-                      {(feature.availability || feature.beta) && <span className={styles.featureStatus}>
+                      {feature.workspaceFeature || feature.availability || feature.beta ? <span className={styles.featureStatus}>
+                        {feature.workspaceFeature ? <><span>Pro and Business</span>{feature.availability || feature.beta ? " · " : null}</> : null}
                         {feature.availability && featureAvailability[feature.availability]}
                         {feature.availability && feature.beta && " · "}
                         {feature.beta && "Beta"}
-                      </span>}
+                      </span> : null}
                     </li>)}
                   </ul>
                 </details>)}

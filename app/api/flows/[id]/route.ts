@@ -1,4 +1,5 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { WorkspaceFeatureUnavailableError } from "@/lib/billing/feature-access";
 import { deleteFlow, updateFlow } from "@/lib/data/flows";
 import { flowInputSchema } from "@/lib/flows";
 
@@ -13,7 +14,7 @@ export async function PUT(request: Request, context: Context) {
     return Response.json({ ok: true, flow: await updateFlow(viewer.id, id, parsed.data) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to update workflow.";
-    return Response.json({ ok: false, error: message }, { status: message === "Workflow not found." ? 404 : 500 });
+    return Response.json({ ok: false, error: message }, { status: error instanceof WorkspaceFeatureUnavailableError ? error.status : message === "Workflow not found." ? 404 : 500 });
   }
 }
 
@@ -25,6 +26,6 @@ export async function DELETE(_request: Request, context: Context) {
     return Response.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to delete workflow.";
-    return Response.json({ ok: false, error: message }, { status: message === "Workflow not found." ? 404 : 500 });
+    return Response.json({ ok: false, error: message }, { status: error instanceof WorkspaceFeatureUnavailableError ? error.status : message === "Workflow not found." ? 404 : 500 });
   }
 }

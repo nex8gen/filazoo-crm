@@ -133,7 +133,8 @@ test("comparison shows shared package limits and shares selection and billing wi
     ] as const;
     for (const [label, key] of metrics) {
       const row = [...table.querySelectorAll('tbody tr')].find(row => row.querySelector('[scope="row"]')?.textContent === label)!;
-      assert.deepEqual([...row.querySelectorAll('td')].map(cell => cell.textContent), catalog.plans.map(plan => plan[key].toLocaleString('en-US')));
+      assert.deepEqual([...row.querySelectorAll('td')].map(cell => cell.textContent), catalog.plans.map(plan =>
+        plan.id === "starter" && (key === "flows" || key === "workflowEmails") ? "Unavailable" : plan[key].toLocaleString('en-US')));
     }
     for (const plan of catalog.plans) {
       const monthlyPrice = `¥${(catalog.planPrice(plan, 'monthly').monthlyFen / 100).toLocaleString('en-US')}`;
@@ -142,6 +143,9 @@ test("comparison shows shared package limits and shares selection and billing wi
       assert.equal(ui.host.querySelector(`[name="plan"][value="${plan.id}"]`)!.getAttribute('aria-label'), `${plan.name} plan, CNY ${monthlyPrice.slice(1)} per workspace per month`);
       assert.match(table.querySelector(`[data-feature="variants"] td[data-plan="${plan.id}"]`)!.textContent!, /Included/);
       assert.match(table.querySelector(`[data-feature="social"] td[data-plan="${plan.id}"]`)!.textContent!, /Limited access/);
+      for (const [id, paidStatus] of [["campaigns", "Account required"], ["portal-builder", "Included"], ["workflows", "Included"]]) {
+        assert.equal(table.querySelector(`[data-feature="${id}"] td[data-plan="${plan.id}"]`)!.textContent, plan.id === "starter" ? "Unavailable" : paidStatus);
+      }
     }
     await ui.click('[aria-label="Select Business from comparison"]');
     assert.equal(ui.host.querySelector<HTMLInputElement>('[name="plan"]:checked')?.value, 'business');
@@ -173,7 +177,7 @@ test("unavailable payment stays disabled and every plan includes the catalog's a
       assert.match(card.textContent!, new RegExp(plan.credits.toLocaleString("en-US")));
       assert.match(card.textContent!, new RegExp(plan.companies.toLocaleString("en-US")));
       assert.match(card.textContent!, new RegExp(`${plan.documentBytes / 1e9} GB`));
-      assert.equal(card.querySelectorAll("li").length, 6);
+      assert.equal(card.querySelectorAll("li").length, plan.id === "starter" ? 4 : 6);
     }
   } finally { await ui.dispose(); }
 });

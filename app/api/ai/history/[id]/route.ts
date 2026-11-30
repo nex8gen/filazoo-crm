@@ -3,7 +3,7 @@ import { getWorkspaceViewer } from "@/lib/auth";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { conversationPatchSchema } from "@/lib/ai/chat-history";
-import { ownedConversation, conversationMessages, conversationActions, presentConversation, HistoryError } from "@/lib/ai/chat-history-server";
+import { ownedConversation, conversationMessages, conversationActions, conversationAttachments, presentConversation, HistoryError } from "@/lib/ai/chat-history-server";
 
 const headers = { "Cache-Control": "private, no-store" };
 type Context = { params: Promise<{ id: string }> };
@@ -27,13 +27,17 @@ async function handle(request: Request, context: Context, method: "GET" | "PATCH
       return Response.json({ success: true }, { headers });
     }
     const row = await ownedConversation(id, viewer);
-    const db = createSupabaseAdmin();
     if (method === "GET") {
-      const before = new URL(request.url).searchParams.get("before");
+      const { searchParams } = new URL(request.url);
+      const before = searchParams.get("before");
       if (before !== null && !z.coerce.number().int().positive().safeParse(before).success) throw new HistoryError("Invalid message page.", 400);
       const page = await conversationMessages(id, 40, before === null ? undefined : Number(before));
       const ids = page.messages.flatMap((m) => m.actions?.map((a) => a.id) ?? []);
-      return Response.json({ conversation: presentConversation(row), ...page, actionResults: await conversationActions(id, viewer, ids) }, { headers });
+      const [actionResults, attachments] = await Promise.all([
+        conversationActions(id, viewer, ids),
+        before === null && searchParams.get("files") === "true" ? conversationAttachments(id, page) : undefined,
+      ]);
+      return Response.json({ conversation: presentConversation(row), ...page, actionResults, attachments }, { headers });
     }
     if (method === "PATCH") {
       const text = await request.text();
@@ -41,7 +45,7 @@ async function handle(request: Request, context: Context, method: "GET" | "PATCH
       let body: unknown; try { body = JSON.parse(text); } catch { /* Validated below. */ }
       const parsed = conversationPatchSchema.safeParse(body);
       if (!parsed.success) throw new HistoryError("Choose a title, pin or archive change.", 400);
-      const { data, error } = await db.from("ai_conversations").update(parsed.data).eq("id", id).eq("user_id", viewer.id).is("active_request", null).select("id").maybeSingle();
+      const { data, error } = await createSupabaseAdmin().from("ai_conversations").update(parsed.data).eq("id", id).eq("user_id", viewer.id).is("active_request", null).select("id").maybeSingle();
       if (error) throw new HistoryError("Unable to update this conversation.", 503);
       if (!data) throw new HistoryError("Wait for the current request to finish before changing history.");
       return Response.json({ success: true }, { headers });

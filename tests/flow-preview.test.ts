@@ -82,6 +82,7 @@ test("preview endpoint rejects unauthenticated, foreign-origin and malformed req
   let authenticated = false, calls = 0;
   const route = load("../app/api/flows/preview/route.ts", {
     "@/lib/auth": { getWorkspaceViewer: async () => authenticated ? { id: "member", role: "viewer" } : null },
+    "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
     "@/lib/flow-preview": preview,
     "@/lib/data/flow-preview": { previewFlow: async () => { calls++; return { ok: true }; } },
   });

@@ -157,7 +157,6 @@
   height: 100%;
   place-items: center;
 }
-.workspace-ai-launcher-idle .ai-robot-head { animation: none; }
 .workspace-ai-launcher[data-expanded="true"] .workspace-ai-launcher-idle-track { animation-play-state: paused; }
 .workspace-ai-launcher[data-expanded="true"] .workspace-ai-launcher-idle { opacity: 0; }
 

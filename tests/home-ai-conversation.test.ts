@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import { homePrompts } from "../lib/home-prompts.ts";
 import * as history from "../lib/ai/chat-history.ts";
 import * as researchRequest from "../lib/ai/research-request.ts";
 import * as researchProgress from "../lib/ai/research-progress.ts";
@@ -14,12 +15,13 @@ import { notificationToastModule } from "./helpers/notification-toast.ts";
 
 const require = createRequire(import.meta.url);
 type Element = { type?: unknown; props?: Record<string, unknown> & { children?: unknown } };
-function find(value: unknown, type: unknown): Element | undefined {
+function findMatching(value: unknown, match: (element: Element) => boolean): Element | undefined {
   if (!value || typeof value !== "object") return;
-  if (Array.isArray(value)) return value.map(child => find(child, type)).find(Boolean);
+  if (Array.isArray(value)) return value.map(child => findMatching(child, match)).find(Boolean);
   const element = value as Element;
-  return element.type === type ? element : find(element.props?.children, type);
+  return match(element) ? element : findMatching(element.props?.children, match);
 }
+const find = (value: unknown, type: unknown) => findMatching(value, element => element.type === type);
 
 for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect"] as const) {
   const fail = outcome === "failure";
@@ -56,6 +58,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       accept() {},
     };
     const dependencies: Record<string, unknown> = {
+      "@/lib/home-prompts": { homePrompts },
       react, "next/navigation": { usePathname: () => pathname, useRouter: () => ({}) }, "motion/react": { motion: ui },
       "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
       "@/components/use-ai-conversation": { useAiConversation: (_input: unknown, _restore: unknown, _enabled: boolean, all: boolean, resume: boolean, page: boolean) => {
@@ -68,6 +71,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       "@/components/ui/ai-mascot-input": { AiMascotInput: MascotComposer },
       "@/components/column-resize-handle": { ColumnResizeHandle: ResizeHandle },
       "@/components/ai-history-menu": { AiHistoryMenu: HistoryMenu },
+      "@/components/ai-conversation-files": { conversationFiles: () => [] },
       "@/components/ui/ai-agent-response": { StreamingText, ThinkingState },
       "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => ({ images: [], files: [], setFiles() {}, processing: false, clear() {}, setImages() {} }) },
       "@/lib/ai/chat-history": history, "@/lib/ai/research-request": researchRequest, "@/lib/ai/research-progress": researchProgress,
@@ -111,7 +115,20 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     assert.ok(page);
     if (surface === "home") {
       assert.equal(page.props?.id, "workspace-ai-content");
-      assert.equal(find(page, ResizeHandle), undefined, "page conversations do not resize or use a sidebar");
+      assert.equal(find(page, ResizeHandle), undefined, "the full page does not use the floating sidebar resize handle");
+      const rail = findMatching(page, element => element.type === "aside" && element.props?.["aria-label"] === "Conversation history");
+      assert.equal(find(rail, HistoryMenu)?.props?.presentation, "rail");
+      const toolbar = findMatching(page, element => element.type === "header" && element.props?.["aria-label"] === "AI conversation controls");
+      const modeGroup = findMatching(toolbar, element => element.props?.["aria-label"] === "AI assistant mode");
+      const activeControl = findMatching(modeGroup, element => element.type === "button" && element.props?.["aria-pressed"] === true);
+      assert.equal((activeControl?.props?.children as unknown[] | undefined)?.at(-1), mode === "chat" ? "Chat" : "Agent");
+      const welcome = findMatching(page, element => element.props?.["data-ai-empty"] === true);
+      assert.ok(welcome, "a new conversation groups the welcome heading and composer");
+      assert.ok(find(welcome, "h1"));
+      assert.equal(find(welcome, Composer)?.props?.compact, true);
+      assert.ok(findMatching(welcome, element => element.props?.["aria-label"] === "Suggested prompts"));
+      assert.equal(findMatching(welcome, element => element.props?.role === "log"), undefined);
+      assert.equal(findMatching(page, element => element.props?.["aria-label"] === "Conversation files"), undefined);
     }
     if (surface === "home") assert.equal(find(page, Composer)?.props?.busy, true, "queue waits for context and history readiness");
     assert.equal(requests.length, 0);
@@ -137,7 +154,14 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       assert.deepEqual(activity.map(step => step.label), ["Loading workspace context", "Preparing your answer"]);
       assert.ok(activity.every(step => step.status === "complete"));
     }
-    (find(result, HistoryMenu)?.props?.onClose as () => void)();
+    if (surface === "home") {
+      assert.ok(findMatching(result, element => element.props?.role === "log"), "the conversation takes the place of the welcome layout");
+      assert.equal(findMatching(result, element => element.props?.["data-ai-empty"] === true), undefined);
+      assert.equal(find(result, Composer)?.props?.compact, true);
+      const backButton = findMatching(result, element => element.props?.["aria-label"] === "Back to overview");
+      assert.ok(backButton);
+      (backButton.props?.onClick as () => void)();
+    } else (find(result, HistoryMenu)?.props?.onClose as () => void)();
     assert.equal(closes, 1, "back to overview closes the page view");
     render(false); render();
     await new Promise(resolve => setImmediate(resolve));

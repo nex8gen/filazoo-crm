@@ -12,7 +12,7 @@ import { portableToolSchema } from "../lib/ai/tool-schema.ts";
 const parent = "a1111111-1111-4111-8111-111111111111";
 const companyId = "b2222222-2222-4222-8222-222222222222";
 const taskId = "c3333333-3333-4333-8333-333333333333";
-const company: PreparedAgentAction = { type: "create_company", company: { name: "Synthetic", country: "US", segment: "Printing", website: "", city: "", contactName: "", contactRole: "", contactEmail: "" } };
+const company: PreparedAgentAction = { type: "create_company", company: { name: "Synthetic", country: "", segment: "", website: "", city: "", contactName: "", contactRole: "", contactEmail: "buyer@example.com" } };
 const task: PreparedAgentAction = { type: "crm_action", operation: { op: "create_task", companyId, title: "Follow up", priority: "normal" }, target: "Synthetic", fingerprint: "a".repeat(64), preview: { title: "Follow up" } };
 const plan = () => workflowActionSchema.parse({ type: "run_workflow", steps: [
   { id: "customer", tool: "create_company", input: company },

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import { homePrompts } from "../lib/home-prompts.ts";
 import { recoverAgentAction } from "../lib/ai/action-recovery.ts";
 import * as history from "../lib/ai/chat-history.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
@@ -49,6 +50,7 @@ for (const interruption of ["disconnect", "html-response"]) test(`approval recov
     return Response.json({ status: "completed", success: "Email draft prepared.", draft: { to: "buyer@example.com" } });
   };
   const dependencies: Record<string, unknown> = {
+    "@/lib/home-prompts": { homePrompts },
     react, "motion/react": { motion: ui },
     "next/navigation": { usePathname: () => "/email", useRouter: () => ({ refresh: () => { refreshes++; } }) },
     "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (text: string) => text }) },

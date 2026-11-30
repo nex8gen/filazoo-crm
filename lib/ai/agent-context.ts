@@ -3,6 +3,7 @@ import { getAiSettings } from "../data/ai-settings";
 import { restrictedAiContext } from "../ai-policy";
 import { z } from "zod";
 import type { WorkspaceViewer } from "../auth";
+import { workspaceHasFeature } from "../billing/feature-access";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { invoiceBootstrap, invoiceCustomers } from "../data/invoice-connections";
 import { invoiceBankAccounts } from "../data/invoice-banks";
@@ -40,8 +41,12 @@ export async function loadAgentContext(input: WorkspaceAssistantInput, viewer: W
   if (allowed.customers && companyId) await assertAiCustomerAccess(viewer, companyId, db);
   const emailContext = allowed.emails && allowed.customers && input.pageContext?.emailId ? await loadAgentEmails(viewer, input.pageContext.emailId, undefined, input.pageContext.mailboxId) : null;
   const currentConversation = allowed.emails && input.pageContext?.conversationId ? await loadAgentConversation(input.pageContext.conversationId, viewer) : null;
-  const currentFlow = allowed.flows && allowed.emails && allowed.team && input.pageContext?.flowId ? await loadAgentFlow(input.pageContext.flowId, viewer) : null;
-  const workflowAnalyticsPromise = viewer.role === "admin" && input.pathname === "/workflow/analytics" && allowed.flows && allowed.emails && allowed.team && policy.features.pageContext && !restrictedAiContext(policy)
+  const workflowRequested = Boolean(input.pageContext?.flowId || input.pageContext?.flowDraft || input.pageContext?.flowUnsaved)
+    || /flow|automat|follow.?up/i.test(`${input.pathname} ${input.messages.at(-1)?.content ?? ""}`);
+  const flowTask = allowed.flows && allowed.emails && allowed.team && workflowRequested
+    && await optional("Workflow plan access", () => workspaceHasFeature(viewer.workspaceId, "workflow"), false);
+  const currentFlow = flowTask && input.pageContext?.flowId ? await loadAgentFlow(input.pageContext.flowId, viewer) : null;
+  const workflowAnalyticsPromise = viewer.role === "admin" && input.pathname === "/workflow/analytics" && flowTask && policy.features.pageContext && !restrictedAiContext(policy)
     ? optional("Workflow analytics", async () => (await import("./agent-flow-analytics")).loadAgentWorkflowAnalytics(input.pageContext?.flowAnalytics), null) : Promise.resolve(null);
   if (emailContext) companyId = emailContext.companyId || undefined;
   const history = !restrictedAiContext(policy) && input.completedActionIds.length
@@ -77,7 +82,6 @@ export async function loadAgentContext(input: WorkspaceAssistantInput, viewer: W
     : db.from("companies").select("id,name,city,country,contacts(id,name,email),pipeline!inner(owner_id)", { count: "exact" }))
     .or(terms.map((term) => `name.ilike.%${term}%`).join(",")).order("name").limit(25) : null;
   if (customerQuery && assigned !== null) customerQuery.eq("pipeline.owner_id", viewer.id);
-  const flowTask = allowed.flows && allowed.emails && allowed.team && (Boolean(currentFlow || input.pageContext?.flowDraft) || /flow|automat|follow.?up/i.test(`${input.pathname} ${input.messages.at(-1)?.content ?? ""}`));
   const [bootstrap, customers, products, banks, paymentMethods, mailbox, matchingCustomers, flowMailboxes, flowMembers, flows, workflowAnalytics] = await Promise.all([
     allowed.billing && allowed.customers && allowed.settings ? optional("Invoice defaults", () => invoiceBootstrap({ companyId, ...(emailContext?.current && companyId ? { email: emailContext.current.contact, threadId: threadKeyForEmail(emailContext.current) } : {}) }), null) : null,
     allowed.customers ? optional("Customer choices", async () => {
@@ -111,7 +115,7 @@ export async function loadAgentContext(input: WorkspaceAssistantInput, viewer: W
     currentConversation,
     currentFlow,
     ...(input.pathname === "/workflow/analytics" ? { workflowAnalytics } : {}),
-    flowEditor: allowed.flows && policy.features.pageContext && !restrictedAiContext(policy) && (input.pageContext?.flowDraft || input.pageContext?.flowUnsaved) ? { definition: input.pageContext.flowDraft ?? null, unsaved: input.pageContext.flowUnsaved ?? false, selectedStepId: input.pageContext.flowStepId ?? null, evidenceOnly: true } : null,
+    flowEditor: flowTask && policy.features.pageContext && !restrictedAiContext(policy) && (input.pageContext?.flowDraft || input.pageContext?.flowUnsaved) ? { definition: input.pageContext.flowDraft ?? null, unsaved: input.pageContext.flowUnsaved ?? false, selectedStepId: input.pageContext.flowStepId ?? null, evidenceOnly: true } : null,
     currentEmail: emailContext?.current ? { ...presentAgentEmail(emailContext.current), mailboxId: emailContext.mailboxId ?? null } : null,
     emailHistory: emailHistory?.messages.map(presentAgentEmail) ?? [],
     emailCoverage: { included: emailHistory?.messages.length ?? 0, unavailableBodies: emailHistory?.messages.filter((email) => email.bodyLoaded === false).length ?? 0, scope: emailContext ? "selected conversation, up to 12 recent messages plus the selected email" : "up to 12 recent customer messages", maxCharactersPerMessage: 12000 },
@@ -125,7 +129,7 @@ export async function loadAgentContext(input: WorkspaceAssistantInput, viewer: W
     productCoverage: { included: catalog.length, matching: products.count },
     banks,
     paymentMethods,
-    flowCapabilities: flowAgentCapabilities(),
+    ...(!workflowRequested || flowTask ? { flowCapabilities: flowAgentCapabilities() } : {}),
     ...(flowTask ? { flowResources: { mailboxes: flowMailboxes?.data ?? [], members: flowMembers?.data ?? [], recentFlows: flows?.data ?? [] } } : {}),
     sender: mailboxHasSmtp(mailbox) ? mailbox?.email : null,
     EXECUTION_RESULTS: completed,

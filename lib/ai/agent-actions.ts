@@ -20,7 +20,10 @@ export const preparedAgentEmailSchema = agentEmailSchema.extend({
   references: z.array(z.string().regex(/^<[^<>\s]+>$/)).max(100).optional(),
 }).strict();
 export const preparedAgentActionSchema = z.discriminatedUnion("type", [
-  workspaceActionSchema.options[0],
+  // Old review cards can still be declined. Creation always validates the required email.
+  workspaceActionSchema.options[0].extend({ company: workspaceActionSchema.options[0].shape.company.extend({
+    contactEmail: workspaceActionSchema.options[0].shape.company.shape.contactEmail.or(z.literal("")).default(""),
+  }) }),
   z.object({ type: z.literal("create_invoice"), document: invoiceDocumentSchema, order: purchaseOrderCreateSchema.optional(), email: preparedAgentEmailSchema.optional() }).strict(),
   z.object({ type: z.literal("update_invoice"), invoiceId: z.uuid(), revision: z.number().int().positive(), document: invoiceDocumentSchema, email: preparedAgentEmailSchema.optional() }).strict(),
   z.object({ type: z.literal("send_invoice"), invoiceId: z.uuid(), revision: z.number().int().positive(), document: invoiceDocumentSchema, email: preparedAgentEmailSchema }).strict(),

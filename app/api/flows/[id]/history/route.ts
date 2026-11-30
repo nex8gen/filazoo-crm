@@ -1,9 +1,12 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { listFlowHistory } from "@/lib/data/flow-history";
 import { flowHistoryFilters, type FlowHistoryFilter } from "@/lib/flow-history";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
-  await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const { id } = await context.params;
   const params = new URL(request.url).searchParams;
   const page = Number(params.get("page") || "0");

@@ -85,6 +85,7 @@ function routeFixture() {
   let saved = 0, conflict = false, denied = false;
   const dependencies: Record<string, unknown> = {
     "@/lib/auth": { requireWorkspaceMember: async (roles: string[]) => { assert.ok(roles.includes("bd_manager")); assert.equal(roles.includes("viewer"), false); if (denied) throw new Error("Access denied"); return { id: "actor", role: "operator" }; } },
+    "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
     "@/lib/workspace-context": { withWorkspaceViewer: async (_viewer: unknown, run: () => Promise<unknown>) => run() },
     "@/lib/flow-editor-draft": { flowEditorSaveSchema },
     "@/lib/data/flow-editor-draft": { saveFlowEditingCopy: async () => { saved++; if (conflict) throw new Error("Workflow changed. Reload before saving."); return { id }; } },

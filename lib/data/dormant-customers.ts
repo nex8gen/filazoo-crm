@@ -1,6 +1,7 @@
 import "server-only";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import type { WorkspaceViewer } from "../auth.ts";
+import { workspaceHasFeature } from "../billing/feature-access.ts";
 import type { NormalizedMailboxRecord } from "../mailbox-utils.ts";
 import type { FollowupActionRecord } from "../email-followup-filters.ts";
 import { allFlowActions } from "../flow-engine.ts";
@@ -26,6 +27,7 @@ export async function dormantRunEligible(userId: string, months: number, company
 }
 
 export async function listDormantActions(viewer: WorkspaceViewer, mailbox: Pick<NormalizedMailboxRecord, "id">, authorizedMailboxes?: Awaited<ReturnType<typeof getViewerMailboxes>>): Promise<FollowupActionRecord[]> {
+  if (!await workspaceHasFeature(viewer.workspaceId, "workflow").catch(() => false)) return [];
   const db = createSupabaseAdmin();
   const mailboxes = authorizedMailboxes ?? await getViewerMailboxes(viewer.id, true);
   const { data: flows } = await db.from("flows").select("id,status").eq("user_id", viewer.id).eq("trigger_type", "dormant_customer").throwOnError();

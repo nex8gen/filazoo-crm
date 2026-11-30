@@ -28,7 +28,7 @@ function fixture(viewer = { id: "owner", role: "bd_manager" }) {
     };
     return query;
   } };
-  const deps: Record<string, unknown> = { "server-only": {}, "../auth.ts": { requireWorkspaceMember: async () => viewer }, "../supabase/admin.ts": { createSupabaseAdmin: () => db }, "../flow-recovery.ts": recovery };
+  const deps: Record<string, unknown> = { "server-only": {}, "../auth.ts": { requireWorkspaceMember: async () => viewer }, "../billing/feature-access.ts": { requireWorkspaceFeature: async () => {} }, "../supabase/admin.ts": { createSupabaseAdmin: () => db }, "../flow-recovery.ts": recovery };
   const exports: { recoverFlowRun?: (flowId: string, runId: string, action: string) => Promise<{ status: string }> } = {};
   const source = ts.transpileModule(readFileSync(new URL("../lib/data/flow-recovery.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(source, { exports, require: (id: string) => deps[id], Date });

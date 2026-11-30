@@ -1,4 +1,5 @@
 import { getWorkspaceViewer } from "@/lib/auth";
+import { requireWorkspaceFeature, WorkspaceFeatureUnavailableError } from "@/lib/billing/feature-access";
 import { marketingAssetInputSchema } from "@/lib/marketing-assets";
 import { requireAiFeature } from "@/lib/data/ai-settings";
 import { AiPolicyError, aiBehaviorInstruction } from "@/lib/ai-policy";
@@ -18,6 +19,7 @@ export async function POST(request: Request) {
   if (!parsed.success || !parsed.data.offer) return Response.json({ error: "Add a promotion name, valid dates, and an offer before drafting." }, { status: 400, headers });
   return withWorkspaceViewer(viewer, async () => {
     try {
+      await requireWorkspaceFeature(viewer.workspaceId, "marketing-campaigns");
       const policy = await requireAiFeature("email", "emails");
       if (policy.actions.emailDrafts === "deny") throw new AiPolicyError("AI drafting is disabled in your workspace AI settings.");
       const token = await resolveGatewayTokenAsync();
@@ -32,6 +34,7 @@ export async function POST(request: Request) {
       if (!message.trim() || message.length > 12000) throw new Error("Invalid draft output");
       return Response.json({ message: message.trim() }, { headers });
     } catch (error) {
+      if (error instanceof WorkspaceFeatureUnavailableError) return Response.json({ error: error.message }, { status: error.status, headers });
       const budgetError = error instanceof Error && error.name === "AiBudgetError";
       return Response.json({ error: error instanceof AiPolicyError || budgetError ? error.message : "AI drafting is temporarily unavailable. Your current message has been kept." }, { status: error instanceof AiPolicyError ? 403 : budgetError ? 429 : 503, headers });
     }

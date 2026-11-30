@@ -55,6 +55,7 @@ test("domain website rendering never reads customer sessions and account access 
   let sessionReads = 0;
   let token: string | undefined = undefined;
   let validSession = false;
+  let hasWebsite = true;
   const filters: [string, unknown][] = [];
   const design = defaultPortalDesign();
   design.heading = "Private account heading";
@@ -63,6 +64,7 @@ test("domain website rendering never reads customer sessions and account access 
     "next/headers": { headers: async () => new Headers({ host: "portal.example.com" }), cookies: async () => { cookiesRead++; return { get: () => token ? { value: token } : undefined }; } },
     "next/navigation": { notFound: () => { throw new Error("not-found"); }, redirect: (url: string) => { throw new Error(`redirect:${url}`); } },
     "@/lib/data/portal-domain-routing": { findPortalDomain: async () => ({ workspace_id: "tenant-a", status: "connected" }) },
+    "@/lib/billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, "tenant-a"); assert.equal(feature, "website"); return hasWebsite; } },
     "@/lib/workspace-context": { withWorkspaceContext: async (id: string, work: () => unknown) => { assert.equal(id, "tenant-a"); return work(); } },
     "@/lib/data/portal-design": { getPublishedPortalDesign: async () => design },
     "@/lib/supabase/control": { createSupabaseControl: () => ({ from: () => {
@@ -94,6 +96,10 @@ test("domain website rendering never reads customer sessions and account access 
   design.website = website.portalWebsiteDesign(design);
   design.website.pages.find(page => page.id === "about")!.enabled = false;
   await assert.rejects(exports.PortalDomainPage({ page: "pages/about" }), /not-found/);
+  hasWebsite = false;
+  await assert.rejects(exports.PortalDomainPage({ page: "home" }), /not-found/);
+  await assert.rejects(exports.PortalDomainPage({ page: "pages/contact" }), /not-found/);
+  await assert.rejects(exports.PortalDomainPage({ page: "account" }), /redirect:\/customer\/invoices\/invoice-a/);
 });
 
 test("custom website domains bypass the staff shell even when their visible URL is the home page", async () => {

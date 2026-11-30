@@ -17,6 +17,7 @@ test("history route validates filters and pagination before querying and disable
   let missing = false;
   const route = load("../app/api/flows/[id]/history/route.ts", {
     "@/lib/auth": { requireWorkspaceMember: async () => ({ id: "viewer", role: "viewer" }) },
+    "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
     "@/lib/flow-history": { flowHistoryFilters },
     "@/lib/data/flow-history": { listFlowHistory: async () => { calls++; if (missing) throw new Error("Workflow not found."); return { entries: [], hasMore: false }; } },
   });

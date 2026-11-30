@@ -17,7 +17,7 @@ const parent = "b2222222-2222-4222-8222-222222222222";
 const savedCompany = "c3333333-3333-4333-8333-333333333333";
 const savedTask = "d4444444-4444-4444-8444-444444444444";
 const viewer = { id: owner, role: "admin" } as WorkspaceViewer;
-const company = actions.preparedAgentActionSchema.parse({ type: "create_company", company: { name: "Synthetic", country: "US", segment: "Printing" } });
+const company = actions.preparedAgentActionSchema.parse({ type: "create_company", company: { name: "Synthetic", contactEmail: "buyer@example.com" } });
 const task = (companyId: string) => actions.preparedAgentActionSchema.parse({ type: "crm_action", operation: { op: "create_task", companyId, title: "Follow up", priority: "normal" }, target: "Synthetic", fingerprint: "a".repeat(64), preview: {} });
 const plan = schemas.workflowActionSchema.parse({ type: "run_workflow", steps: [
   { id: "customer", tool: "create_company", input: company },

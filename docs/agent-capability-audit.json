@@ -1,11 +1,11 @@
 {
-  "contractVersion": "2026-11-07.2",
+  "contractVersion": "2026-11-30.1",
   "generatedOn": "2026-11-28",
   "capabilities": [
     {
       "name": "create_company",
       "domain": "customers",
-      "description": "Create a customer company and its contact. Stages a proposal only; execution is separate."
+      "description": "Create a customer company. Only company.name and company.contactEmail are required. Use the supplied contact email and omit unknown optional fields, including country and segment. Stages a proposal only; execution is separate."
     },
     {
       "name": "create_invoice",
@@ -868,6 +868,18 @@
       "explanation": "Identity, workspace or ownership flow uses the authenticated account controls."
     },
     {
+      "surface": "app/auth/wechat/link-actions.ts#connectWechat",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Identity, workspace or ownership flow uses the authenticated account controls."
+    },
+    {
+      "surface": "app/auth/wechat/token/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Identity, workspace or ownership flow uses the authenticated account controls."
+    },
+    {
       "surface": "app/company-analysis-actions.ts#createAnalysisFollowup",
       "mode": "guided",
       "tools": [],
@@ -1337,6 +1349,12 @@
     },
     {
       "surface": "app/subscribe/discount-actions.ts#applyCreditDiscount",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "The authenticated workspace owner chooses a plan at /subscribe, reviews the recipient and price, and authorizes payment directly in Alipay. The application checks provider evidence before granting access. General chat must hand off to these controls and cannot claim a payment or subscription is active."
+    },
+    {
+      "surface": "app/subscribe/discount-actions.ts#applySubscriptionDiscount",
       "mode": "guided",
       "tools": [],
       "explanation": "The authenticated workspace owner chooses a plan at /subscribe, reviews the recipient and price, and authorizes payment directly in Alipay. The application checks provider evidence before granting access. General chat must hand off to these controls and cannot claim a payment or subscription is active."

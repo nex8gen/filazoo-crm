@@ -7,13 +7,19 @@ import { z } from "zod";
 import { campaignConfigSchema } from "../lib/email-campaigns.ts";
 import { marketingYearSchema } from "../lib/marketing-assets.ts";
 
-function load(options: { anonymous?: boolean; viewer?: boolean; failure?: boolean } = {}) {
+function load(options: { anonymous?: boolean; viewer?: boolean; failure?: boolean; starter?: boolean } = {}) {
   const calls: string[] = [];
   class MarketingAssetError extends Error { status = 400; }
+  class WorkspaceFeatureUnavailableError extends Error { status = 403; }
   const service = (name: string) => { calls.push(name); if (options.failure) throw new Error("Private credentials"); };
   const deps: Record<string, unknown> = {
     zod: { z },
-    "@/lib/auth": { getWorkspaceViewer: async () => options.anonymous ? null : { id: "user", role: options.viewer ? "viewer" : "operator" } },
+    "@/lib/auth": { getWorkspaceViewer: async () => options.anonymous ? null : { id: "user", workspaceId: "workspace", role: options.viewer ? "viewer" : "operator" } },
+    "@/lib/billing/feature-access": { WorkspaceFeatureUnavailableError, requireWorkspaceFeature: async (workspaceId: string, feature: string) => {
+      assert.equal(workspaceId, "workspace");
+      assert.equal(feature, "marketing-campaigns");
+      if (options.starter) throw new WorkspaceFeatureUnavailableError("Upgrade to Pro.");
+    } },
     "@/lib/email-campaigns": { campaignConfigSchema }, "@/lib/marketing-assets": { marketingYearSchema },
     "@/lib/data/marketing-assets": { MarketingAssetError },
     "@/lib/data/email-campaigns": {
@@ -41,6 +47,18 @@ test("campaign endpoints authenticate, reject cross-site requests, and deny view
   assert.equal((await viewer.api.POST(request({ action: "queue", id, year: 2026, updatedAt: "2026-11-12T01:00:00Z" }))).status, 403);
   assert.equal((await viewer.api.POST(request({ action: "preview", config: {} }, "https://attacker.test"))).status, 403);
   assert.deepEqual(viewer.calls, ["options"]);
+});
+
+test("Starter cannot read campaign options, preview audiences, inspect delivery, or queue campaigns", async () => {
+  const { api, calls } = load({ starter: true });
+  assert.equal((await api.GET()).status, 403);
+  for (const input of [{ action: "preview", config: {} }, { action: "delivery", id }, { action: "queue", id, year: 2026, updatedAt: "2026-11-12T01:00:00Z" }]) {
+    const response = await api.POST(request(input));
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    assert.match(await response.text(), /Upgrade to Pro/);
+  }
+  assert.deepEqual(calls, []);
 });
 
 test("recipient previews return real totals while limiting exposed preview contacts", async () => {

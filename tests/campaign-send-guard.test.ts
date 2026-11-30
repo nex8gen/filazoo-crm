@@ -38,8 +38,10 @@ function load(options: { unsubscribed?: boolean; suppressed?: boolean; recent?: 
     };
     return query;
   } };
+  class WorkspaceFeatureUnavailableError extends Error {}
   const dependencies: Record<string, unknown> = {
     "../supabase/admin.ts": { createSupabaseAdmin: () => db },
+    "../billing/feature-access.ts": { WorkspaceFeatureUnavailableError, requireWorkspaceFeature: async () => {} },
     "../env.ts": { env: { DAILY_SEND_LIMIT: 100, BOUNCE_PAUSE_PERCENT: 5, dryRun: options.dryRun ?? false } },
     "../outreach-policy.ts": { evaluateSend }, "../email-send-failure.ts": { CampaignDeliveryBlocked },
     "../campaign-contact-eligibility.ts": { isCampaignContactEligible },

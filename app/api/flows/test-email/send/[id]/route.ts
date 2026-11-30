@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { getWorkspaceViewer } from "@/lib/auth";
 import { cancelFlowEmailDeliveryTest, loadFlowEmailDeliveryTest, processFlowEmailDeliveryTest } from "@/lib/data/flow-email-delivery-test";
 
@@ -11,6 +12,8 @@ async function handle(request: Request, context: Context, action: "read" | "proc
   const viewer = await getWorkspaceViewer();
   if (!viewer) return Response.json({ error: "Authentication required." }, { status: 401 });
   if (!["admin", "operator", "bd_manager"].includes(viewer.role)) return Response.json({ error: "You cannot send workflow tests with this role." }, { status: 403 });
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const { id } = await context.params;
   if (!z.uuid().safeParse(id).success) return Response.json({ error: "Invalid test run." }, { status: 400 });
   try {

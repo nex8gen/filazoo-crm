@@ -55,7 +55,7 @@ function fixture() {
     },
   };
   const auth = { requireWorkspaceMember: async () => { if (!role) throw new Error("Access denied."); return { id: "alice", role }; } };
-  const dependencies = { zod: { z }, "../auth.ts": auth, "../supabase/admin.ts": { createSupabaseAdmin: () => admin }, "../flows.ts": flowModel, "../flow-editor-draft.ts": editorDraftModel, "./flow-runtime.ts": { validateFlowSenderAccess: async () => {} } };
+  const dependencies = { zod: { z }, "../auth.ts": auth, "../billing/feature-access.ts": { requireWorkspaceFeature: async () => {} }, "../supabase/admin.ts": { createSupabaseAdmin: () => admin }, "../flows.ts": flowModel, "../flow-editor-draft.ts": editorDraftModel, "./flow-runtime.ts": { validateFlowSenderAccess: async () => {} } };
   const scope = load("../lib/data/email-flows.ts", dependencies);
   const flows = load("../lib/data/flows.ts", { ...dependencies, "./email-flows.ts": scope });
   return { rows, calls, scope, flows, auth, role: (value: string | null) => { role = value; }, fail: () => { failure = true; } };
@@ -111,7 +111,7 @@ test("saved scoped flows reopen from both Email and general flow lists", async (
 
 test("email flow refresh API uses resolved scope, does not cache, and propagates failures", async () => {
   const app = fixture();
-  const route = load("../app/api/email/flows/route.ts", { "@/lib/auth": app.auth, "@/lib/data/email-flows": app.scope, "@/lib/data/flows": app.flows }).GET;
+  const route = load("../app/api/email/flows/route.ts", { "@/lib/auth": app.auth, "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined }, "@/lib/data/email-flows": app.scope, "@/lib/data/flows": app.flows }).GET;
   const request = () => new Request("http://localhost/api/email/flows?recipient=customer%40example.com");
   const response = await route(request()) as Response;
   assert.equal(response.status, 200);

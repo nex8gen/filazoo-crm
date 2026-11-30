@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import type { WorkspaceViewer } from "../auth";
+import { workspaceHasFeature } from "../billing/feature-access.ts";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { getAiSettings, saveAiSettings } from "../data/ai-settings";
 import { aiPolicySchema } from "../ai-policy";
@@ -46,6 +47,7 @@ export async function featureRecords(viewer: WorkspaceViewer, input: CrmRead): P
   const db = createSupabaseAdmin();
   if (input.resource === "scheduled_emails") {
     let query = db.from("email_send_operations").select("id,status,scheduled_at,error,updated_at,subject:payload->>subject,to:payload->>to").eq("user_id", viewer.id).in("status", ["scheduled", "preparing", "submitting", "failed", "uncertain"]);
+    if (!await workspaceHasFeature(viewer.workspaceId, "marketing-campaigns").catch(() => false)) query = query.is("campaign_id", null);
     if (input.id) query = query.eq("id", input.id);
     const { data, error } = await query.order("scheduled_at").range(input.offset, input.offset + 9);
     if (error) throw new Error("Unable to read scheduled emails.");

@@ -1,0 +1,26 @@
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion="true"]) [data-orb-gaze] {
+    translate: var(--orb-gaze-x, 0%) var(--orb-gaze-y, 0%);
+    transition: translate 160ms ease-out;
+    animation: live-orb-glance 4s ease-in-out infinite;
+  }
+
+  html:not([data-reduce-motion="true"]) [data-orb-gaze][data-tracking] {
+    animation: none;
+  }
+
+  html:not([data-reduce-motion="true"]) [data-orb-blink] > span {
+    animation: live-orb-blink 4.2s infinite;
+  }
+}
+
+@keyframes live-orb-glance {
+  0%, 100% { transform: translate(0%, 0%); }
+  22%, 36% { transform: translate(9%, -4%); }
+  62%, 78% { transform: translate(-7%, 4%); }
+}
+
+@keyframes live-orb-blink {
+  0%, 18%, 23%, 100% { transform: scaleY(1); }
+  20%, 21% { transform: scaleY(0.16); }
+}

@@ -39,6 +39,7 @@ test("test-email endpoint rejects anonymous users, viewers, invalid input and fo
   let executions = 0;
   const makeRoute = (role: string | null) => moduleUnderTest("../app/api/flows/test-email/route.ts", {
     "@/lib/auth": { getWorkspaceViewer: async () => role ? { role, displayName: "Manager" } : null },
+    "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
     "@/lib/flow-email-test": { flowEmailTestSchema },
     "@/lib/data/flow-email-test": { testFlowWithEmails: async () => { executions++; return { cases: [] }; } },
   }).POST;

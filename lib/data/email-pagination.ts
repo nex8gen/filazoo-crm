@@ -30,7 +30,7 @@ export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, requ
   const [folders, actions, automation] = await Promise.all([
     mailbox ? savedProviderFolders(mailbox) : Promise.resolve([]),
     mailbox ? listFollowupActions(viewer, mailbox.id, { mailboxes }) : Promise.resolve([]),
-    getEmailAutomationSettings(viewer.id, 0),
+    getEmailAutomationSettings(viewer, 0),
   ]);
   const keys = mailbox ? [{ key: mailboxSyncKey(mailbox), path: "INBOX", kind: "inbox" }, ...folders.filter(folder => folder.kind !== "inbox").map(folder => ({ key: mailboxSyncKey(mailbox, folder.path), path: folder.path, kind: folder.kind }))] : [];
   const { data, error } = mailbox ? await createSupabaseAdmin().rpc("crm_email_list_page_snapshot", {

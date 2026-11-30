@@ -85,7 +85,7 @@ function route(file: string, dependencies: Record<string, unknown>, env: Record<
 
 const viewer = { id: "a37acc59-4a11-47db-ad1e-aa9fe5d72e74", role: "admin" };
 const id = "15693adc-0bdf-4617-b214-71b1861764a9";
-const company = { type: "create_company", company: { name: "Acme", country: "US", segment: "Retail" } };
+const company = { type: "create_company", company: { name: "Acme", contactEmail: "buyer@example.com" } };
 const request = (body: unknown, origin = "http://localhost:3000") => new Request("http://localhost:3000/api/ai/assistant/action", { method: "POST", headers: { "Content-Type": "application/json", origin }, body: JSON.stringify(body) });
 const decision = { id, decision: "approve", approval: "manual" };
 
@@ -197,6 +197,35 @@ test("Chat hands off the reported Abe invoice request without model analysis or 
   assert.match(body.output, /Switch to Agent/);
   assert.deepEqual(body.actions, []);
   assert.doesNotMatch(body.output, /SERVER_DATA|APPROVAL_MODE|Analysis of current state/);
+});
+
+for (const role of ["operator", "viewer"] as const) test(`Chat handles customer creation as an Agent handoff for ${role} without a customer lookup`, async () => {
+  const content = "can you add cusotmer name alex from microsoft company email alex@microsoft.com";
+  let saved: unknown;
+  let flushed = 0;
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => ({ ...viewer, role }) },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/agent-context": { loadAgentContext: async () => assert.fail("Do not load the current page record for an Agent handoff") },
+    "@/lib/ai/crm-records": { readCrmRecords: async () => assert.fail("Do not search for a customer to create in Chat") },
+    "@/lib/ai/customer-email-history": { loadConversationPresentation: async () => assert.fail("Do not attach customer conversations to an Agent handoff") },
+    "@/lib/ai/gateway": { generateGatewayText: async () => assert.fail("Do not call the Chat model for an Agent handoff") },
+    "@/lib/ai/agent-execution": { prepareAgentActions: async () => assert.fail("Do not prepare a mutation in Chat") },
+    "@/lib/ai/chat-session": { startChatSession: async () => ({
+      messages: [{ role: "user", content }],
+      completedActionIds: [],
+      complete: async (payload: unknown) => { saved = payload; return payload; },
+      flush: async () => { flushed++; },
+    }) },
+  }, { AI_GATEWAY_API_KEY: "synthetic" });
+  const response = await post(request({ mode: "analyze", pathname: "/email", pageLabel: "Email", pageText: "", pageContext: { emailId: "selected-email" }, messages: [{ role: "user", content }] }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.match(body.output, role === "viewer" ? /read-only access/ : /Prepare in Agent/);
+  assert.equal(body.agentHandoffBlocked, role === "viewer" ? true : undefined);
+  assert.deepEqual(body.actions, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), body);
+  assert.equal(flushed, 1);
 });
 
 test("Agent repairs unmarked analysis into verified customer/product reads before preparing the Abe invoice", async () => {
@@ -356,12 +385,23 @@ test("a bare invoice request without an open customer asks for a business identi
   }
 });
 
-test("a missing-detail question is a valid agent response in either approval mode and creates no action", async () => {
-  for (const approvalMode of ["ask", "auto"]) {
-    const post = dialogueRoute(async () => 'FILAZOO_QUESTION_JSON: {"question":"Which of the two Acme customers should I use: Acme Boston or Acme Berlin?"}', {}, async () => { throw new Error("Questions cannot execute"); });
-    const body = await (await post(request({ mode: "work", approvalMode, pathname: "/companies", pageLabel: "Companies", pageText: "", messages: [{ role: "user", content: "Invoice Acme for 10 Black PLA" }] }))).json();
-    assert.deepEqual(body.actions, []); assert.match(body.output, /Acme Boston or Acme Berlin/); assert.doesNotMatch(body.output, /FILAZOO_/);
+test("a missing-detail question returns an inline clarification in Chat and either Agent approval mode", async () => {
+  const question = "Which of the two Acme customers should I use: Acme Boston or Acme Berlin?";
+  for (const [mode, approvalMode] of [["analyze", "ask"], ["work", "ask"], ["work", "auto"]]) {
+    const post = dialogueRoute(async () => `FILAZOO_QUESTION_JSON: ${JSON.stringify({ question })}`, {}, async () => { throw new Error("Questions cannot execute"); });
+    const body = await (await post(request({ mode, approvalMode, pathname: "/companies", pageLabel: "Companies", pageText: "", messages: [{ role: "user", content: "Find orders for Acme" }] }))).json();
+    assert.deepEqual(body.actions, []);
+    assert.deepEqual(body.clarification, { question });
+    assert.equal(body.output, question);
   }
+});
+
+test("malformed Chat clarification never shows raw protocol text", async () => {
+  const post = dialogueRoute(async () => 'FILAZOO_QUESTION_JSON: {"question":"Which saved customer?"}\nFILAZOO_ACTIONS_JSON: []');
+  const body = await (await post(request({ mode: "analyze", pathname: "/companies", pageLabel: "Companies", pageText: "", messages: [{ role: "user", content: "Analyze Acme" }] }))).json();
+  assert.deepEqual(body.actions, []);
+  assert.equal(body.clarification, undefined);
+  assert.doesNotMatch(body.output, /FILAZOO_|\{"question"/);
 });
 
 test("invalid invoice actions recover into a question instead of being forced into another invalid action", async () => {
@@ -1366,4 +1406,43 @@ test("all analytics ideas receive verified report context; reviews stay read-onl
     assert.equal(body.actions.length, idea.mode === "agent" ? 1 : 0);
     assert.doesNotMatch(body.output, /FILAZOO_ACTIONS_JSON/);
   }
+});
+
+test("legacy Agent prepares creation after the requested company and contact email are not found", async () => {
+  const contactEmail = "alex@example.com";
+  const requestedCompany = { name: "Microsoft", contactName: "Alex", contactEmail };
+  const lookups: string[] = [];
+  let generations = 0;
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/agent-context": { loadAgentContext: async () => ({ customerChoices: [] }) },
+    "@/lib/ai/crm-records": { readCrmRecords: async (_viewer: unknown, lookup: { resource: string; query: string }) => {
+      assert.equal(lookup.resource, "companies");
+      lookups.push(lookup.query);
+      return { records: [], coverage: { matching: 0, nextOffset: null } };
+    } },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ prompt, systemInstruction }: { prompt: string; systemInstruction: string }) => {
+      assert.match(systemInstruction, /no matching accessible record, continue with create_company/);
+      if (++generations === 1) return `FILAZOO_CRM_READS_JSON: ${JSON.stringify(["Microsoft", contactEmail].map(query => ({ resource: "companies", query })))}`;
+      assert.match(prompt, /CRM_READ_RESULTS/);
+      return `Prepared for review.\nFILAZOO_ACTIONS_JSON: ${JSON.stringify([{ type: "create_company", company: requestedCompany }])}`;
+    } },
+    "@/lib/ai/agent-execution": { prepareAgentActions: async (values: assistant.WorkspaceAction[], _viewer: unknown, approvalMode: string) => {
+      assert.deepEqual(lookups, ["Microsoft", contactEmail]);
+      assert.equal(approvalMode, "ask");
+      assert.deepEqual(values, [{ type: "create_company", company: { ...requestedCompany, website: "", country: "", city: "", segment: "", contactRole: "" } }]);
+      return [{ id, approvalMode, action: values[0] }];
+    } },
+  }, { AI_GATEWAY_API_KEY: "synthetic" });
+  const response = await post(request({
+    mode: "work", pathname: "/", pageLabel: "Home", pageText: "",
+    messages: [{ role: "user", content: `can you add cusotmer name alex from microsoft company email ${contactEmail}` }],
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(generations, 2);
+  assert.equal(body.actions[0]?.action.type, "create_company");
+  assert.equal(body.clarification, undefined);
+  assert.match(body.output, /ready for review/);
 });

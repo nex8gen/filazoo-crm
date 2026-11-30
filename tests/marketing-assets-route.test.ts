@@ -6,14 +6,20 @@ import ts from "typescript";
 import { z } from "zod";
 import { marketingYearSchema } from "../lib/marketing-assets.ts";
 
-function load(options: { anonymous?: boolean; viewer?: boolean; failure?: boolean } = {}) {
+function load(options: { anonymous?: boolean; viewer?: boolean; failure?: boolean; starter?: boolean } = {}) {
   const calls: string[] = [];
   class MarketingAssetError extends Error { status: number; constructor(message: string, status = 400) { super(message); this.status = status; } }
+  class WorkspaceFeatureUnavailableError extends Error { status = 403; }
   async function service(name: string) { calls.push(name); if (options.failure) throw new Error("Private database credentials"); }
   const dependencies: Record<string, unknown> = {
     "next/cache": { revalidatePath: (path: string) => calls.push(path) },
     zod: { z },
     "@/lib/auth": { getWorkspaceViewer: async () => options.anonymous ? null : { id: "user", workspaceId: "workspace", role: options.viewer ? "viewer" : "operator" } },
+    "@/lib/billing/feature-access": { WorkspaceFeatureUnavailableError, requireWorkspaceFeature: async (workspaceId: string, feature: string) => {
+      assert.equal(workspaceId, "workspace");
+      assert.equal(feature, "marketing-campaigns");
+      if (options.starter) throw new WorkspaceFeatureUnavailableError("Upgrade to Pro.");
+    } },
     "@/lib/marketing-assets": { marketingYearSchema },
     "@/lib/data/marketing-assets": { MarketingAssetError,
       listMarketingAssets: async (viewer: { workspaceId: string }, year: number) => { assert.equal(viewer.workspaceId, "workspace"); assert.equal(year, 2026); await service("list"); return []; },
@@ -39,6 +45,16 @@ test("marketing APIs deny anonymous access, cross-site writes and read-only muta
   const editor = load();
   for (const method of ["POST", "DELETE"] as const) assert.equal((await editor.api[method](request(method, "https://attacker.test"))).status, 403);
   assert.deepEqual(editor.calls, []);
+});
+
+test("Starter cannot list, save, or delete campaign assets", async () => {
+  const { api, calls } = load({ starter: true });
+  for (const method of ["GET", "POST", "DELETE"] as const) {
+    const response = await api[method](request(method, "https://crm.test", JSON.stringify({ id: "4f91cc05-0734-4478-a0bc-8741067397ae", updatedAt: "2026-11-12T01:00:00Z" })));
+    assert.equal(response.status, 403);
+    assert.match(await response.text(), /Upgrade to Pro/);
+  }
+  assert.deepEqual(calls, []);
 });
 
 test("the campaign planner no longer loads a product catalog, including for older clients", async () => {

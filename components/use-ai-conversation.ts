@@ -1,20 +1,20 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { conversationScope, historyExpired, type Conversation, type ConversationInput, type HistoryDetail, type HistoryReference } from "@/lib/ai/chat-history";
+import { conversationScope, historyExpired, type Conversation, type ConversationInput, type HistoryDetail, type HistoryMessage, type HistoryReference } from "@/lib/ai/chat-history";
 import { HistoryHttpError, requestHistoryJson } from "@/lib/ai/history-http";
 
 const jsonRequest = (url: string, init?: RequestInit) => requestHistoryJson(url, init, fetch);
 
-export function useAiConversation(input: ConversationInput, onRestore: (detail: HistoryDetail, prepend?: boolean, preserveDraft?: boolean) => void, enabled = true, browseAll = false, autoResume = true, browsePage = false) {
+export function useAiConversation(input: ConversationInput, onRestore: (detail: HistoryDetail, prepend?: boolean, preserveDraft?: boolean) => void, enabled = true, browseAll = false, autoResume = true, browsePage = false, includeFiles = false) {
   const encoded = JSON.stringify(input);
   const scope = conversationScope(input);
   const choices = useRef(new Map<string, Conversation | null>());
-  const [state, setState] = useState<{ scope: string; conversation: Conversation | null; loading: boolean; error: string | null; errorStatus?: number; openingId?: string; hasMore?: boolean; before?: number }>({ scope, conversation: null, loading: enabled && autoResume, error: null });
+  const [state, setState] = useState<{ scope: string; conversation: Conversation | null; loading: boolean; error: string | null; errorStatus?: number; openingId?: string; hasMore?: boolean; before?: number; attachments?: HistoryDetail["attachments"]; accessUnverified?: boolean }>({ scope, conversation: null, loading: enabled && autoResume, error: null });
   const restore = useEffectEvent(onRestore);
   const selection = useRef(0);
   const [reload, setReload] = useState(0);
-  const lastOpened = useRef<{ scope: string; id: string } | null>(null);
+  const lastOpened = useRef<{ scope: string; id: string; recheck: boolean } | null>(null);
   const openingRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -47,21 +47,27 @@ export function useAiConversation(input: ConversationInput, onRestore: (detail: 
   }, [scope, enabled, reload, autoResume]);
 
   const current = state.scope === scope ? state : { scope, conversation: null, loading: enabled && autoResume, error: null };
-  async function open(id: string) {
+  async function open(id: string, { recheck = false } = {}) {
     const generation = ++selection.current;
     openingRequest.current?.abort();
     const controller = new AbortController();
     openingRequest.current = controller;
-    lastOpened.current = { scope, id };
-    setState((s) => ({ ...s, scope, loading: true, openingId: id, error: null }));
+    lastOpened.current = { scope, id, recheck };
+    setState((s) => ({ ...s, scope, loading: true, openingId: id, error: null, accessUnverified: recheck }));
     try {
-      const detail: HistoryDetail = await jsonRequest(`/api/ai/history/${id}`, { signal: controller.signal });
+      const detail: HistoryDetail = await jsonRequest(`/api/ai/history/${id}${includeFiles ? "?files=true" : ""}`, { signal: controller.signal });
       if (generation !== selection.current) return false;
       const allowed = browseAll || (browsePage && detail.conversation.mode !== "customer" && detail.conversation.pathname === input.pathname) || conversationScope(detail.conversation) === scope;
       if (!allowed) throw new Error("Open the original page to continue this conversation.");
+      if (recheck) {
+        // Re-entering the page verifies access before reusing the transcript.
+        // Keep the current draft, message position and any reply arriving in flight.
+        setState((s) => ({ ...s, loading: false, openingId: undefined, accessUnverified: false, attachments: detail.attachments }));
+        return true;
+      }
       choices.current.set(scope, detail.conversation);
       onRestore(detail);
-      setState({ scope, conversation: detail.conversation, loading: false, error: null, hasMore: detail.hasMore, before: detail.before });
+      setState({ scope, conversation: detail.conversation, loading: false, error: null, hasMore: detail.hasMore, before: detail.before, attachments: detail.attachments });
       return true;
     } catch (error) {
       if (generation === selection.current) setState((s) => ({ ...s, loading: false, openingId: undefined, error: error instanceof Error ? error.message : "Unable to open history.", errorStatus: error instanceof HistoryHttpError ? error.status : undefined }));
@@ -109,18 +115,41 @@ export function useAiConversation(input: ConversationInput, onRestore: (detail: 
     for (const [key, choice] of choices.current) if (choice?.id === id) choices.current.delete(key);
     if (current.conversation?.id === id) newConversation();
   }
-  async function loadOlder() {
-    if (!current.conversation || !current.hasMore || current.loading) return;
+  async function loadOlder(messageId?: string) {
+    if (!current.conversation || !current.hasMore || current.loading) return false;
     const generation = ++selection.current;
+    openingRequest.current?.abort();
+    const controller = new AbortController();
+    openingRequest.current = controller;
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
-      const detail: HistoryDetail = await jsonRequest(`/api/ai/history/${current.conversation.id}?before=${current.before}`);
-      if (generation !== selection.current) return;
-      onRestore(detail, true);
+      const pages: HistoryMessage[][] = [];
+      const actionResults: HistoryDetail["actionResults"] = {};
+      let detail: HistoryDetail;
+      let before = current.before;
+      let found = false;
+      do {
+        detail = await jsonRequest(`/api/ai/history/${current.conversation.id}?before=${before}`, { signal: controller.signal });
+        if (generation !== selection.current) return false;
+        pages.push(detail.messages);
+        Object.assign(actionResults, detail.actionResults);
+        found = Boolean(messageId && detail.messages.some((message) => message.id === messageId));
+        if (!messageId || found || !detail.hasMore) break;
+        if (detail.before === undefined || (before !== undefined && detail.before >= before)) throw new Error("Unable to find the earlier message.");
+        before = detail.before;
+      } while (true);
+      onRestore({ ...detail, messages: pages.reverse().flat(), actionResults }, true);
       setState((s) => ({ ...s, loading: false, before: detail.before, hasMore: detail.hasMore }));
-    } catch (error) { if (generation === selection.current) setState((s) => ({ ...s, loading: false, error: error instanceof Error ? error.message : "Unable to load older messages.", errorStatus: error instanceof HistoryHttpError ? error.status : undefined })); }
+      return !messageId || found;
+    } catch (error) {
+      if (generation === selection.current) setState((s) => ({ ...s, loading: false, error: error instanceof Error ? error.message : "Unable to load older messages.", errorStatus: error instanceof HistoryHttpError ? error.status : undefined }));
+      return false;
+    }
   }
-  const retry = () => { if (!autoResume && lastOpened.current?.scope === scope) void open(lastOpened.current.id); else setReload(value => value + 1); };
-  return { ...current, scope, browseAll, browsePage, open, ensure, accept, update, forget, newConversation, loadOlder, retry };
+  const retry = () => { if (!autoResume && lastOpened.current?.scope === scope) void open(lastOpened.current.id, { recheck: lastOpened.current.recheck }); else setReload(value => value + 1); };
+  const recheckAccess = () => {
+    if (current.conversation && !current.loading) return open(current.conversation.id, { recheck: true });
+  };
+  return { ...current, scope, browseAll, browsePage, open, ensure, accept, update, forget, newConversation, loadOlder, retry, recheckAccess };
 }
 export type AiConversationController = ReturnType<typeof useAiConversation>;

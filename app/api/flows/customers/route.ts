@@ -1,9 +1,12 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { listFlowCustomers } from "@/lib/data/flow-customers";
 import { flowCustomerQuerySchema } from "@/lib/flow-customers";
 
 export async function GET(request: Request) {
-  await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const params = new URL(request.url).searchParams;
   const parsed = flowCustomerQuerySchema.safeParse({
     kind: params.get("kind") ?? undefined,

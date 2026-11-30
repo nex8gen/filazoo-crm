@@ -1,5 +1,6 @@
 import "server-only";
 import { requireWorkspaceMember } from "../auth.ts";
+import { workspaceHasFeature } from "../billing/feature-access.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import { getCrmDataMode } from "./crm.ts";
 import { isEmailScopedFlow } from "../flows.ts";
@@ -8,6 +9,7 @@ import { summarizeSegmentWorkflows, type SegmentWorkflowDefinition, type Segment
 export async function listSegmentWorkflowMetrics(visibleCompanyIds: string[]) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
   if (getCrmDataMode() !== "live") return [];
+  if (!await workspaceHasFeature(viewer.workspaceId, "workflow")) return [];
   const admin = createSupabaseAdmin();
   const flows: SegmentWorkflowDefinition[] = [];
   const allowedCompanies = viewer.role === "bd_manager" ? new Set(visibleCompanyIds) : null;

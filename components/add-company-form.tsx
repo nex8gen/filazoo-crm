@@ -20,9 +20,7 @@ export function AddCompanyForm({ existingSegments, submitLabel = "Add company", 
   const [name, setName] = useState("");
   const [website, setWebsite] = useState("");
   const [contactName, setContactName] = useState("");
-  const [contactRole, setContactRole] = useState("");
   const [contactEmail, setContactEmail] = useState("");
-  const hasContactDetails = Boolean(contactName.trim() || contactRole.trim());
   const [state, action, pending] = useActionState(async (previousState: CrmActionState, formData: FormData) => {
     try {
       const result = await createCompany(previousState, formData);
@@ -49,19 +47,18 @@ export function AddCompanyForm({ existingSegments, submitLabel = "Add company", 
         <div className="company-create-section-heading"><Building2 aria-hidden="true" /><h3 id="company-create-details">Company details</h3></div>
         <p className="company-create-section-description">The essentials for your new company profile.</p>
         <div className="company-create-fields">
-          <Field label="Company name" id="company-name" required><Input id="company-name" name="name" value={name} onChange={event => setName(event.target.value)} autoComplete="organization" placeholder="e.g. Acme Industries" minLength={2} maxLength={160} required autoFocus disabled={pending} /></Field>
-          <Field label="Website" id="company-website"><Input id="company-website" name="website" value={website} onChange={event => setWebsite(event.target.value)} inputMode="url" autoComplete="url" maxLength={500} placeholder="example.com" disabled={pending} /></Field>
+          <Field label="Company name" id="company-name" required><Input id="company-name" name="name" value={name} onChange={event => setName(event.target.value)} autoComplete="organization" placeholder="e.g. Acme Industries" maxLength={160} required autoFocus disabled={pending} /></Field>
+          <Field label="Business email" id="contact-email" required><Input id="contact-email" name="contactEmail" value={contactEmail} onChange={event => setContactEmail(event.target.value)} type="email" autoComplete="email" maxLength={320} placeholder="name@example.com" required disabled={pending} /></Field>
+          <div className="company-create-field-wide"><Field label="Website" id="company-website"><Input id="company-website" name="website" value={website} onChange={event => setWebsite(event.target.value)} inputMode="url" autoComplete="url" maxLength={500} placeholder="example.com" disabled={pending} /></Field></div>
           <CompanyLocationFields disabled={pending} />
           <div className="company-create-field-wide"><CompanySegmentField disabled={pending} existingSegments={existingSegments} /></div>
         </div>
       </section>
       <section className="company-create-section" aria-labelledby="company-create-contact">
         <div className="company-create-section-heading"><UserRound aria-hidden="true" /><h3 id="company-create-contact">Primary contact</h3><span>Optional</span></div>
-        <p className="company-create-section-description">Add the person you work with. Include their business email to save the contact.</p>
-        <div className="company-create-fields">
+        <div className="company-create-fields mt-5">
           <Field label="Contact name" id="contact-name"><Input id="contact-name" name="contactName" value={contactName} onChange={event => setContactName(event.target.value)} autoComplete="name" maxLength={120} placeholder="e.g. Alex Morgan" disabled={pending} /></Field>
-          <ContactRoleField disabled={pending} onChange={setContactRole} />
-          <div className="company-create-field-wide"><Field label="Business email" id="contact-email" required={hasContactDetails}><Input id="contact-email" name="contactEmail" value={contactEmail} onChange={event => setContactEmail(event.target.value)} type="email" autoComplete="email" maxLength={320} placeholder="name@example.com" required={hasContactDetails} disabled={pending} /></Field></div>
+          <ContactRoleField disabled={pending} />
         </div>
       </section>
       {state?.error ? <p role="alert" className="company-create-error">{state.error}</p> : null}

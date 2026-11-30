@@ -3,13 +3,20 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { requireWorkspaceMember } from "@/lib/auth";
+import { requireWorkspaceFeature } from "@/lib/billing/feature-access";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 import { portalDesignSchema } from "@/lib/portal-design";
 import { addPortalTheme, getPortalDesign, managePortalTheme, savePortalDesign } from "@/lib/data/portal-design";
 import { portalLibraryThemes, portalThemeIdSchema, portalThemeNameSchema } from "@/lib/portal-themes";
 
-export async function updatePortalDesign(input: unknown) {
+async function requireWebsiteAdmin() {
   const viewer = await requireWorkspaceMember(["admin"]);
+  await requireWorkspaceFeature(viewer.workspaceId, "website");
+  return viewer;
+}
+
+export async function updatePortalDesign(input: unknown) {
+  const viewer = await requireWebsiteAdmin();
   const parsed = z.object({ design: portalDesignSchema, revision: z.number().int().min(0), publish: z.boolean(), themeId: portalThemeIdSchema.default("current"), themeName: portalThemeNameSchema.optional() }).strict().safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check your portal settings." };
   try {
@@ -20,7 +27,7 @@ export async function updatePortalDesign(input: unknown) {
 }
 
 export async function createPortalTheme(input: unknown) {
-  const viewer = await requireWorkspaceMember(["admin"]);
+  const viewer = await requireWebsiteAdmin();
   const parsed = z.object({ revision: z.number().int().min(0), templateId: z.string().max(40).optional(), sourceId: portalThemeIdSchema.optional() }).strict()
     .refine(value => Boolean(value.templateId) !== Boolean(value.sourceId), "Choose a template or an existing theme.").safeParse(input);
   if (!parsed.success) return { error: "Choose a template or an existing theme." };
@@ -32,7 +39,7 @@ export async function createPortalTheme(input: unknown) {
 }
 
 export async function publishPortalTheme(input: unknown) {
-  const viewer = await requireWorkspaceMember(["admin"]);
+  const viewer = await requireWebsiteAdmin();
   const parsed = z.object({ themeId: portalThemeIdSchema, revision: z.number().int().min(0) }).strict().safeParse(input);
   if (!parsed.success) return { error: "Choose a theme from your library." };
   try {
@@ -48,7 +55,7 @@ export async function publishPortalTheme(input: unknown) {
 }
 
 export async function changePortalTheme(input: unknown) {
-  const viewer = await requireWorkspaceMember(["admin"]);
+  const viewer = await requireWebsiteAdmin();
   const common = { themeId: portalThemeIdSchema, revision: z.number().int().min(0) };
   const parsed = z.discriminatedUnion("action", [
     z.object({ ...common, action: z.literal("rename"), name: portalThemeNameSchema }).strict(),

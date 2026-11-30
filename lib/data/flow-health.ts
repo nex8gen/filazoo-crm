@@ -5,9 +5,11 @@ import { validateFlowResources } from "./flow-runtime.ts";
 import { normalizeMailboxRows } from "../mailbox-utils.ts";
 import { verifyMailboxSmtp } from "../mailer.ts";
 import { requireFreshFlowMailbox } from "./flow-mail-context.ts";
+import { workspaceAllowsFlowRuntime } from "./workflow-access.ts";
 
 /** Scheduler-authenticated preflight. Authenticates providers but never sends. */
 export async function checkWorkspaceFlowHealth() {
+  if (!await workspaceAllowsFlowRuntime()) return { checks: [], mailboxes: [], ready: true };
   const db = createSupabaseAdmin();
   const [{ data: flows }, { data: steps }, { data: rows }] = await Promise.all([
     db.from("flows").select("id,user_id,name,status,trigger_type,trigger_config").eq("status", "live").throwOnError(),

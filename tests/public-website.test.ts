@@ -27,6 +27,7 @@ test("public website reader only returns the requested workspace's publication a
   a.website.pages[1].enabled = false;
   a.website.pages[1].sections[0].body = "HIDDEN WEBSITE PAGE";
   const records = new Map<string, unknown>([[tenantA, a], [tenantB, designTools.defaultPortalDesign("Public B")]]);
+  const availableWorkspaces = new Set([tenantA, tenantB]);
   const reads: string[] = [];
   let fail = false;
   const { getPublicWebsite, workspaceWebsitePath } = load<{
@@ -34,6 +35,7 @@ test("public website reader only returns the requested workspace's publication a
     workspaceWebsitePath: (id: string) => Promise<string | undefined>;
   }>("lib/data/public-website.ts", {
     "server-only": {}, "../workspaces": { workspaceIdSchema }, "../portal-design": designTools, "../portal-website-design": websiteTools,
+    "../billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, currentWorkspaceContext()?.workspaceId); assert.equal(feature, "website"); return availableWorkspaces.has(id); } },
     "../workspace-context": { withWorkspaceContext },
     "../supabase/control": { createSupabaseControl: () => { throw new Error("Public requests must never read workspace identities"); } },
     "../supabase/admin": { createSupabaseAdmin: () => ({ from: (table: string) => {
@@ -55,6 +57,11 @@ test("public website reader only returns the requested workspace's publication a
   assert.deepEqual(reads.sort(), [tenantA, tenantB]);
   assert.equal(await workspaceWebsitePath(tenantA), `/website/${tenantA}`);
   assert.equal(await getPublicWebsite("invalid"), null); assert.equal(reads.length, 2);
+  availableWorkspaces.delete(tenantA);
+  assert.equal(await getPublicWebsite(tenantA), null);
+  assert.equal((await getPublicWebsite(tenantB))?.brandName, "Public B");
+  availableWorkspaces.add(tenantA);
+  assert.equal((await getPublicWebsite(tenantA))?.brandName, "Public A");
   records.set(tenantA, null); assert.equal(await getPublicWebsite(tenantA), null);
   records.set(tenantA, { invalid: true }); assert.equal(await getPublicWebsite(tenantA), null);
   records.delete(tenantA); assert.equal(await getPublicWebsite(tenantA), null);

@@ -18,16 +18,25 @@ import * as flowAlertsModel from "../lib/flow-alerts.ts";
 import * as flowEditorDraftModel from "../lib/flow-editor-draft.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
 
+class WorkspaceFeatureUnavailableError extends Error {
+  readonly status = 403;
+}
+
 function loadModule(file: string, dependencies: Record<string, unknown>, globals: Record<string, unknown> = {}) {
   const exports: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  vm.runInNewContext(code, { exports, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : ((name: string) => policyTestDependency(name) ?? (dependencies[name] ?? {}))(name), Response, Error, Date, URL, ...globals });
+  const defaults: Record<string, unknown> = {
+    "@/lib/billing/feature-access": { WorkspaceFeatureUnavailableError, workspaceHasFeature: async () => true },
+    "../billing/feature-access.ts": { requireWorkspaceFeature: async () => {} },
+    "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
+  };
+  vm.runInNewContext(code, { exports, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : (policyTestDependency(name) ?? dependencies[name] ?? defaults[name] ?? {}), Response, Error, Date, URL, ...globals });
   return exports;
 }
 
-function fixture(role: string | null = "operator") {
+function fixture(role: string | null = "operator", workflowIncluded = true) {
   const rows: Record<string, Array<Record<string, unknown>>> = {
     flows: ["alice", "bob"].map((owner, index) => ({
       id: `flow-${owner}`, user_id: owner, created_by: owner, name: `${owner}'s flow`,
@@ -76,7 +85,9 @@ function fixture(role: string | null = "operator") {
     },
   };
   const dependencies = { "../auth.ts": auth, "../supabase/admin.ts": { createSupabaseAdmin: () => admin }, "../flows.ts": flowModel, "../flow-editor-draft.ts": flowEditorDraftModel };
-  const flows = loadModule("../lib/data/flows.ts", { ...dependencies, "./flow-runtime.ts": {
+  const flows = loadModule("../lib/data/flows.ts", { ...dependencies,
+    "../billing/feature-access.ts": { requireWorkspaceFeature: async () => { if (!workflowIncluded) throw new WorkspaceFeatureUnavailableError("Upgrade to Pro to use workflow."); } },
+    "./flow-runtime.ts": {
     validateFlowSenderAccess: async (viewerId: string, _input: unknown, ownerId = viewerId) => {
       senderChecks.push({ viewerId, ownerId });
       if (senderDenied) throw new Error("Sender access denied.");
@@ -86,6 +97,15 @@ function fixture(role: string | null = "operator") {
   const runtime = loadModule("../lib/data/flow-runtime.ts", { ...dependencies, "../flow-recovery.ts": recovery });
   return { flows, runtime, calls, rows, auth, validations, senderChecks, denySender: () => { senderDenied = true; }, fail: (message: string) => { failure = message; } };
 }
+
+test("Starter members cannot read or mutate saved workflows through the API", async () => {
+  const f = fixture("admin", false);
+  const routes = loadModule("../app/api/flows/route.ts", { "@/lib/auth": f.auth, "@/lib/data/flows": f.flows, "@/lib/flows": { flowInputSchema } });
+  assert.equal((await routes.GET() as Response).status, 403);
+  const write = new Request("http://localhost/api/flows", { method: "POST", body: JSON.stringify(flowModel.defaultFlowInput) });
+  assert.equal((await routes.POST(write) as Response).status, 403);
+  assert.equal(f.calls.length, 0);
+});
 
 test("workflow sender authorization runs before create or update writes for every editor role", async () => {
   for (const role of ["admin", "operator", "bd_manager"]) {

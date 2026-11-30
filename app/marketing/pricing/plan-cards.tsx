@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ArrowRight, Check, Layers3, Sparkles, Sprout, UsersRound } from "lucide-react";
 import { MarketingPlanName } from "@/components/marketing/marketing-plan-name";
 import { formatCredits, MICROS_PER_CREDIT } from "@/lib/billing/credits";
+import { planIncludesFeature } from "@/lib/billing/features";
 import { plans, planPrice, type BillingPeriod, type PlanId } from "@/lib/billing/plans";
 import { MARKETING_APP_ORIGIN } from "@/lib/marketing";
 import styles from "./pricing.module.css";
@@ -59,7 +60,7 @@ export function PlanCards() {
               <li><UsersRound size={16} aria-hidden="true" /><span><strong>{plan.members}</strong> {plan.members === 1 ? "user included" : "users included"}</span></li>
               <li><Sparkles size={16} aria-hidden="true" /><span><strong>{formatCredits(plan.credits * MICROS_PER_CREDIT)}</strong> AI credits / month</span></li>
               <li><Check size={16} aria-hidden="true" /><span><strong>{number.format(plan.companies)}</strong> customer companies</span></li>
-              <li><Check size={16} aria-hidden="true" /><span><strong>{number.format(plan.workflowEmails)}</strong> workflow emails / month</span></li>
+              {planIncludesFeature(plan.id, "workflow") ? <li><Check size={16} aria-hidden="true" /><span><strong>{number.format(plan.workflowEmails)}</strong> workflow emails / month</span></li> : null}
             </ul>
           </article>
         );

@@ -1,4 +1,5 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { getWorkspaceSettings } from "@/lib/data/workspace-settings";
 import { loadFlowFacts, validateFlowResources } from "@/lib/data/flow-runtime";
 import { flowInputSchema } from "@/lib/flows";
@@ -9,6 +10,8 @@ const testInput = z.object({ flow: flowInputSchema, contactId: z.uuid().optional
 
 export async function POST(request: Request) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const parsed = testInput.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ ok: false, error: parsed.error.issues[0]?.message || "Invalid workflow settings." }, { status: 400 });
   try {

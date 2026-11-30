@@ -1,10 +1,13 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 import { flowEditorSaveSchema } from "@/lib/flow-editor-draft";
 import { saveFlowEditingCopy } from "@/lib/data/flow-editor-draft";
 
 export async function POST(request: Request) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const body = await request.text();
   if (new TextEncoder().encode(body).length > 750000) return Response.json({ ok: false, error: "Workflow changes are too large." }, { status: 413 });
   let value: unknown;

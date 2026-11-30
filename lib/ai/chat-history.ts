@@ -6,6 +6,9 @@ import type { ResponsePresentation } from "./response-presentation.ts";
 import type { AssistantActivity } from "./research-progress.ts";
 
 export const historyReferenceSchema = z.object({ conversationId: z.uuid(), requestId: z.uuid(), version: z.number().int().min(0) }).strict();
+export const assistantClarificationSchema = z.object({
+  question: z.string().trim().min(5).max(1800).refine(value => !/FILAZOO_|```|["'](?:type|op)["']\s*:/.test(value)),
+}).strict();
 export const conversationInputSchema = z.object({
   mode: z.enum(["chat", "agent", "customer"]),
   pathname: z.string().startsWith("/").max(500).refine((s) => !s.startsWith("//") && !/[?#\\]/.test(s)),
@@ -16,14 +19,18 @@ export const conversationPatchSchema = z.object({
 }).strict().refine((v) => Object.keys(v).length > 0);
 export type ConversationInput = z.infer<typeof conversationInputSchema>;
 export type HistoryReference = z.infer<typeof historyReferenceSchema>;
+export type AssistantClarification = z.infer<typeof assistantClarificationSchema>;
 export type HistoryMessage = {
   id: string; role: "user" | "assistant"; content: string; images?: ChatImage[]; files?: ChatFile[]; attachmentNames?: string[];
   actions?: AgentProposal[]; sources?: Array<{ id: string; label: string; recordedAt?: string; url?: string }>;
   durationMs?: number; research?: unknown; activity?: AssistantActivity[];
   presentation?: ResponsePresentation;
+  clarification?: AssistantClarification;
+  agentHandoffBlocked?: boolean;
 };
 export type Conversation = ConversationInput & { id: string; title: string; pinned: boolean; archived: boolean; created_at?: string; updated_at: string; version: number; summary: string; pending?: boolean };
-export type HistoryDetail = { conversation: Conversation; messages: HistoryMessage[]; actionResults: Record<string, AgentActionResult>; hasMore: boolean; before?: number };
+export type HistoryMessageAttachments = { messageId: string; names: string[] };
+export type HistoryDetail = { conversation: Conversation; messages: HistoryMessage[]; actionResults: Record<string, AgentActionResult>; hasMore: boolean; before?: number; attachments?: HistoryMessageAttachments[] };
 
 export function conversationScope(input: ConversationInput) {
   const c = input.pageContext ?? {};

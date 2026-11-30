@@ -33,6 +33,7 @@ import { buildInboxEmailItems } from "../lib/email-inbox.ts";
 const require = createRequire(import.meta.url);
 function moduleUnderTest<T>(file: string, dependencies: Record<string, unknown>): T {
   dependencies["./workflow-contract"] = workflowContract;
+  dependencies["../billing/feature-access"] ??= { requireWorkspaceFeature: async () => {}, workspaceHasFeature: async () => true };
   dependencies["./document-intent"] = documentIntent;
   if (file.endsWith("/agent-records.ts") && !dependencies["./customer-email-history"]) {
     const inbox = dependencies["../email-inbox"] as { getEmailInboxBackendData: (options: unknown) => Promise<{ emails: Record<string, unknown>[] }> };
@@ -244,7 +245,7 @@ test("preparation grounds explicit variant colors in the actual catalog before s
 
 test("company creation returns its verified saved ID for dependent actions and never invents a success", async () => {
   const f = executionFixture();
-  const action = workspaceActionSchema.parse({ type: "create_company", company: { name: "Audit", country: "US", segment: "Test" } });
+  const action = workspaceActionSchema.parse({ type: "create_company", company: { name: "Audit", contactEmail: "buyer@example.com" } });
   const [proposal] = await f.prepareAgentActions([action], viewer, "ask");
   Object.assign(f.dependencies["@/app/crm-actions"], { createCompany: async () => ({ success: "Audit was added.", companyId }) });
   const result = await f.executeAgentAction(actionId, proposal.action, viewer, request);
@@ -252,6 +253,8 @@ test("company creation returns its verified saved ID for dependent actions and n
   assert.equal(result.href, `/companies/${companyId}`);
   Object.assign(f.dependencies["@/app/crm-actions"], { createCompany: async () => undefined });
   await assert.rejects(() => f.executeAgentAction(actionId, proposal.action, viewer, request), /did not confirm/);
+  const oldProposal = actions.preparedAgentActionSchema.parse({ type: "create_company", company: { name: "Audit", country: "US", segment: "Test" } });
+  await assert.rejects(() => f.executeAgentAction(actionId, oldProposal, viewer, request), /valid contact email/);
 });
 
 test("customer field updates preserve other profile fields and reject stale approved snapshots", async () => {

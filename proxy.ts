@@ -3,10 +3,20 @@ import { updateSession } from "@/lib/supabase/proxy";
 import { NextResponse } from "next/server";
 import { isPlatformHost, portalRequestHost } from "@/lib/portal-domains";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
-import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN } from "@/lib/marketing";
+import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "@/lib/marketing";
 
 export async function proxy(request: NextRequest) {
   const hostname = portalRequestHost(request.headers.get("host") || request.nextUrl.host);
+  if (request.nextUrl.pathname === WINDOWS_DOWNLOAD_PATH && hostname !== "newai.xin" && isPlatformHost(hostname)) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new NextResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    return NextResponse.next({ headers: {
+      "Content-Disposition": 'attachment; filename="NewAI-Setup.exe"',
+      "Content-Type": "application/octet-stream",
+      "X-Content-Type-Options": "nosniff",
+    } });
+  }
   const pricing = /^\/pricing\/?$/.test(request.nextUrl.pathname);
   const pricingPreview = /^\/marketing\/pricing\/?$/.test(request.nextUrl.pathname);
   const demoAsset = /^\/marketing\/crm-demo\/(?:home|email|workflow|orders)\.html$/.test(request.nextUrl.pathname)

@@ -57,6 +57,8 @@ export function AgentActionCard({ proposal, result, executing, progress, disable
     {executing ? <p role="status" className="text-xs text-muted-foreground">Completing workflow steps…</p> : null}
   </div>;
   const company = action.type === "create_company" ? action.company : null;
+  const companyDetails = company ? [company.country, company.city, company.segment].filter(Boolean).join(" · ") : "";
+  const companyContact = company ? [company.contactName, company.contactRole, company.contactEmail].filter(Boolean).join(" · ") : "";
   const document = "document" in action ? action.document : null;
   const email = "email" in action ? action.email : null;
   const profile = action.type === "update_company" || action.type === "add_company_note" ? action : null;
@@ -68,7 +70,9 @@ export function AgentActionCard({ proposal, result, executing, progress, disable
     <div className="flex items-start gap-3">
       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background text-ai-foreground"><AgentWorkIcon area={actionWorkProgress(action).area} className="size-4" /></span>
       <div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{crmAction ? crmOperationLabels[crmAction.operation.op] : title}</p><p className="mt-1 break-words text-sm font-semibold">{crmAction?.target || flow?.name || company?.name || profile?.companyName || document?.customerName || email?.to}</p>
-        {company ? <><p className="mt-1 text-xs leading-5 text-muted-foreground">{company.country} · {company.city} · {company.segment}</p>{company.website ? <p className="break-all text-xs">{company.website}</p> : null}{company.contactEmail ? <p className="break-all text-xs">{company.contactName} · {company.contactRole} · {company.contactEmail}</p> : null}</> : null}
+        {companyDetails ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{companyDetails}</p> : null}
+        {company?.website ? <p className="break-all text-xs">{company.website}</p> : null}
+        {companyContact ? <p className="break-all text-xs">{companyContact}</p> : null}
       </div>
     </div>
     {flow ? <div className="mt-3 space-y-3 text-xs"><p className="font-medium">{formatTrigger(flow.triggerType, flow.triggerConfig)}</p><FlowSettings config={flow.triggerConfig} /><ol className="space-y-2">{flow.steps.map((step, index) => <li key={index} className="rounded-lg border bg-background p-2.5"><p className="font-medium">{index + 1}. {stepLabels[step.type]}</p><FlowSettings config={step.config} /></li>)}</ol><p className="text-muted-foreground">{flow.status === "live" ? "This workflow will run automatically when its trigger matches, including any configured email sends." : "Saved as a draft. Activate it in Workflow when ready."}</p></div> : null}

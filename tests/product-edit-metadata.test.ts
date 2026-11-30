@@ -9,6 +9,7 @@ import * as metadata from "../lib/product-edit-metadata.ts";
 import * as products from "../lib/product-utils.ts";
 import * as types from "../lib/types.ts";
 import * as commerce from "../lib/company-commerce.ts";
+import * as companyCreation from "../lib/company-creation.ts";
 import * as fields from "../lib/company-profile-fields.ts";
 import * as images from "../lib/product-images.ts";
 import * as media from "../lib/product-media.ts";
@@ -53,7 +54,7 @@ function fixture(role = "admin") {
     "@/lib/data/product-media": { validateProductMediaReferences: async (_viewer: unknown, urls: string[]) => urls.some(url => url?.includes("/api/product-media/")) && urls.some(url => url?.includes(otherId)) ? "Some selected media is unavailable in this company library." : null },
     "@/lib/data/product-personalization": service,
     "@/lib/data/flow-runtime": {}, "@/lib/lead-assignment": {}, "@/lib/company-commerce": commerce, "@/lib/data/catalog-pdfs": {},
-    "@/lib/company-profile-fields": fields, "@/lib/product-edit-metadata": metadata,
+    "@/lib/company-creation": companyCreation, "@/lib/company-profile-fields": fields, "@/lib/product-edit-metadata": metadata,
   };
   const code = ts.transpileModule(readFileSync(new URL("../app/crm-actions.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(code, { exports, require: (name: string) => policyTestDependency(name) ?? (dependencies[name] ?? require(name)), Date, FormData, URL, Error, console });

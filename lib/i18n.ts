@@ -107,7 +107,7 @@ const zhCN: Record<string, string> = {
   "No actions were prepared.": "未创建任何操作。",
   "Listening…": "正在聆听…",
   "Create invoices, draft emails, and update customers.": "创建发票、起草邮件并更新客户资料。",
-  "Message Filazoo AI": "向 Filazoo AI 发送消息",
+  "Message NewAI": "向 NewAI 发送消息",
   "More": "更多",
   ...zhCNApps,
   ...zhCNEmailAutoReply,

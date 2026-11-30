@@ -1,4 +1,5 @@
 import { getWorkspaceViewer } from "@/lib/auth";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { flowEmailTestSchema } from "@/lib/flow-email-test";
 import { testFlowWithEmails } from "@/lib/data/flow-email-test";
 
@@ -10,6 +11,8 @@ export async function POST(request: Request) {
   const viewer = await getWorkspaceViewer();
   if (!viewer) return Response.json({ error: "Authentication required." }, { status: 401 });
   if (!["admin", "operator", "bd_manager"].includes(viewer.role)) return Response.json({ error: "You cannot test workflows with this role." }, { status: 403 });
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const parsed = flowEmailTestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message || "Enter a sample email and complete the workflow settings." }, { status: 400 });
   try {

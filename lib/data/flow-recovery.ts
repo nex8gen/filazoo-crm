@@ -1,10 +1,12 @@
 import "server-only";
 import { requireWorkspaceMember } from "../auth.ts";
+import { requireWorkspaceFeature } from "../billing/feature-access.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import { flowRecoveryState } from "../flow-recovery.ts";
 
 export async function recoverFlowRun(flowId: string, runId: string, action: "retry" | "cancel") {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
+  await requireWorkspaceFeature(viewer.workspaceId, "workflow");
   const db = createSupabaseAdmin();
   const { data: flow } = await db.from("flows").select("user_id,status,trigger_config").eq("id", flowId).maybeSingle().throwOnError();
   if (!flow || viewer.role !== "admin" && viewer.id !== flow.user_id) throw new Error("Only the workflow owner or an administrator can recover its runs.");

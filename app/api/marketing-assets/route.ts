@@ -1,12 +1,14 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getWorkspaceViewer } from "@/lib/auth";
+import { requireWorkspaceFeature, WorkspaceFeatureUnavailableError } from "@/lib/billing/feature-access";
 import { deleteMarketingAsset, listMarketingAssets, MarketingAssetError, saveMarketingAsset } from "@/lib/data/marketing-assets";
 import { marketingYearSchema } from "@/lib/marketing-assets";
 
 const headers = { "Cache-Control": "private, no-store" };
 function failure(error: unknown) {
-  return Response.json({ error: error instanceof MarketingAssetError ? error.message : "Marketing assets are temporarily unavailable. Please try again." }, { status: error instanceof MarketingAssetError ? error.status : 503, headers });
+  const known = error instanceof MarketingAssetError || error instanceof WorkspaceFeatureUnavailableError;
+  return Response.json({ error: known ? error.message : "Marketing assets are temporarily unavailable. Please try again." }, { status: known ? error.status : 503, headers });
 }
 export async function GET(request: Request) {
   const viewer = await getWorkspaceViewer();
@@ -14,6 +16,7 @@ export async function GET(request: Request) {
   const year = marketingYearSchema.safeParse(new URL(request.url).searchParams.get("year"));
   if (!year.success) return Response.json({ error: "Choose a valid year." }, { status: 400, headers });
   try {
+    await requireWorkspaceFeature(viewer.workspaceId, "marketing-campaigns");
     const assets = await listMarketingAssets(viewer, year.data);
     return Response.json({ assets }, { headers });
   }
@@ -27,6 +30,7 @@ async function write(request: Request, remove: boolean) {
   let body: unknown;
   try { body = await request.json(); } catch { return Response.json({ error: "Invalid request." }, { status: 400, headers }); }
   try {
+    await requireWorkspaceFeature(viewer.workspaceId, "marketing-campaigns");
     if (remove) {
       const parsed = z.object({ id: z.uuid(), updatedAt: z.iso.datetime({ offset: true }) }).safeParse(body);
       if (!parsed.success) return Response.json({ error: "Choose a saved marketing asset." }, { status: 400, headers });

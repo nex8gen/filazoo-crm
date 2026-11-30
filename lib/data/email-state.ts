@@ -1,4 +1,5 @@
 import { createSupabaseAdmin } from "../supabase/admin.ts";
+import type { WorkspaceViewer } from "../auth.ts";
 import type { AutomationFlowStep, InboxEmailItem } from "../email-inbox.ts";
 import { resolveEmailContentIds } from "../email-content.ts";
 import { listSharedEmailTagAssignments, saveSharedEmailTag } from "./customer-tags.ts";
@@ -64,11 +65,15 @@ export async function saveEmailInboxState(userId: string, state: Omit<EmailInbox
     : { categoryChanged: false, previousCategory: null };
 }
 
-export async function getEmailAutomationSettings(userId: string, queueCount: number, signal?: AbortSignal) {
+export async function getEmailAutomationSettings(viewer: Pick<WorkspaceViewer, "id" | "workspaceId">, queueCount: number, signal?: AbortSignal) {
+  // A billing lookup failure must not stop the inbox from opening.
+  const { workspaceHasFeature } = await import("../billing/feature-access.ts");
+  const enabled = await workspaceHasFeature(viewer.workspaceId, "workflow").catch(() => false);
+  if (!enabled) return { enabled: false, queueCount: 0, steps: [] };
   let query = createSupabaseAdmin()
     .from("email_automation_settings")
     .select("enabled,steps")
-    .eq("user_id", userId);
+    .eq("user_id", viewer.id);
   if (signal) query = query.abortSignal(signal);
   const { data, error } = await query.maybeSingle();
   if (error) throw new Error(`Unable to load email automation: ${error.message}`);

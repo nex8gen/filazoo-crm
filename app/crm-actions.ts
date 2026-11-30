@@ -7,6 +7,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { variantTag } from "@/lib/product-utils";
 import { enrollMatchingFlows, enrollNewLeadFlows } from "@/lib/data/flow-runtime";
 import { commerceSchema } from "@/lib/company-commerce";
+import { companyCreationSchema } from "@/lib/company-creation";
 import { ensureCompanyCatalogPdf } from "@/lib/data/catalog-pdfs";
 import { companyProfileChangesSchema } from "@/lib/company-profile-fields";
 import { productEditMetadata } from "@/lib/product-edit-metadata";
@@ -39,17 +40,8 @@ const optionalDateTime = z.union([
   z.literal(""),
   z.string().refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date and time"),
 ]);
-const companySchema = z.object({
-  name: z.string().trim().min(2).max(160),
-  website: optionalText(500),
-  country: z.string().trim().min(2).max(100),
-  city: optionalText(100),
-  segment: z.string().trim().min(2).max(120),
-  contactName: optionalText(120),
-  contactRole: optionalText(120),
+const companyUpdateSchema = companyCreationSchema.extend({
   contactEmail: z.string().trim().toLowerCase().email().optional().or(z.literal("")),
-});
-const companyUpdateSchema = companySchema.extend({
   nextFollowupAt: optionalDateTime,
   summary: optionalText(5000),
   fitScore: z.union([z.literal(""), z.coerce.number().int().min(1).max(10)]),
@@ -149,17 +141,22 @@ async function enrollCompanyEvent(event: Parameters<typeof enrollMatchingFlows>[
 
 export async function createCompany(_state: CrmActionState, formData: FormData): Promise<CrmActionState> {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
-  const parsed = companySchema.safeParse({
+  const parsed = companyCreationSchema.safeParse({
     name: formData.get("name"),
-    website: formData.get("website"),
-    country: formData.get("country"),
-    city: formData.get("city"),
-    segment: formData.get("segment"),
-    contactName: formData.get("contactName"),
-    contactRole: formData.get("contactRole"),
     contactEmail: formData.get("contactEmail"),
+    website: formData.get("website") ?? undefined,
+    country: formData.get("country") ?? undefined,
+    city: formData.get("city") ?? undefined,
+    segment: formData.get("segment") ?? undefined,
+    contactName: formData.get("contactName") ?? undefined,
+    contactRole: formData.get("contactRole") ?? undefined,
   });
-  if (!parsed.success) return { error: "Enter a company name, country, segment, and a valid optional contact email." };
+  if (!parsed.success) {
+    const invalidField = parsed.error.issues[0]?.path[0];
+    if (invalidField === "name") return { error: "Enter a company name up to 160 characters." };
+    if (invalidField === "contactEmail") return { error: "Enter a valid business email address." };
+    return { error: "Review the company and contact fields and try again." };
+  }
 
   const website = normalizeWebsite(parsed.data.website);
   if (parsed.data.website && !website) return { error: "Enter a valid company website." };
@@ -170,9 +167,9 @@ export async function createCompany(_state: CrmActionState, formData: FormData):
       name: parsed.data.name,
       website,
       domain: domainFromWebsite(website),
-      country: parsed.data.country,
+      country: parsed.data.country || null,
       city: parsed.data.city || null,
-      segment: parsed.data.segment,
+      segment: parsed.data.segment || null,
       source: "manual",
       status: "new",
     })
@@ -183,28 +180,26 @@ export async function createCompany(_state: CrmActionState, formData: FormData):
     return { error: companyError?.code === "23505" ? "A company with this domain already exists." : "The company could not be created." };
   }
 
-  const relatedWrites = [
+  const [pipelineResult, eventResult, contactResult] = await Promise.all([
     admin.from("pipeline").insert({ company_id: company.id, owner_id: viewer.id }),
     admin.from("events").insert({ company_id: company.id, actor_id: viewer.id, type: "company_created", data: { summary: `${parsed.data.name} was added manually.` } }),
-  ];
-  if (parsed.data.contactEmail) {
-    relatedWrites.push(admin.from("contacts").insert({
+    admin.from("contacts").insert({
       company_id: company.id,
       name: parsed.data.contactName || null,
       role: parsed.data.contactRole || null,
       email: parsed.data.contactEmail,
       verification_status: "unverified",
-    }));
-  }
-  const relatedResults = await Promise.all(relatedWrites);
-  if (relatedResults.some((result) => result.error)) {
-    await admin.from("companies").delete().eq("id", company.id);
+    }).select("id").single(),
+  ]);
+  if (pipelineResult.error || eventResult.error || contactResult.error || !contactResult.data) {
+    const { error: cleanupError } = await admin.from("companies").delete().eq("id", company.id);
+    if (cleanupError) return { error: "The company details could not be saved. Refresh Companies before retrying." };
     return { error: "The company details could not be saved. No partial record was kept." };
   }
 
-  const { data: createdContact } = await admin.from("contacts").select("id").eq("company_id", company.id).order("created_at").limit(1).maybeSingle();
-  if (createdContact) await enrollNewLeadFlows(createdContact.id, undefined, { deferExecution: true });
-  await enrollCompanyEvent({ type: "company_segment_changed", conversationId: `company:${company.id}`, companyId: company.id, contactId: createdContact?.id ?? null, segment: parsed.data.segment });
+  try { await enrollNewLeadFlows(contactResult.data.id, undefined, { deferExecution: true }); }
+  catch (error) { console.error("Company saved, but new-lead enrollment failed:", error); }
+  await enrollCompanyEvent({ type: "company_segment_changed", conversationId: `company:${company.id}`, companyId: company.id, contactId: contactResult.data.id, segment: parsed.data.segment || null });
 
   refreshCrm();
   return { success: `${parsed.data.name} was added.`, companyId: company.id };
@@ -254,14 +249,15 @@ export async function updateCompany(companyId: string, _state: CrmActionState, f
   ]);
   if (!company) return { error: "The company no longer exists." };
   if (pipelineReadError) return { error: "The account follow-up could not be loaded. Please try again." };
+  const segment = parsed.data.segment || null;
   const tags = (parsed.data.tags || "").split(",").map((tag) => tag.trim()).filter(Boolean).slice(0, 50);
   const existingBilling = await admin.from("customer_billing_profiles").select("profile").eq("company_id", id.data).maybeSingle();
   if (existingBilling.error) return { error: "Billing details could not be loaded. Please try again." };
   const writes = await Promise.all([
     admin.from("customer_billing_profiles").upsert({ company_id: id.data, profile: { ...existingBilling.data?.profile, ...commerce.data }, updated_by: viewer.id, updated_at: new Date().toISOString() }),
     admin.from("companies").update({
-      name: parsed.data.name, website, domain: domainFromWebsite(website), country: parsed.data.country, city: parsed.data.city || null,
-      segment: parsed.data.segment,
+      name: parsed.data.name, website, domain: domainFromWebsite(website), country: parsed.data.country || null, city: parsed.data.city || null,
+      segment,
     }).eq("id", id.data),
     admin.from("pipeline").upsert({
       company_id: id.data, next_followup_at: parsed.data.nextFollowupAt ? new Date(parsed.data.nextFollowupAt).toISOString() : null, updated_at: new Date().toISOString(),
@@ -286,7 +282,7 @@ export async function updateCompany(companyId: string, _state: CrmActionState, f
   if (followupDueAt && followupDueAt !== previousPipeline?.next_followup_at) await admin.from("events").insert({ company_id: id.data, actor_id: viewer.id, type: "followup_scheduled", data: { summary: `Next follow-up scheduled for ${new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Shanghai" }).format(new Date(followupDueAt))}.` } });
   const { data: automationContact } = await admin.from("contacts").select("id").eq("company_id", id.data).order("created_at").limit(1).maybeSingle();
   if (!primaryContact && parsed.data.contactEmail && automationContact) await enrollNewLeadFlows(automationContact.id, undefined, { deferExecution: true });
-  if (company.segment !== parsed.data.segment) await enrollCompanyEvent({ type: "company_segment_changed", conversationId: `company:${id.data}`, companyId: id.data, contactId: automationContact?.id ?? null, segment: parsed.data.segment });
+  if (company.segment !== segment) await enrollCompanyEvent({ type: "company_segment_changed", conversationId: `company:${id.data}`, companyId: id.data, contactId: automationContact?.id ?? null, segment });
   refreshCompany(id.data);
   return { success: `${parsed.data.name} was updated.` };
 }

@@ -154,13 +154,17 @@ test("custom hosts serve customer routes and the welcome page, while staff, lega
   assert.equal((await api.proxy(new NextRequest("https://unrelated.example.com/"))).status, 404);
 });
 
-test("domain mutations require an admin before touching hosting or the database", async () => {
+test("domain mutations require an admin on a plan with Website access before touching domain settings", async () => {
   let writes = 0;
+  let isAdmin = false;
   const api = load<typeof import("../app/customer-portal/domains/actions.ts")>("app/customer-portal/domains/actions.ts", {
-    "@/lib/auth": { requireWorkspaceMember: async (roles: string[]) => { assert.equal(roles.join(","), "admin"); throw new Error("Access denied"); } },
+    "@/lib/auth": { requireWorkspaceMember: async (roles: string[]) => { assert.equal(roles.join(","), "admin"); if (!isAdmin) throw new Error("Access denied"); return { workspaceId: "tenant-a" }; } },
+    "@/lib/billing/feature-access": { requireWorkspaceFeature: async (workspaceId: string, feature: string) => { assert.equal(workspaceId, "tenant-a"); assert.equal(feature, "website"); throw new Error("Upgrade to Pro"); } },
     "@/lib/workspace-context": { withWorkspaceViewer: () => { writes++; } }, "@/lib/portal-domains": domains, "@/lib/data/portal-domains": {}, "next/cache": {},
   });
   for (const action of ["connect", "verify", "disconnect"] as const) await assert.rejects(api.updatePortalDomain(action, "portal.example.com"), /Access denied/);
+  isAdmin = true;
+  for (const action of ["connect", "verify", "disconnect"] as const) await assert.rejects(api.updatePortalDomain(action, "portal.example.com"), /Upgrade to Pro/);
   assert.equal(writes, 0);
 });
 

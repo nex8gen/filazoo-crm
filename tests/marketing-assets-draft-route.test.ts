@@ -5,12 +5,18 @@ import vm from "node:vm";
 import ts from "typescript";
 import { marketingAssetInputSchema, newMarketingAsset } from "../lib/marketing-assets.ts";
 
-function load(options: { anonymous?: boolean; viewer?: boolean; deny?: boolean; productsAllowed?: boolean; fail?: boolean } = {}) {
+function load(options: { anonymous?: boolean; viewer?: boolean; deny?: boolean; productsAllowed?: boolean; fail?: boolean; starter?: boolean } = {}) {
   let generated = 0, catalogReads = 0;
   let prompt = "";
   class AiPolicyError extends Error {}
+  class WorkspaceFeatureUnavailableError extends Error { status = 403; }
   const deps: Record<string, unknown> = {
     "@/lib/auth": { getWorkspaceViewer: async () => options.anonymous ? null : { id: "user", workspaceId: "trusted-workspace", role: options.viewer ? "viewer" : "operator" } },
+    "@/lib/billing/feature-access": { WorkspaceFeatureUnavailableError, requireWorkspaceFeature: async (workspaceId: string, feature: string) => {
+      assert.equal(workspaceId, "trusted-workspace");
+      assert.equal(feature, "marketing-campaigns");
+      if (options.starter) throw new WorkspaceFeatureUnavailableError("Upgrade to Pro.");
+    } },
     "@/lib/marketing-assets": { marketingAssetInputSchema },
     "@/lib/data/ai-settings": { requireAiFeature: async () => ({ actions: { emailDrafts: options.deny ? "deny" : "review" }, data: { products: options.productsAllowed, customers: false } }) },
     "@/lib/ai-policy": { AiPolicyError, aiBehaviorInstruction: () => " Workspace policy." },
@@ -28,7 +34,7 @@ const asset = { ...newMarketingAsset("factory_sale", 2026), offer: "Ask for part
 const request = (body: unknown = asset, origin = "https://crm.test") => new Request("https://crm.test/api/marketing-assets/draft", { method: "POST", headers: { origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 test("AI drafting rejects unauthorized, cross-site, disabled-policy and invalid requests without a model call", async () => {
-  for (const options of [{ anonymous: true }, { viewer: true }, { deny: true }]) {
+  for (const options of [{ anonymous: true }, { viewer: true }, { deny: true }, { starter: true }]) {
     const route = load(options); assert.ok([401, 403].includes((await route.api.POST(request())).status)); assert.equal(route.state().generated, 0);
   }
   const route = load(); assert.equal((await route.api.POST(request(asset, "https://attacker.test"))).status, 403);

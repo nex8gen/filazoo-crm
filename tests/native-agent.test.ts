@@ -97,6 +97,38 @@ test("native SDK reads real records then stages a quotation without a business w
   assert.deepEqual(activity, ["Checking proposed action"]);
 });
 
+test("native Agent proposes a new company and contact after both permitted lookups have no match", async () => {
+  const company = { name: "Microsoft", contactEmail: "Alex@EXAMPLE.COM", contactName: "Alex" };
+  const model = new MockLanguageModelV4({ doGenerate: [
+    result(["read_records", { resource: "companies", query: company.name }], ["read_records", { resource: "companies", query: company.contactEmail.toLowerCase() }]),
+    result(["create_company", { company }]),
+  ] });
+  const lookups: string[] = [];
+  let validations = 0;
+  const plan = await generateCrmPlan({
+    ...options(model, "can you add cusotmer name alex from microsoft company email alex@example.com"),
+    pathname: "/",
+    read: async ({ resource, query }) => {
+      assert.equal(resource, "companies");
+      lookups.push(query);
+      return { records: [], coverage: { matching: 0, nextOffset: null } };
+    },
+    searchEmails: async () => assert.fail("A contact email is a field value, not a request to inspect a mailbox"),
+    validateAction: () => { validations++; },
+  });
+  assert.deepEqual(lookups, ["Microsoft", "alex@example.com"]);
+  assert.equal(validations, 1);
+  const action = plan.actions[0];
+  assert.equal(action?.type, "create_company");
+  if (action?.type === "create_company") assert.deepEqual(action.company, { ...company, contactEmail: "alex@example.com", website: "", country: "", city: "", segment: "", contactRole: "" });
+  const createCompany = agentCapabilities().find(capability => capability.name === "create_company")!;
+  assert.throws(() => createCompany.action({ company: { name: "Microsoft", country: "US", segment: "Retail" } }));
+  const instructions = model.doGenerateCalls[1].prompt.filter(message => message.role === "system").map(message => message.content).join("\n");
+  assert.match(instructions, /no matching accessible record, continue with create_company/);
+  assert.match(instructions, /Never ask for an optional field to create a company/);
+  assert.equal(plan.clarification, undefined);
+});
+
 test("slow native lookups leave time to return a partial answer instead of starting another tool round", async (t) => {
   let clock = 0;
   t.mock.method(Date, "now", () => clock);

@@ -1,4 +1,5 @@
 import "server-only";
+import { workspaceHasFeature } from "../billing/feature-access";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { createSupabaseControl } from "../supabase/control";
 import { withWorkspaceContext } from "../workspace-context";
@@ -17,8 +18,8 @@ export async function workspaceWebsitePath(workspaceId: string): Promise<string 
   return parsed.success ? `/website/${parsed.data}` : undefined;
 }
 
-/** Read only the publication, with both an explicit tenant filter and scoped RLS.
- * No auth cookies, drafts, account settings, invoices or conversations are read.
+/** Read only publication and plan access, with the tenant's website under scoped RLS.
+ * No auth cookies, drafts, invoices or conversations are read.
  */
 export async function getPublicWebsite(workspaceId: string) {
   const parsedId = workspaceIdSchema.safeParse(workspaceId);
@@ -27,7 +28,7 @@ export async function getPublicWebsite(workspaceId: string) {
     const { data, error } = await createSupabaseAdmin().from("workspace_portal_designs")
       .select("published").eq("workspace_id", parsedId.data).eq("singleton", true).maybeSingle();
     if (error) throw new Error("Unable to load this website. Please try again.");
-    if (!data?.published) return null;
+    if (!data?.published || !await workspaceHasFeature(parsedId.data, "website")) return null;
     const design = portalDesignSchema.safeParse(data.published);
     return design.success ? publicWebsiteDesign(design.data) : null;
   });

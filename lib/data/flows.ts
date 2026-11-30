@@ -1,6 +1,7 @@
 import "server-only";
 
 import { requireWorkspaceMember, type WorkspaceViewer } from "../auth.ts";
+import { requireWorkspaceFeature } from "../billing/feature-access.ts";
 import { validateFlowResources, validateFlowSenderAccess } from "./flow-runtime.ts";
 import { validateEmailFlowScope } from "./email-flows.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
@@ -63,12 +64,14 @@ async function accessibleFlows(flows: AutomationFlow[], viewer: Pick<WorkspaceVi
 
 export async function listWorkspaceFlows(): Promise<AutomationFlow[]> {
   const viewer = await requireWorkspaceMember();
+  await requireWorkspaceFeature(viewer.workspaceId, "workflow");
   return accessibleFlows(await loadFlows(), viewer);
 }
 
 export async function listFlows(userId: string): Promise<AutomationFlow[]> {
   const viewer = await requireWorkspaceMember();
   if (viewer.id !== userId && viewer.role !== "admin") throw new Error("Access denied.");
+  await requireWorkspaceFeature(viewer.workspaceId, "workflow");
   return accessibleFlows(await loadFlows(userId), viewer);
 }
 
@@ -143,6 +146,7 @@ async function loadFlows(userId?: string, flowIds?: string[], scope?: JsonConfig
 export async function getFlowEditingResult(ownerId: string, flowId: string) { return (await loadFlows(ownerId, [flowId]))[0]!; }
 
 export async function createFlow(userId: string, input: FlowInput) {
+  await requireFlowManager(userId);
   const id = await insertFlow(userId, input);
   return (await loadFlows(userId, [id]))[0]!;
 }
@@ -150,6 +154,7 @@ export async function createFlow(userId: string, input: FlowInput) {
 async function requireFlowManager(userId: string) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
   if (viewer.id !== userId) throw new Error("Access denied.");
+  await requireWorkspaceFeature(viewer.workspaceId, "workflow");
   return viewer;
 }
 

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import { NextRequest, NextResponse } from "next/server.js";
-import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN } from "../lib/marketing.ts";
+import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "../lib/marketing.ts";
 import { isPlatformHost, portalRequestHost } from "../lib/portal-domains.ts";
 
 const require = createRequire(import.meta.url);
@@ -13,7 +13,7 @@ function fixture() {
   const calls = { session: 0, portal: 0 };
   const exports: { proxy?: (request: NextRequest) => Promise<Response> } = {};
   const dependencies: Record<string, unknown> = {
-    "@/lib/marketing": { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN },
+    "@/lib/marketing": { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH },
     "@/lib/portal-domains": { isPlatformHost: (host: string) => isPlatformHost(host, {}), portalRequestHost },
     "@/lib/supabase/proxy": { updateSession: async (request: NextRequest) => { calls.session++; return NextResponse.next({ request: { headers: request.headers } }); } },
     "@/lib/data/portal-domain-routing": { findPortalDomain: async () => { calls.portal++; return null; } },
@@ -34,6 +34,24 @@ test("www renders public marketing without session or customer data reads", asyn
   assert.equal(target.search, "?utm_source=launch");
   assert.equal(response.headers.get("x-middleware-request-x-newai-marketing"), "1");
   assert.deepEqual(calls, { session: 0, portal: 0 });
+});
+
+test("the Windows installer downloads publicly without opening other download paths", async () => {
+  const { calls, proxy } = fixture();
+  for (const host of ["www.newai.xin", "localhost:3000"]) {
+    const response = await proxy(request(host, WINDOWS_DOWNLOAD_PATH));
+    assert.equal(response.headers.get("x-middleware-next"), "1");
+    assert.equal(response.headers.get("content-disposition"), 'attachment; filename="NewAI-Setup.exe"');
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  }
+  const apex = await proxy(request("newai.xin", WINDOWS_DOWNLOAD_PATH));
+  assert.equal(apex.headers.get("location"), `https://www.newai.xin${WINDOWS_DOWNLOAD_PATH}`);
+  assert.equal((await proxy(request("www.newai.xin", "/downloads/other.exe"))).status, 404);
+  assert.deepEqual(calls, { session: 0, portal: 0 });
+
+  const customer = await proxy(request("customer.example.com", WINDOWS_DOWNLOAD_PATH));
+  assert.equal(customer.status, 404);
+  assert.equal(calls.portal, 1);
 });
 
 test("pricing is public on marketing and platform hosts", async () => {

@@ -11,6 +11,7 @@ import { invoiceBootstrap, invoiceProducts, validateInvoiceConnections } from ".
 import { invoiceBankAccounts } from "../data/invoice-banks";
 import { invoicePaymentMethods } from "../data/invoice-payment-methods";
 import { createFlow } from "../data/flows";
+import { requireWorkspaceFeature } from "../billing/feature-access";
 import { flowInputSchema } from "../flows";
 import { getEffectiveMailbox, getViewerMailbox, mailboxHasSmtp } from "../data/mailboxes";
 import { canEditInvoice } from "../invoice-permissions";
@@ -54,7 +55,10 @@ export async function prepareAgentActions(actions: WorkspaceAction[], viewer: Wo
     let prepared: PreparedAgentAction;
     if (action.type === "run_workflow") prepared = await (await import("./workflow-execution")).prepareWorkflow(action, viewer, context, async child => (await prepareAgentActions([child], viewer, approvalMode, context, { persist: false }))[0]);
     else if (action.type === "crm_action") prepared = await prepareCrmAction(action.operation, viewer);
-    else if (action.type === "create_company" || action.type === "create_flow") prepared = action;
+    else if (action.type === "create_flow") {
+      await requireWorkspaceFeature(viewer.workspaceId, "workflow");
+      prepared = action;
+    } else if (action.type === "create_company") prepared = action;
     else if (action.type === "update_company" || action.type === "add_company_note") {
       await validateCustomerEmailSource(action, viewer);
       const company = await loadAgentCompany(action.companyId, policy.data.billing, viewer);
@@ -164,6 +168,7 @@ export async function executeAgentAction(id: string, action: PreparedAgentAction
     return { success: `${flow.name} created as ${flow.status === "live" ? "a live workflow" : "a draft workflow"}.`, flowId: flow.id, href: `/workflow?flow=${flow.id}` };
   }
   if (action.type === "create_company") {
+    if (!action.company.contactEmail) throw new Error("Ask the agent to prepare a new company proposal with a valid contact email.");
     await reportProgress(activity);
     const data = new FormData();
     Object.entries(action.company).forEach(([key, value]) => data.set(key, value));

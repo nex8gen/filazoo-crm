@@ -192,6 +192,7 @@ test("real-send routes require membership, reject other origins and use only the
   let role: string | null = null, calls = 0;
   const deps = {
     "@/lib/auth": { getWorkspaceViewer: async () => role ? { id: "signed-in", role, displayName: "Manager" } : null },
+    "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
     "@/lib/flow-email-test": schema,
     "@/lib/data/flow-email-delivery-test": {
       startFlowEmailDeliveryTest: async (_input: unknown, userId: string) => { assert.equal(userId, "signed-in"); calls++; return {}; },

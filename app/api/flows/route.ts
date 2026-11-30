@@ -1,4 +1,5 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { WorkspaceFeatureUnavailableError } from "@/lib/billing/feature-access";
 import { createFlow, listWorkspaceFlows } from "@/lib/data/flows";
 import { flowInputSchema } from "@/lib/flows";
 
@@ -7,7 +8,7 @@ export async function GET() {
   try {
     return Response.json({ ok: true, flows: await listWorkspaceFlows() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Unable to load workflows." }, { status: 500 });
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Unable to load workflows." }, { status: error instanceof WorkspaceFeatureUnavailableError ? error.status : 500 });
   }
 }
 
@@ -18,6 +19,6 @@ export async function POST(request: Request) {
   try {
     return Response.json({ ok: true, flow: await createFlow(viewer.id, parsed.data) }, { status: 201 });
   } catch (error) {
-    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Unable to create workflow." }, { status: 500 });
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Unable to create workflow." }, { status: error instanceof WorkspaceFeatureUnavailableError ? error.status : 500 });
   }
 }

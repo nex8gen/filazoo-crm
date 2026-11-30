@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { crmOperationSchema, crmOperationLabels } from "./crm-tools.ts";
-import { workspaceActionSchema, type WorkspaceAction } from "./workspace-assistant.ts";
+import { companyCreationInstruction, workspaceActionSchema, type WorkspaceAction } from "./workspace-assistant.ts";
 import { quotationBusinessRules } from "./quotation-tools.ts";
 import { workflowAnalyticsAiInstruction } from "../flow-analytics-prompts.ts";
 
-export const AGENT_CONTRACT_VERSION = "2026-11-07.2";
+export const AGENT_CONTRACT_VERSION = "2026-11-30.1";
 export const agentDomains = ["customers", "quotations", "invoices", "orders", "products", "email", "tasks", "workflows", "settings"] as const;
 export type AgentDomain = (typeof agentDomains)[number];
 export const guidedAgentFeatures = [
@@ -30,7 +30,7 @@ const groups: Record<AgentDomain, string> = {
   settings: "update_profile save_preferences invite_member update_member delete_member manage_mailbox invoice_defaults payment_methods add_business_fact delete_business_fact update_ai_settings",
 };
 export const domainRules: Record<AgentDomain, string> = {
-  customers: "Change only requested fields. Customer profile segment text differs from saved audience segments. Preserve unrelated audience rules. Look up people by contact name/email as well as company name. Resolve ambiguous matches before preparing changes. Use actual company IDs. Address facts belong in shipping/billing/tax fields, not only notes. Do not infer a country from a state/postcode alone. Deletes and team assignment require an administrator.",
+  customers: `${companyCreationInstruction} Change only requested fields. Customer profile segment text differs from saved audience segments. Preserve unrelated audience rules. Look up people by contact name/email as well as company name. Resolve ambiguous matches before preparing changes. Use actual company IDs. Address facts belong in shipping/billing/tax fields, not only notes. Do not infer a country from a state/postcode alone. Deletes and team assignment require an administrator.`,
   quotations: `${quotationBusinessRules} Preparing a quotation or email attachment does not authorize separate customer-profile updates, tasks or settings changes. Use supplied address facts in the requested document; save them to the customer profile only when the user explicitly requests that separate update.`,
   invoices: "An invoice requests payment; it is separate from a quotation (old name catalog). Create drafts using saved catalog prices/defaults, exact product SKU, actual variant ID and quantity. Look up saved products/variants and past customer messages before asking. Never substitute a different color. Do not attach an email unless requested. create_invoice sourceEmailId is top-level. Only explicit send requests authorize sending; drafting alone does not. Existing draft edits preserve custom/agreed/order prices. custom_invoice uses explicit integer cents, never estimated prices. Issue/void/delete/payment require review. Read pending proposals to answer questions about an unsaved invoice without preparing a duplicate.",
   orders: "save_order creates/patches a purchase order with requested fields, preserving existing lines and agreed prices. Look up actual products and variants first. For new catalog lines use productSku for the parent product and matching variantId/variantSku for the requested variant, pricingMode:catalog, and the requested quantity; the server fills authoritative SKU, description, image and quantity-tier price before review. Use pricingMode:manual only for an agreed price. For an existing order, changes must contain ONLY explicitly requested fields. A reference-only edit is changes:{reference:...}; omit customer, items, currency, status and every other untouched field. Never invent N/A, Manager or other placeholder contact, tax or phone values. An accepted quotation converts to a draft order through quotation_lifecycle, never directly to an invoice. Creating an invoice from a saved order is invoice_order and needs an explicit invoice instruction.",
@@ -48,7 +48,7 @@ const descriptions: Record<string, string> = {
   update_email_footer: "Save my sanitized email footer HTML. Read email_footer first for partial changes; binary images require the signature editor.",
   cancel_scheduled_email: "Cancel an actual own scheduled/failed email before sending begins. Read scheduled_emails first.", discard_email_draft: "Discard an actual own saved draft in an accessible mailbox. Read email_drafts with mailboxId as companyId is unsupported; use query mailbox UUID.",
   portal_reply: "Post an explicitly requested staff reply in an issued invoice's customer portal, after review. Read invoice_portal first.", update_shipment: "Save requested shipment tracking/status for an issued invoice using actual supplied tracking facts.",
-  create_company: "Create a customer company and its contact.", update_company: "Patch actual customer/contact/billing/shipping fields; unrelated fields persist.", add_company_note: "Add a note to the customer's activity history.",
+  create_company: "Create a customer company. Only company.name and company.contactEmail are required. Use the supplied contact email and omit unknown optional fields, including country and segment.", update_company: "Patch actual customer/contact/billing/shipping fields; unrelated fields persist.", add_company_note: "Add a note to the customer's activity history.",
   create_invoice: "Create an order-backed draft invoice from actual product/variant quantities and saved prices. The server creates its required order and resolves the generated invoice ID. Include requested email in this action to attach its actual PDF. This is NOT a quotation. Prefer create_order for an order plus invoice/email request.", update_invoice: "Patch a saved draft invoice; preserve unrelated details and agreed prices.", send_invoice: "Prepare a requested invoice email; delivery:draft prepares a draft, delivery:send sends after approval.",
   write_email: "Prepare a short email draft or explicitly requested send. attachCatalog:true attaches the quotation PDF (old catalog name).", create_flow: "Create a new automation workflow; do not activate unless requested.",
   create_quotation: "Create a customer quotation after reading their actual emails. Supply only requested productSkus or items. Never default to all products. allProducts:true requires the user's explicit all-products request. Ask about unavailable names or ambiguous grades; never substitute. Never creates an invoice.",
@@ -91,6 +91,6 @@ export function initialAgentDomains(text: string, pathname: string): AgentDomain
   if (/task|follow.?up|remind|download|export|任务|提醒/i.test(query)) chosen.add("tasks");
   if (/flow|automat|流程|自动/i.test(query)) chosen.add("workflows");
   if (/setting|profile|preference|member|mailbox|default|bank|business.fact|设置|成员/i.test(query)) chosen.add("settings");
-  if (/compan|customer|costomer|contact|segment|客户|客戶/i.test(query) || !chosen.size) chosen.add("customers");
+  if (/compan|compay|customer|costomer|contact|segment|客户|客戶/i.test(query) || !chosen.size) chosen.add("customers");
   return [...chosen];
 }

@@ -1,4 +1,5 @@
 import { requireWorkspaceMember } from "@/lib/auth";
+import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { getWorkspaceSettings } from "@/lib/data/workspace-settings";
 import { listFlows } from "@/lib/data/flows";
 import { loadFlowFacts, validateFlowResources } from "@/lib/data/flow-runtime";
@@ -7,6 +8,8 @@ import { flowInputSchema } from "@/lib/flows";
 
 export async function POST(request: Request, context: RouteContext<"/api/flows/[id]/test">) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
+  const unavailable = await workflowUnavailableResponse(viewer.workspaceId);
+  if (unavailable) return unavailable;
   const { id } = await context.params;
   const body = await request.json().catch(() => ({})) as { contactId?: string; companyId?: string; conversationId?: string };
   const flow = (await listFlows(viewer.id)).find((item) => item.id === id);

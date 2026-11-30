@@ -1,5 +1,6 @@
 "use server";
 import { requireWorkspaceMember } from "@/lib/auth";
+import { requireWorkspaceFeature } from "@/lib/billing/feature-access";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 import { portalDomainInput } from "@/lib/portal-domains";
 import { connectPortalDomain, disconnectPortalDomain, verifyPortalDomain, portalDomainSettings } from "@/lib/data/portal-domains";
@@ -7,6 +8,7 @@ import { revalidatePath } from "next/cache";
 
 export async function updatePortalDomain(action: "connect" | "verify" | "disconnect", hostname?: string) {
   const viewer = await requireWorkspaceMember(["admin"]);
+  await requireWorkspaceFeature(viewer.workspaceId, "website");
   try {
     const domain = await withWorkspaceViewer(viewer, async () => {
       if (action === "connect") {

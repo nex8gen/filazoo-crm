@@ -36,7 +36,7 @@ const code = ts.transpileModule(readFileSync(new URL("../lib/data/flow-runtime.t
 
 // Execute the real enrollment and email runtime against an in-memory database.
 // SMTP is intercepted even when testing live-send mode.
-function runtime(options: { quotaError?: unknown; dormantState?: { eligible: boolean; baseline: string }; footerImages?: boolean; businessWindow?: Date | null; beforeQuery?: (table: string, operation: string) => Promise<void>; aiReplyError?: unknown; smtpError?: unknown; onAiPrepare?: () => Promise<void>; projectionError?: Error; projectionComplete?: boolean; targetedProjectionComplete?: boolean; freshnessError?: Error } = {}) {
+function runtime(options: { starter?: boolean; quotaError?: unknown; dormantState?: { eligible: boolean; baseline: string }; footerImages?: boolean; businessWindow?: Date | null; beforeQuery?: (table: string, operation: string) => Promise<void>; aiReplyError?: unknown; smtpError?: unknown; onAiPrepare?: () => Promise<void>; projectionError?: Error; projectionComplete?: boolean; targetedProjectionComplete?: boolean; freshnessError?: Error } = {}) {
   const contactId = randomUUID(), companyId = randomUUID(), flowId = randomUUID();
   const createdAt = new Date().toISOString();
   const quotaEvents: string[] = [];
@@ -124,6 +124,7 @@ function runtime(options: { quotaError?: unknown; dormantState?: { eligible: boo
     })[name],
   });
   const dependencies: Record<string, unknown> = {
+    "./workflow-access.ts": { workspaceAllowsFlowRuntime: async () => !options.starter },
     "../billing/workflow-email.ts": {
       reserveWorkflowEmail: async () => { quotaEvents.push("reserved"); if (options.quotaError) throw options.quotaError; return true; },
       finishWorkflowEmail: async (_run: string, _step: string, outcome: string) => { quotaEvents.push(outcome); },
@@ -187,6 +188,47 @@ function runtime(options: { quotaError?: unknown; dormantState?: { eligible: boo
   vm.runInNewContext(code, { exports, require: (name: string) => policyTestDependency(name) ?? (dependencies[name] ?? require(name)), Date, console });
   return { db, env, contactId, companyId, flowId, exports, deliveries, aiCalls, failures, quotaEvents, delivered: () => delivered };
 }
+
+test("Starter skips saved workflow enrollment, scans and execution", async () => {
+  const reads: string[] = [];
+  const app = runtime({ starter: true, beforeQuery: async table => { reads.push(table); } });
+  await app.exports.enrollNewLeadFlows(app.contactId);
+  assert.equal((await app.exports.enrollMatchingFlows({ type: "new_lead", contactId: app.contactId, conversationId: "" })).length, 0);
+  assert.equal(await app.exports.scanTimeBasedFlowTriggers(app.flowId), 0);
+  assert.equal((await app.exports.processDueFlowRuns(10, { syncMailbox: true })).length, 0);
+  assert.equal((await app.exports.processFlowRun("previously-saved-run")).status, "plan_blocked");
+  assert.equal(app.delivered(), 0);
+  assert.deepEqual(reads, []);
+});
+
+test("workflow workers check the trusted workspace and resolve unscoped legacy intake", async () => {
+  let scope: string | undefined;
+  let viewer: { workspaceId: string } | null = { workspaceId: "paid-workspace" };
+  let legacyError: { code: string } | null = null;
+  const checked: string[] = [];
+  const dependencies: Record<string, unknown> = {
+    "server-only": {},
+    "../auth.ts": { getWorkspaceViewer: async () => viewer },
+    "../billing/feature-access.ts": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(feature, "workflow"); checked.push(id); return id !== "starter-workspace"; } },
+    "../workspace-context.ts": { currentWorkspaceContext: () => scope && { workspaceId: scope } },
+    "../supabase/control.ts": { createSupabaseControl: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: "starter-workspace" }, error: legacyError }) }) }) }) }) },
+  };
+  const exports = {} as { workspaceAllowsFlowRuntime: () => Promise<boolean> };
+  const source = readFileSync(new URL("../lib/data/workflow-access.ts", import.meta.url), "utf8");
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+    { exports, require: (name: string) => dependencies[name], Error });
+  scope = "starter-workspace";
+  assert.equal(await exports.workspaceAllowsFlowRuntime(), false);
+  scope = undefined;
+  assert.equal(await exports.workspaceAllowsFlowRuntime(), true);
+  viewer = null;
+  assert.equal(await exports.workspaceAllowsFlowRuntime(), false);
+  legacyError = { code: "PGRST205" };
+  assert.equal(await exports.workspaceAllowsFlowRuntime(), true);
+  legacyError = { code: "unexpected" };
+  await assert.rejects(exports.workspaceAllowsFlowRuntime(), /Unable to verify/);
+  assert.deepEqual(checked, ["starter-workspace", "paid-workspace", "starter-workspace", "legacy"]);
+});
 
 test("monthly workflow email limits pause before SMTP and resume at the quota reset", async () => {
   const app = runtime({ quotaError: new executionErrors.FlowPreparationRetry('Monthly workflow email allowance reached', 10 * 86_400_000, 'monthly_limit') });

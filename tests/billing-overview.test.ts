@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import * as credits from "../lib/billing/credits.ts";
+import * as features from "../lib/billing/features.ts";
 import * as plans from "../lib/billing/plans.ts";
 import * as recharge from "../lib/billing/recharge.ts";
 import type { ReactNode } from "react";
@@ -21,7 +22,7 @@ function component(file: string, dependencies: Record<string, unknown>) {
 const { CreditSummary } = component("../app/settings/credits/credit-summary.tsx", { "@/lib/billing/credits": credits });
 const pricing = { id: "cccccccc-1111-4111-8111-111111111111", rateMicros: 6_630_000, expiresAt: "2099-01-01T00:00:00Z" };
 function page(dependencies: Record<string, unknown>) {
-  dependencies = { "./credit-summary": { CreditSummary }, "./refresh-usage": { RefreshUsage: () => createElement("button", null, "Refresh usage") }, "./credits.css": {}, "@/lib/billing/recharge-pricing": { getRechargePricing: async () => pricing }, ...dependencies };
+  dependencies = { "./credit-summary": { CreditSummary }, "./refresh-usage": { RefreshUsage: () => createElement("button", null, "Refresh usage") }, "./credits.css": {}, "@/lib/billing/features": features, "@/lib/billing/recharge-pricing": { getRechargePricing: async () => pricing }, ...dependencies };
   const exports: Record<string, () => Promise<ReactNode>> = {};
   const source = ts.transpileModule(readFileSync(new URL("../app/settings/credits/page.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(source, { exports, require: (name: string) => name in dependencies ? dependencies[name] : require(name), Date, Object });

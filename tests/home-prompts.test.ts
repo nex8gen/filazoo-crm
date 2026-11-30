@@ -71,7 +71,7 @@ function composerFixture() {
   const dependencies: Record<string, unknown> = {
     react, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": ui,
     "next/image": { default: "img" }, "next/link": { default: "a" },
-    "@/components/ai-icon": ui, "@/components/agent-icon": ui,
+    "@/components/ai-icon": ui, "@/components/agent-icon": ui, "@/components/agent-mascot": ui,
     "@/components/home-prompt-icon": ui,
     "@/components/ui/button": ui, "@/components/ui/popover": ui,
     "@/lib/ai/launch": { launchWorkspaceAi: (detail: unknown) => launches.push(detail) },
@@ -108,6 +108,7 @@ test("quick-prompt menu fills an editable draft and focuses input without submit
   const tree = elements(fixture.exports.HomeAiInput({
     id: "test", inputRef: { current: { focus: () => { focuses++; } } }, mode: "chat", onModeChange() {}, value: "", onChange: (value: string) => changes.push(value), onSend() { assert.fail("must not submit from menu"); }, canSend: false,
   }));
+  assert.equal(tree.find(element => element.type === "textarea")?.props?.placeholder, "Ask NewAI anything…");
   const buttons = tree.filter(element => element.type === "button");
   const menuItems = buttons.filter(element => homePrompts.some(item => item.label === (element.props?.children as Element[] | undefined)?.[1]));
   assert.equal(menuItems.length, 8);
@@ -115,4 +116,40 @@ test("quick-prompt menu fills an editable draft and focuses input without submit
   assert.deepEqual(changes, homePrompts.map(item => item.prompt));
   assert.equal(focuses, 8);
   assert.equal(fixture.launches.length, 0);
+});
+
+test("the compact composer keeps attachment and send controls alongside the draft", () => {
+  const fixture = composerFixture();
+  const sent: string[] = [];
+  const tree = elements(fixture.exports.HomeAiInput({
+    id: "compact-draft",
+    inputRef: { current: null },
+    compact: true,
+    mode: "agent",
+    value: "Review the uploaded price sheet",
+    onChange() {},
+    onSend: (value: string) => sent.push(value),
+    canSend: true,
+    leadingTools: "attachment control",
+    tools: "approval control",
+  }));
+  const row = tree.find(element => String(element.props?.className).includes("home-composer-compact-row"));
+  assert.ok(row);
+  const controls = row.props?.children as Element[];
+  assert.equal(controls[0].props?.children, "attachment control");
+  assert.equal(controls[1].type, "textarea");
+  assert.equal(controls[2].props?.children, "approval control");
+  assert.equal(controls[3].props?.["aria-label"], "Send to NewAI");
+  assert.ok(!tree.some(element => ["AI assistant mode", "Quick prompts"].includes(String(element.props?.["aria-label"]))));
+
+  let prevented = 0;
+  const onKeyDown = controls[1].props?.onKeyDown as (event: { key: string; shiftKey: boolean; nativeEvent: { isComposing: boolean }; preventDefault: () => void }) => void;
+  const enter = { key: "Enter", shiftKey: false, nativeEvent: { isComposing: false }, preventDefault: () => { prevented++; } };
+  onKeyDown({ ...enter, shiftKey: true });
+  onKeyDown({ ...enter, nativeEvent: { isComposing: true } });
+  assert.deepEqual(sent, []);
+  assert.equal(prevented, 0);
+  onKeyDown(enter);
+  assert.deepEqual(sent, ["Review the uploaded price sheet"]);
+  assert.equal(prevented, 1);
 });
