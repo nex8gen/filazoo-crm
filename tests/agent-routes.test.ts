@@ -3,6 +3,7 @@ import * as replyTools from "../lib/ai/crm-reply-tools.ts";
 import * as readiness from "../lib/ai/invoice-readiness.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
@@ -18,7 +19,7 @@ import * as crmTools from "../lib/ai/crm-tools.ts";
 import * as assistantIntent from "../lib/ai/assistant-intent.ts";
 import * as documentIntent from "../lib/ai/document-intent.ts";
 import { webSearchForRequest } from "../lib/ai/research-request.ts";
-import { readResearchResponse, researchStreamType, type ResearchProgress, type AssistantActivity } from "../lib/ai/research-progress.ts";
+import { backgroundTurnRequestHeader, readResearchResponse, researchStreamType, type ResearchProgress, type AssistantActivity } from "../lib/ai/research-progress.ts";
 import { blankInvoiceDocument } from "../lib/invoices.ts";
 import { agentOrderFromInvoice } from "../lib/ai/order-actions.ts";
 import { workflowAnalyticsPrompts } from "../lib/flow-analytics-prompts.ts";
@@ -26,6 +27,9 @@ import * as customerIntelligence from "../lib/ai/customer-intelligence.ts";
 import * as customerPopulation from "../lib/ai/customer-intelligence-population.ts";
 import * as customerOpportunities from "../lib/ai/customer-opportunities.ts";
 import * as salesReview from "../lib/ai/sales-review.ts";
+import { replyCsv } from "../lib/ai/reply-csv.ts";
+import { buildRecordPresentation } from "../lib/ai/record-presentation.ts";
+import { defaultAiPolicy } from "../lib/ai-policy.ts";
 
 const require = createRequire(import.meta.url);
 class TestHistoryError extends Error { status = 503; }
@@ -79,7 +83,7 @@ function route(file: string, dependencies: Record<string, unknown>, env: Record<
   dependencies = { "@/lib/ai/sales-review": salesReview, "@/lib/ai/assistant-intent": assistantIntent, "./document-intent": documentIntent, "@/lib/ai/customer-intelligence": customerIntelligence, "@/lib/ai/customer-intelligence-population": customerPopulation, "@/lib/ai/customer-opportunities": customerOpportunities, ...dependencies };
   const exports: { POST?: (request: Request, context?: { params: Promise<{ id: string }> }) => Promise<Response>; GET?: (request: Request) => Promise<Response> } = {};
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(code, { exports, require: (name: string) => policyTestDependency(name) ?? (dependencies[name] ?? (name === "./crm-reply-tools" ? replyTools : name === "./crm-reply-execution" ? { replyOperationTarget: () => { throw new Error("Reply workflows use their dedicated fixtures"); } } : name === "../data/customer-reply-requests" ? { listReplyRequests: async () => [] } : name === "@/lib/ai/invoice-readiness" ? readiness : undefined) ?? (name === "@/lib/ai/chat-session" ? { startChatSession: async () => undefined } : name === "@/lib/ai/chat-history-server" ? { HistoryError: TestHistoryError } : name === "@/lib/ai/chat-history" ? { savedPageContext: (value: unknown) => value ?? {} } : name === "@/lib/ai/crm-tools" ? crmTools : name === "@/lib/ai/crm-records" ? {} : name === "@/lib/i18n" ? i18n : name === "@/lib/ai/customer-research" ? research : name === "@/lib/ai/image-input" ? imageInput : require(name))), Response, Request, URL, AbortSignal, Date, Error, crypto, console, process: { env } });
+  vm.runInNewContext(code, { exports, require: (name: string) => dependencies[name] ?? policyTestDependency(name) ?? (name === "./crm-reply-tools" ? replyTools : name === "./crm-reply-execution" ? { replyOperationTarget: () => { throw new Error("Reply workflows use their dedicated fixtures"); } } : name === "../data/customer-reply-requests" ? { listReplyRequests: async () => [] } : name === "@/lib/ai/invoice-readiness" ? readiness : undefined) ?? (name === "@/lib/ai/chat-session" ? { startChatSession: async () => undefined } : name === "@/lib/ai/chat-history-server" ? { HistoryError: TestHistoryError } : name === "@/lib/ai/chat-history" ? { savedPageContext: (value: unknown) => value ?? {} } : name === "@/lib/ai/crm-tools" ? crmTools : name === "@/lib/ai/crm-records" ? {} : name === "@/lib/i18n" ? i18n : name === "@/lib/ai/customer-research" ? research : name === "@/lib/ai/image-input" ? imageInput : require(name)), Response, Request, URL, AbortSignal, Date, Error, Buffer, crypto, console, process: { env } });
   return exports[method]!;
 }
 
@@ -88,6 +92,257 @@ const id = "15693adc-0bdf-4617-b214-71b1861764a9";
 const company = { type: "create_company", company: { name: "Acme", contactEmail: "buyer@example.com" } };
 const request = (body: unknown, origin = "http://localhost:3000") => new Request("http://localhost:3000/api/ai/assistant/action", { method: "POST", headers: { "Content-Type": "application/json", origin }, body: JSON.stringify(body) });
 const decision = { id, decision: "approve", approval: "manual" };
+
+for (const mode of ["analyze", "work"] as const) test(`${mode} prepares a downloadable PDF and CSV report and saves its file manifest`, async () => {
+  const content = "Create a PDF and CSV packing checklist for 4 boxes and 12 spools.";
+  const report = "# Packing checklist\n\n| Item | Quantity |\n| --- | ---: |\n| Boxes | 4 |\n| Spools | 12 |";
+  const history = { conversationId: id, requestId: viewer.id, version: 0 };
+  const messages = [{ role: "user", content }];
+  let saved: Record<string, unknown> | undefined;
+  let generations = 0;
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/agent-context": { loadAgentContext: async () => ({}) },
+    "@/lib/ai/agent-execution": { prepareAgentActions: async () => assert.fail("A report must never prepare a CRM write") },
+    "@/lib/ai/chat-session": { startChatSession: async () => ({
+      messages, completedActionIds: [],
+      complete: async (payload: Record<string, unknown>) => { saved = payload; return { ...payload, history }; },
+      fail: async () => {}, flush: async () => {},
+    }) },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ systemInstruction }: { systemInstruction: string }) => {
+      assert.equal(mode, "analyze");
+      assert.match(systemInstruction, /DOWNLOADABLE FILE REQUEST \(PDF and CSV\)/);
+      generations++;
+      return report;
+    } },
+    "@/lib/ai/native-agent": {
+      nativeGatewayModels: async () => ({ model: {} }),
+      generateCrmPlan: async ({ responseInstruction, readOnly }: { responseInstruction: string; readOnly: boolean }) => {
+        assert.equal(mode, "work");
+        assert.match(responseInstruction, /DOWNLOADABLE FILE REQUEST \(PDF and CSV\)/);
+        assert.equal(readOnly, true);
+        generations++;
+        return { output: report, actions: [] };
+      },
+    },
+  }, { AI_GATEWAY_API_KEY: "synthetic", AI_AGENT_RUNTIME: "sdk" });
+  const response = await post(request({ mode, pathname: "/", pageLabel: "Home", pageText: "", history, messages }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(generations, 1);
+  assert.equal(result.output, report);
+  assert.deepEqual(result.actions, []);
+  assert.deepEqual(result.replyFiles, { title: "Packing checklist", formats: ["pdf", "csv"], requestId: history.requestId, csvSource: "reply" });
+  assert.equal(result.inlineReplyFiles, undefined);
+  assert.equal(JSON.stringify(saved?.replyFiles), JSON.stringify(result.replyFiles));
+});
+
+test("reformatting those tasks uses the saved reply and its verified CSV rows without calling a model", async () => {
+  const history = { conversationId: id, requestId: viewer.id, version: 1 };
+  const content = "Can you create a PDF and CSV for those task details?";
+  const messages = [{ role: "user", content }];
+  const previousReply = { role: "assistant", content: "# Task plan\n\nReview the quote first.", presentation: buildRecordPresentation([
+    { resource: "tasks", records: [{ id: "quote-task", title: "Review quote", priority: "high", status: "open" }] },
+  ], "Plan my day", new Date("2026-12-01T00:00:00Z")) };
+  let saved: Record<string, unknown> | undefined;
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/chat-session": { startChatSession: async () => ({
+      messages, previousReply, completedActionIds: [],
+      complete: async (payload: Record<string, unknown>) => { saved = payload; return payload; },
+      fail: async () => {}, flush: async () => {},
+    }) },
+    "@/lib/ai/agent-context": { loadAgentContext: async () => assert.fail("Saved task export uses the authorized snapshot") },
+    "@/lib/ai/agent-execution": { prepareAgentActions: async () => assert.fail("A report must never prepare a CRM write") },
+    "@/lib/ai/gateway": { generateGatewayText: async () => assert.fail("Formatting a saved reply uses no model") },
+  }, { AI_AGENT_RUNTIME: "sdk" });
+  const response = await post(request({ mode: "work", pathname: "/", pageLabel: "Home", pageText: "", history, messages }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.output, previousReply.content);
+  assert.equal(JSON.stringify(result.presentation), JSON.stringify(previousReply.presentation));
+  assert.deepEqual(result.replyFiles, { title: "Task plan", formats: ["pdf", "csv"], requestId: history.requestId });
+  assert.equal(JSON.stringify(saved?.replyFiles), JSON.stringify(result.replyFiles));
+  assert.equal(JSON.stringify(saved?.presentation), JSON.stringify(result.presentation));
+});
+
+test("workspace export denial creates no files, model request, or CRM action", async () => {
+  const policy = defaultAiPolicy();
+  policy.actions.exports = "deny";
+  const messages = [{ role: "user", content: "Make a PDF of those tasks" }];
+  const history = { conversationId: id, requestId: viewer.id, version: 1 };
+  let saved: Record<string, unknown> | undefined;
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/data/ai-settings": { requireAiFeature: async () => policy },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/chat-session": { startChatSession: async () => ({
+      messages, previousReply: { role: "assistant", content: "# Task plan\n\nReview the quote." }, completedActionIds: [],
+      complete: async (payload: Record<string, unknown>) => { saved = payload; return payload; },
+      fail: async () => {}, flush: async () => {},
+    }) },
+    "@/lib/ai/agent-context": { loadAgentContext: async () => assert.fail("No fresh CRM read for a denied download") },
+    "@/lib/ai/agent-execution": { prepareAgentActions: async () => assert.fail("A denied report must never prepare a CRM write") },
+    "@/lib/ai/gateway": { generateGatewayText: async () => assert.fail("A denied request must not reach the model") },
+  }, { AI_GATEWAY_API_KEY: "synthetic" });
+  const response = await post(request({ mode: "work", pathname: "/", pageLabel: "Home", pageText: "", history, messages }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.match(result.output, /AI file downloads are disabled/);
+  assert.equal(result.replyFiles, undefined);
+  assert.equal(saved?.replyFiles, undefined);
+  assert.deepEqual(result.actions, []);
+});
+
+test("a saved clarification resumes the pending PDF and CSV request when answered inline", async () => {
+  const original = { role: "user", content: "Create a PDF and CSV packing checklist." };
+  const answer = { role: "user", content: "Four boxes and twelve spools." };
+  const question = "Which items and quantities should the checklist include?";
+  const report = "# Packing checklist\n\n| Item | Quantity |\n| --- | --- |\n| Boxes | 4 |\n| Spools | 12 |";
+  const saved: Array<{ output: string; clarification?: unknown; pendingReplyFileFormats?: unknown; replyFiles?: unknown }> = [];
+  let calls = 0;
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/agent-context": {},
+    "@/lib/ai/agent-execution": {},
+    "@/lib/ai/chat-session": { startChatSession: async (_history: unknown, _input: unknown, _actor: unknown, message: typeof original) => {
+      const prior = saved.at(-1);
+      return {
+        messages: prior ? [original, { role: "assistant", content: prior.output }, message] : [message],
+        previousReply: prior && { role: "assistant", content: prior.output, clarification: prior.clarification, pendingReplyFileFormats: prior.pendingReplyFileFormats },
+        complete: async (payload: typeof saved[number]) => { saved.push(payload); return payload; },
+        fail: async () => {}, flush: async () => {},
+      };
+    } },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ prompt, systemInstruction }: { prompt: string; systemInstruction: string }) => {
+      assert.match(systemInstruction, /DOWNLOADABLE FILE REQUEST \(PDF and CSV\)/);
+      if (++calls === 1) return `FILAZOO_QUESTION_JSON: ${JSON.stringify({ question })}`;
+      assert.ok(prompt.includes(original.content));
+      assert.ok(prompt.includes(answer.content));
+      return report;
+    } },
+  }, { AI_GATEWAY_API_KEY: "synthetic" });
+  const common = { mode: "analyze", pathname: "/", pageLabel: "Home", pageText: "" };
+  const initial = await post(request({ ...common, history: { conversationId: id, requestId: viewer.id, version: 0 }, messages: [original] }));
+  assert.equal(initial.status, 200);
+  const clarification = await initial.json();
+  assert.deepEqual(clarification.clarification, { question });
+  assert.deepEqual(clarification.pendingReplyFileFormats, ["pdf", "csv"]);
+  assert.equal(clarification.replyFiles, undefined);
+  assert.equal(JSON.stringify(saved[0].pendingReplyFileFormats), JSON.stringify(clarification.pendingReplyFileFormats));
+
+  const requestId = "15693adc-0bdf-4617-b214-71b1861764aa";
+  const resumed = await post(request({ ...common, answeringClarification: true, history: { conversationId: id, requestId, version: 1 }, messages: [answer] }));
+  assert.equal(resumed.status, 200);
+  const result = await resumed.json();
+  assert.equal(calls, 2);
+  assert.equal(result.output, report);
+  assert.deepEqual(result.replyFiles, { title: "Packing checklist", formats: ["pdf", "csv"], requestId, csvSource: "reply" });
+  assert.equal(result.pendingReplyFileFormats, undefined);
+  assert.equal(JSON.stringify(saved[1].replyFiles), JSON.stringify(result.replyFiles));
+});
+
+test("a restricted Chat can return a current CSV without reopening or saving history", async () => {
+  const policy = defaultAiPolicy();
+  policy.data.customers = false;
+  const output = "# Packing checklist\n\n| Item | Quantity |\n| --- | --- |\n| Boxes | 4 |";
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/data/ai-settings": { requireAiFeature: async () => policy },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/agent-context": {},
+    "@/lib/ai/agent-execution": {},
+    "@/lib/ai/chat-session": { startChatSession: async () => assert.fail("Restricted Chat must not read or save history") },
+    "@/lib/ai/reply-csv": { replyCsv },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ prompt }: { prompt: string }) => {
+      assert.doesNotMatch(prompt, /PRIVATE_PRIOR_REPLY|PRIVATE_PAGE_TEXT/);
+      return output;
+    } },
+  }, { AI_GATEWAY_API_KEY: "synthetic" });
+  const response = await post(request({
+    mode: "analyze", pathname: "/", pageLabel: "Home", pageText: "PRIVATE_PAGE_TEXT",
+    history: { conversationId: id, requestId: viewer.id, version: 1 },
+    messages: [
+      { role: "user", content: "Summarize the customer." },
+      { role: "assistant", content: "PRIVATE_PRIOR_REPLY" },
+      { role: "user", content: "Create a CSV packing checklist for four boxes." },
+    ],
+  }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.replyFiles, { title: "Packing checklist", formats: ["csv"], csvSource: "reply" });
+  assert.equal(result.history, undefined);
+  assert.equal(Buffer.from(result.inlineReplyFiles.csv, "base64").toString("utf8"), '\uFEFF"Item","Quantity"\r\n"Boxes","4"');
+});
+
+test("the saved assistant route completes after its client disconnects", async () => {
+  const disconnected = new AbortController();
+  const entered = Promise.withResolvers<AbortSignal>();
+  const generated = Promise.withResolvers<string>();
+  let waitUntil: (() => Promise<void>) | undefined;
+  let saved: string | undefined;
+  const messages = [{ role: "user", content: "How does PLA compare with PETG?" }];
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "next/server": { after: (work: () => Promise<void>) => { waitUntil = work; } },
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/agent-context": {}, "@/lib/ai/agent-execution": {},
+    "@/lib/ai/chat-session": { startChatSession: async () => ({
+      messages, completedActionIds: [], async complete(payload: { output: string }) { saved = payload.output; return payload; }, async fail() {}, async flush() {},
+    }) },
+    "@/lib/ai/background-chat-turn": { watchBackgroundChatTurn: () => ({ signal: new AbortController().signal, async verify() {}, dispose() {} }) },
+    "@/lib/ai/gateway": { generateGatewayText: ({ signal }: { signal: AbortSignal }) => { entered.resolve(signal); return generated.promise; } },
+  }, { AI_GATEWAY_API_KEY: "synthetic" });
+  const original = request({ mode: "analyze", pathname: "/", pageLabel: "Home", pageText: "", history: { conversationId: id, requestId: viewer.id, version: 0 }, messages });
+  original.headers.set("Accept", researchStreamType);
+  original.headers.set(backgroundTurnRequestHeader, "1");
+  const response = await post(new Request(original, { signal: disconnected.signal }));
+  assert.ok(waitUntil);
+  const signal = await entered.promise;
+  disconnected.abort();
+  await response.body!.cancel();
+  assert.equal(signal.aborted, false);
+  generated.resolve("Here is the saved answer.");
+  await waitUntil();
+  assert.equal(saved, "Here is the saved answer.");
+});
+
+test("the Stop endpoint scopes the exact request and handles a concurrent completion", async () => {
+  const target = viewer.id;
+  const other = "23e4ceda-50c2-4960-9d42-8cacc49bdd31";
+  for (const scenario of ["stop", "complete", "other", "denied"] as const) {
+    let status: "pending" | "failed" | "completed" | undefined = scenario === "other" ? undefined : "pending";
+    let writes = 0;
+    const query = {
+      select(field: string) { assert.equal(field, "status"); return query; },
+      eq(key: string, value: string) { assert.equal(value, key === "conversation_id" ? id : target); return query; },
+      async maybeSingle() { return { data: status === undefined ? null : { status }, error: null }; },
+    };
+    const post = route("../app/api/ai/history/[id]/cancel/route.ts", {
+      "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+      "@/lib/ai/chat-history-server": { HistoryError: TestHistoryError, ownedConversation: async (conversationId: string, owner: typeof viewer) => {
+        assert.equal(conversationId, id); assert.equal(owner.id, viewer.id);
+        if (scenario === "denied") throw new TestHistoryError("Conversation unavailable.");
+        return { active_request: scenario === "other" ? other : target };
+      } },
+      "@/lib/supabase/admin": { createSupabaseAdmin: () => ({
+        from: (table: string) => { assert.equal(table, "ai_chat_turns"); return query; },
+        rpc: async (name: string, values: { p_user_id: string; p_conversation_id: string; p_request_id: string }) => {
+          assert.equal(name, "fail_ai_chat_turn"); assert.equal(values.p_user_id, viewer.id);
+          assert.equal(values.p_conversation_id, id); assert.equal(values.p_request_id, target);
+          writes++; status = scenario === "complete" ? "completed" : "failed"; return { error: null };
+        },
+      }) },
+    });
+    const response = await post(request({ requestId: target }), { params: Promise.resolve({ id }) });
+    assert.equal(writes, scenario === "stop" || scenario === "complete" ? 1 : 0);
+    if (scenario === "denied") assert.equal(response.status, 503);
+    else assert.deepEqual(await response.json(), { status: scenario === "other" ? "not_started" : scenario === "complete" ? "completed" : "stopped" });
+  }
+});
 
 for (const mode of ["analyze", "work"] as const) test(`${mode} weekly sales review bypasses selected email, full-history search and native planning`, async () => {
   let generations = 0, saved: unknown;
@@ -1029,7 +1284,8 @@ test("workspace web research uses selected server identity, returns source links
   let searches = 0;
   let loads = 0;
   let prompt = "";
-  const report = { status: "complete", checkedAt: new Date().toISOString(), findings: "Public evidence", sources: [{ id: "W1", label: "Official site", url: "https://example.com" }], queries: [] };
+  const diagnostic = { code: "provider_unavailable", reference: "b66bc611-ba37-4df3-baae-745c7f80ca96" };
+  const report = { status: "complete", checkedAt: new Date().toISOString(), findings: "Public evidence", sources: [{ id: "W1", label: "Official site", url: "https://example.com" }], queries: [], diagnostic };
   const post = route("../app/api/ai/assistant/route.ts", {
     "@/lib/auth": { getWorkspaceViewer: async () => viewer },
     "@/lib/ai/workspace-assistant": assistant,
@@ -1052,8 +1308,10 @@ test("workspace web research uses selected server identity, returns source links
   assert.equal(loads, 1);
   assert.equal(body.research.sources[0].url, "https://example.com");
   assert.equal(body.research.findings, undefined);
+  assert.deepEqual(body.research.diagnostic, diagnostic);
   assert.deepEqual(body.actions, []);
   assert.match(prompt, /WEB_RESEARCH/);
+  assert.ok(!prompt.includes(diagnostic.reference));
   assert.match(prompt, /private-note/);
   assert.equal((await post(request({ ...input, webSearch: "true" }))).status, 400);
   assert.equal((await post(request({ ...input, webSearch: true }, "https://attacker.example"))).status, 403);

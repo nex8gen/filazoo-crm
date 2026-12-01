@@ -9,14 +9,19 @@ import { useLanguage } from "@/components/language-provider";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { ArrowLeft, ArrowUp, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, RotateCcw, Search, Settings2, TriangleAlert, Users } from "lucide-react";
+import { toast } from "sonner";
+import { AppWindow, ArrowLeft, ArrowUp, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, FolderOpen, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, RotateCcw, Search, Settings2, Square, TriangleAlert, Users } from "lucide-react";
 import { AiIcon } from "@/components/ai-icon";
 import { AgentIcon } from "@/components/agent-icon";
 import { ColumnResizeHandle } from "@/components/column-resize-handle";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { StreamingText, ThinkingState } from "@/components/ui/ai-agent-response";
+import { AiFailure } from "@/components/ui/ai-failure";
+import { AiReplyFiles, getReplyPdfPreview, type InlineReplyFiles } from "@/components/ui/ai-reply-files";
+import { AiReplyPdfPane, type ReplyPdfTab } from "@/components/ui/ai-reply-pdf-pane";
 import { AiResponsePresentation } from "@/components/ui/ai-response-presentation";
+import { parseReplyFiles, type ReplyFiles } from "@/lib/ai/reply-files";
 import { parseResponsePresentation, type ResponsePresentation } from "@/lib/ai/response-presentation";
 import { AiMascotInput } from "@/components/ui/ai-mascot-input";
 import OrbitingCirclesGlobe from "@/components/ui/orbiting-circles-02";
@@ -27,29 +32,71 @@ import { actionWorkProgress, pageWorkArea, requestedWorkProgress, type AgentWork
 import { AgentWorkIcon } from "@/components/agent-work-icon";
 import { AgentApprovalMenu } from "@/components/agent-approval-menu";
 import { CustomerResearchSources, ResearchSearching, WebSearchOption, type ResearchResult } from "@/components/ui/customer-research";
-import { AiImageFeedback, AiImagePicker, AiImagePreviews, useAiImageAttachments } from "@/components/ui/ai-image-attachments";
-import { chatImageLimitError, type ChatImage, type ChatFile } from "@/lib/ai/image-input";
+import { AiAttachmentToolPanel, AiImageFeedback, AiImageModeChip, AiImagePicker, AiImagePreviews, useAiImageAttachments, type AiAttachmentTool } from "@/components/ui/ai-image-attachments";
+import { AiGeneratedImageResult, useAiImageGeneration } from "@/components/ui/ai-image-generation";
+import { MAX_CHAT_ATTACHMENTS, chatImageLimitError, type ChatImage, type ChatFile } from "@/lib/ai/image-input";
+import { MAX_IMAGE_PROMPT_LENGTH } from "@/lib/ai/image-generation";
 import { assistantRecordScope, readAssistantPageContext } from "@/lib/ai/page-context";
-import { conversationScope, savedPageContext, type HistoryDetail, type HistoryMessage } from "@/lib/ai/chat-history";
+import { conversationScope, savedPageContext, stoppedChatTurnMessage, type Conversation, type HistoryDetail, type HistoryMessage, type HistoryReference } from "@/lib/ai/chat-history";
 import { useAiConversation } from "@/components/use-ai-conversation";
 import { AiHistoryMenu, AiHistoryThreadTools, HistoryFailure } from "@/components/ai-history-menu";
 import { AiConversationFiles, conversationFiles } from "@/components/ai-conversation-files";
+import { AiProjectPicker } from "@/components/ui/ai-project-picker";
+import type { AiProject } from "@/lib/ai/projects";
 import { HomeAiInput } from "@/components/home-ai-composer";
 import { HomePromptIcon } from "@/components/home-prompt-icon";
 import { homePrompts } from "@/lib/home-prompts";
 import { createHistoryListCache, type HistoryListCache } from "@/lib/ai/history-list-cache";
 import { isCustomerCreationRequest, isInvoiceCreationRequest } from "@/lib/ai/assistant-intent";
 import { webSearchForRequest, type WebSearchPreference } from "@/lib/ai/research-request";
-import { readResearchResponse, researchStreamType, type ResearchProgress, type AssistantActivity } from "@/lib/ai/research-progress";
+import { backgroundTurnRequestHeader, readResearchResponse, ResearchResponseError, researchStreamType, type ResearchProgress, type AssistantActivity } from "@/lib/ai/research-progress";
 import { fetchWithSessionRecovery, AssistantSessionError } from "@/lib/ai/session-recovery-fetch";
 import { isWorkspaceSessionRetry } from "@/lib/workspace-session-response";
 import { notifyAiCreditsChanged } from "@/lib/billing/credit-events";
+import { createAiFailureDiagnostic, readAiFailureDiagnostic, type AiFailureDiagnostic } from "@/lib/ai/failure";
 
 type Mode = "chat" | "agent";
+type PdfPreviewState = { chatKey: string; scope: string; tabs: ReplyPdfTab[]; activeTabId: string; trigger?: HTMLButtonElement };
 export type WorkspaceAiLaunchRequest = { id: number; mode: Mode; prompt?: string; submit?: boolean; pathname?: string };
 type QueuedAiRequest = Pick<WorkspaceAiLaunchRequest, "mode" | "prompt" | "pathname">;
-type Message = { id: string; role: "user" | "assistant"; content: string; images?: ChatImage[]; files?: ChatFile[]; attachmentNames?: string[]; actions?: AgentProposal[]; durationMs?: number; activity?: AssistantActivity[]; work?: AgentWorkProgress; research?: ResearchResult; presentation?: ResponsePresentation; clarification?: HistoryMessage["clarification"]; agentHandoffBlocked?: HistoryMessage["agentHandoffBlocked"] };
-type AssistantReply = { output: string; error?: string; actions?: AgentProposal[]; activity?: AssistantActivity[]; research?: ResearchResult; presentation?: ResponsePresentation; clarification?: HistoryMessage["clarification"]; agentHandoffBlocked?: HistoryMessage["agentHandoffBlocked"]; history?: Parameters<ReturnType<typeof useAiConversation>["accept"]>[0] };
+type Message = { id: string; role: "user" | "assistant"; content: string; images?: ChatImage[]; files?: ChatFile[]; attachmentNames?: string[]; actions?: AgentProposal[]; durationMs?: number; activity?: AssistantActivity[]; work?: AgentWorkProgress; research?: ResearchResult; presentation?: ResponsePresentation; replyFiles?: ReplyFiles; inlineReplyFiles?: InlineReplyFiles; clarification?: HistoryMessage["clarification"]; agentHandoffBlocked?: HistoryMessage["agentHandoffBlocked"] };
+type AssistantReply = { output: string; error?: string; actions?: AgentProposal[]; activity?: AssistantActivity[]; research?: ResearchResult; presentation?: ResponsePresentation; replyFiles?: unknown; inlineReplyFiles?: InlineReplyFiles; clarification?: HistoryMessage["clarification"]; agentHandoffBlocked?: HistoryMessage["agentHandoffBlocked"]; history?: Parameters<ReturnType<typeof useAiConversation>["accept"]>[0] };
+type AssistantRequestFailure = { diagnostic: AiFailureDiagnostic; retry: boolean; inline: boolean; recoveryNote?: string; draft?: Message };
+type AssistantRequestView = {
+  pending: boolean;
+  pageLabel: string;
+  steps: AssistantActivity[];
+  work?: AgentWorkProgress;
+  research?: { progress?: ResearchProgress };
+  reconnecting?: boolean;
+  failure?: AssistantRequestFailure;
+};
+type AssistantTurn = { controller: AbortController; reference?: HistoryReference; accepted?: boolean; stopRequested?: boolean; cancelling?: boolean; stopped?: boolean };
+const savedChatKey = (id: string) => `saved:${id}`;
+
+const historyRecoveryNotes = new Set([
+  "Wait for saved history to load.",
+  "This conversation was deleted after 7 days. Start a new conversation.",
+  "Restore this archived conversation from History before continuing.",
+  "A saved request is still processing. Reopen this conversation from History to check its reply.",
+]);
+
+function assistantRequestDiagnostic(reason: unknown, openingHistory: boolean, responseStatus?: number) {
+  const status = reason && typeof reason === "object" && "status" in reason && typeof reason.status === "number" ? reason.status : responseStatus;
+  const body = reason instanceof ResearchResponseError ? reason.body : undefined;
+  const reported = readAiFailureDiagnostic(body && typeof body === "object" && "diagnostic" in body ? body.diagnostic : undefined);
+  if (reported) return reported;
+  if (status === 401) return createAiFailureDiagnostic("sign_in");
+  if (reason instanceof AssistantSessionError || (status !== undefined && isWorkspaceSessionRetry({ status }, body))) return createAiFailureDiagnostic("session_unavailable");
+  if (status === 403) return createAiFailureDiagnostic("access_denied");
+  if (status === 404) return createAiFailureDiagnostic("context_unavailable");
+  if (openingHistory || status === 409) return createAiFailureDiagnostic("session_unavailable");
+  if (status === 400 || status === 413 || status === 422) return createAiFailureDiagnostic("invalid_input");
+  if (status === 429) return createAiFailureDiagnostic("rate_limited");
+  if (status === 504 || (reason instanceof Error && reason.name === "TimeoutError")) return createAiFailureDiagnostic("timeout");
+  if (status && status >= 500) return createAiFailureDiagnostic("provider_unavailable");
+  return createAiFailureDiagnostic(reason instanceof ResearchResponseError ? "incomplete_output" : "network");
+}
 
 const pageNames: Array<[RegExp, string]> = [
   [/^\/$/, "Home"],
@@ -136,6 +183,11 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const router = useRouter();
   const fullPage = presentation === "page";
   const [pagePanel, setPagePanel] = useState<"history" | "files" | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<PdfPreviewState | null>(null);
+  const [composerPanel, setComposerPanel] = useState<{ chatKey: string; tool: AiAttachmentTool | "projects" } | null>(null);
+  const [imageModeKey, setImageModeKey] = useState<string | null>(null);
+  const [selectedProject, setSelectedProject] = useState<AiProject | null>(null);
+  const activeProject = fullPage && pathname === "/" ? selectedProject : null;
   const [fileJump, setFileJump] = useState<{ messageId: string } | null>(null);
   const pageLabel = useMemo(() => pageNames.find(([pattern]) => pattern.test(pathname))?.[1] ?? "Workspace", [pathname]);
   const [mode, setMode] = useState<Mode>(launchRequest?.mode ?? "chat");
@@ -151,21 +203,20 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const webSearch = webSearchForRequest(webSearchPreference, question);
   const setWebSearch = (enabled: boolean) => setWebSearchPreference(enabled ? "on" : "off");
   const [chats, setChats] = useState<Record<string, Message[]>>({});
-  const [pending, setPending] = useState(false);
-  const [requestActivity, setRequestActivity] = useState<{ chatKey: string; steps: AssistantActivity[] } | null>(null);
-  const [activeResearch, setActiveResearch] = useState<{ chatKey: string; progress?: ResearchProgress } | null>(null);
+  const [draftVersions, setDraftVersions] = useState<Record<string, number>>({});
+  const [conversationKeys, setConversationKeys] = useState<Record<string, string>>({});
+  const [requestViews, setRequestViews] = useState<Record<string, AssistantRequestView>>({});
   const [error, setError] = useState<string | null>(null);
-  const [sessionProblem, setSessionProblem] = useState<{ status: number; inline: boolean } | null>(null);
-  const [reconnecting, setReconnecting] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [applying, setApplying] = useState<string | null>(null);
+  const [runningAction, setRunningAction] = useState<{ id: string; chatKey: string } | null>(null);
   const [actionResults, setActionResults] = useState<Record<string, AgentActionResult>>({});
   const [activeWork, setActiveWork] = useState<AgentWorkProgress | null>(null);
   const [workPage, setWorkPage] = useState(pageLabel);
-  const actionLock = useRef(false);
+  const actionLock = useRef<PromiseWithResolvers<void> | null>(null);
   const proposalContexts = useRef(new Map<string, ReturnType<typeof readAssistantPageContext>>());
   const [animation, setAnimation] = useState<{ id: string; run: number } | null>(null);
-  const abort = useRef<AbortController | null>(null);
+  const liveTurns = useRef(new Map<string, AssistantTurn>());
+  const autoApprovals = useRef(Promise.resolve());
   const log = useRef<HTMLDivElement>(null);
   const historyScroll = useRef<{ chatKey: string; height: number; top: number } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -174,45 +225,103 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const historyCache = useRef<HistoryListCache | null>(null);
   if (!historyCache.current) historyCache.current = createHistoryListCache();
   useEffect(() => () => historyCache.current?.dispose(), []);
-  const chatKey = `${pathname}:${recordScope}:${mode}`;
-  const visibleChatKey = useRef(chatKey);
-  const messages = useMemo(() => chats[chatKey] ?? [], [chatKey, chats]);
-  // A reply animation from another conversation must not keep this composer busy.
-  if (animation && !messages.some(message => message.id === animation.id)) setAnimation(null);
+  const recordChatKey = `${pathname}:${recordScope}`;
+  const projectChatKey = activeProject ? `${recordChatKey}:project:${activeProject.id}` : recordChatKey;
+  const modeKey = `${projectChatKey}:${mode}`;
+  function updateRequest(key: string, patch: Partial<AssistantRequestView>) {
+    setRequestViews(current => current[key] ? { ...current, [key]: { ...current[key], ...patch } } : current);
+  }
+  function clearRequest(key: string) {
+    setRequestViews(current => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
+  function startDraft(...keys: string[]) {
+    setDraftVersions(current => {
+      const next = { ...current };
+      for (const key of keys) next[key] = (current[key] ?? 0) + 1;
+      return next;
+    });
+  }
+  const rememberConversation = (conversation: Conversation, localPending?: boolean) => historyCache.current?.remember(conversation, localPending);
   function restoreHistory(targetMode: Mode, detail: HistoryDetail, prepend?: boolean, preserveDraft?: boolean) {
-    const targetKey = `${pathname}:${recordScope}:${targetMode}`;
-    const selected = targetKey === visibleChatKey.current;
-    if (selected && (pending || applying)) return;
-    if (selected && prepend && log.current) historyScroll.current = { chatKey: targetKey, height: log.current.scrollHeight, top: log.current.scrollTop };
-    setChats((current) => ({ ...current, [targetKey]: prepend ? [...detail.messages as Message[], ...(current[targetKey] ?? [])] : detail.messages as Message[] }));
+    const targetKey = conversationKeys[detail.conversation.id] ?? savedChatKey(detail.conversation.id);
+    const localTurn = liveTurns.current.has(targetKey);
+    const selected = targetMode === mode;
+    if (selected && prepend && targetKey === visibleChatKey.current && log.current) historyScroll.current = { chatKey: targetKey, height: log.current.scrollHeight, top: log.current.scrollTop };
+    if (!localTurn || prepend) {
+      setChats((current) => ({ ...current, [targetKey]: prepend ? [...detail.messages as Message[], ...(current[targetKey] ?? [])] : detail.messages as Message[] }));
+      if (preserveDraft && !prepend && !detail.conversation.pending) clearRequest(targetKey);
+    }
     setActionResults((current) => ({ ...current, ...detail.actionResults }));
     if (selected && !prepend) {
       setAnimation(null); setError(null);
-      setSessionProblem(null);
-      if (!preserveDraft) { setQuestion(""); attachments.clear(); }
+      if (!preserveDraft) {
+        const draft = requestViews[targetKey]?.failure?.draft;
+        setQuestion(draft?.content ?? "");
+        attachments.clear();
+        if (draft) { attachments.setImages(draft.images ?? []); attachments.setFiles(draft.files ?? []); }
+      }
     }
   }
   // Start fresh; saved messages load only after a title is selected in History.
   const historyReady = historyContext.pathname === pathname;
   const browseAll = pathname === "/" && fullPage;
-  const chatHistory = useAiConversation({ mode: "chat", pathname, pageContext: historyContext.context }, (detail, prepend, preserveDraft) => restoreHistory("chat", detail, prepend, preserveDraft), historyReady, browseAll, false, true, fullPage);
-  const agentHistory = useAiConversation({ mode: "agent", pathname, pageContext: historyContext.context }, (detail, prepend, preserveDraft) => restoreHistory("agent", detail, prepend, preserveDraft), historyReady, browseAll, false, true, fullPage);
+  const historyInput = { pathname, pageContext: historyContext.context, projectId: activeProject?.id };
+  const chatHistory = useAiConversation({ mode: "chat", ...historyInput }, (detail, prepend, preserveDraft) => restoreHistory("chat", detail, prepend, preserveDraft), historyReady, browseAll, false, true, fullPage, rememberConversation);
+  const agentHistory = useAiConversation({ mode: "agent", ...historyInput }, (detail, prepend, preserveDraft) => restoreHistory("agent", detail, prepend, preserveDraft), historyReady, browseAll, false, true, fullPage, rememberConversation);
   const history = mode === "agent" ? agentHistory : chatHistory;
+  const conversationId = history.conversation?.id;
+  const chatKey = conversationId ? conversationKeys[conversationId] ?? savedChatKey(conversationId) : `draft:${modeKey}:${draftVersions[modeKey] ?? 0}`;
+  const imageGeneration = useAiImageGeneration(chatKey);
+  const imageMode = imageModeKey === chatKey;
+  const visibleChatKey = useRef(chatKey);
+  const assistantVisible = useRef(open);
+  const requestView = requestViews[chatKey];
+  const failure = requestView?.failure;
+  const pending = Boolean(requestView?.pending || history.conversation?.pending);
+  const messages = useMemo(() => chats[chatKey] ?? [], [chatKey, chats]);
+  // A reply animation from another conversation must not keep this composer busy.
+  if (animation && !messages.some(message => message.id === animation.id)) setAnimation(null);
   const activeMode = history.conversation ? history.conversation.mode === "agent" ? "agent" : "chat" : mode;
+  const agentMode = activeMode === "agent";
+  const showAdvancedControls = !fullPage || agentMode;
+  const applying = runningAction?.chatKey === chatKey ? runningAction.id : null;
+  const runningActionId = runningAction?.id;
   const restoredElsewhere = Boolean(history.conversation && conversationScope(history.conversation) !== history.scope);
   const busy = pending || Boolean(animation) || Boolean(applying);
   const loadingHistory = history.loading || historyContext.pathname !== pathname;
   const openingHistory = history.loading && Boolean(history.openingId);
   const historyAccessLost = history.accessUnverified || (Boolean(history.error) && (history.errorStatus === 401 || history.errorStatus === 403 || history.errorStatus === 404));
-  const files = useMemo(() => fullPage && !openingHistory && !historyAccessLost && !history.error ? conversationFiles(messages, history.attachments) : [], [fullPage, openingHistory, historyAccessLost, history.error, messages, history.attachments]);
+  const pdfPreviewClosed = pdfPreview && (!open || pdfPreview.chatKey !== chatKey || pdfPreview.scope !== history.scope || openingHistory || historyAccessLost);
+  if (pdfPreviewClosed) setPdfPreview(null);
+  const activePdfPreview = pdfPreviewClosed ? null : pdfPreview;
+  const pdfPaneOpen = Boolean(activePdfPreview);
+  const availablePdfFiles = useMemo(() => pdfPaneOpen ? messages.flatMap(message => {
+    const files = message.role === "assistant" && message.replyFiles ? parseReplyFiles(message.replyFiles) : undefined;
+    const pdf = files && getReplyPdfPreview(files, conversationId, message.inlineReplyFiles);
+    return pdf ? [{ id: message.id, pdf }] : [];
+  }) : [], [pdfPaneOpen, messages, conversationId]);
+  const showRequestStatus = !openingHistory && !historyAccessLost;
+  const composerBusy = busy || imageGeneration.busy || Boolean(queuedLaunch);
+  const activeComposerPanel = composerPanel?.chatKey === chatKey && !openingHistory && !historyAccessLost ? composerPanel.tool : null;
+  const hasAttachments = Boolean(attachments.images.length + (attachments.files?.length ?? 0));
+  const imagePromptTooLong = imageMode && question.trim().length > MAX_IMAGE_PROMPT_LENGTH;
+  const canSendFromComposer = !composerBusy && !loadingHistory && !attachments.processing && (imageMode ? Boolean(question.trim()) && !imagePromptTooLong : Boolean(question.trim()) || hasAttachments);
+  const canStopFromComposer = imageGeneration.busy || (!applying && (pending || Boolean(animation)));
+  const files = useMemo(() => fullPage && agentMode && !openingHistory && !historyAccessLost && !history.error ? conversationFiles(messages, history.attachments) : [], [fullPage, agentMode, openingHistory, historyAccessLost, history.error, messages, history.attachments]);
   const visiblePagePanel = pagePanel === "files" && !files.length ? null : pagePanel;
 
   const selectLaunchMode = useEffectEvent((request: WorkspaceAiLaunchRequest) => {
     const { mode: value, prompt } = request;
-    if (busy) return;
-    if (prompt !== undefined && restoredElsewhere && value === activeMode) newChat();
+    if (prompt !== undefined && value === activeMode && (restoredElsewhere || pending || applying)) newChat();
     changeMode(value);
     if (prompt !== undefined) {
+      setImageModeKey(null);
+      setComposerPanel(null);
       setQuestion(prompt);
       attachments.clear();
     }
@@ -220,10 +329,10 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     input.current?.focus();
   });
   useEffect(() => {
-    if (!launchRequest || handledLaunch.current === launchRequest.id || busy) return;
+    if (!launchRequest || handledLaunch.current === launchRequest.id) return;
     handledLaunch.current = launchRequest.id;
     selectLaunchMode(launchRequest);
-  }, [launchRequest, busy]);
+  }, [launchRequest]);
 
   const submitLaunch = useEffectEvent(() => {
     if (!queuedLaunch?.prompt || activeMode !== queuedLaunch.mode || submittedLaunch.current === queuedLaunch) return;
@@ -233,11 +342,11 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   });
   useEffect(() => {
     const launchIsCurrent = queuedLaunch?.pathname ? queuedLaunch.pathname === pathname : presentation === "page";
-    if (open && launchIsCurrent && queuedLaunch && !busy && !loadingHistory && !attachments.processing) submitLaunch();
-  }, [open, pathname, presentation, queuedLaunch, busy, loadingHistory, attachments.processing, activeMode]);
+    if (open && launchIsCurrent && queuedLaunch && !busy && !imageGeneration.busy && !loadingHistory && !attachments.processing) submitLaunch();
+  }, [open, pathname, presentation, queuedLaunch, busy, imageGeneration.busy, loadingHistory, attachments.processing, activeMode]);
   useEffect(() => { if (open && presentation === "page") input.current?.focus(); }, [open, presentation]);
 
-  useEffect(() => { visibleChatKey.current = chatKey; }, [chatKey]);
+  useLayoutEffect(() => { visibleChatKey.current = chatKey; assistantVisible.current = open; }, [chatKey, open]);
 
   useEffect(() => {
     const main = document.querySelector("#workspace-content");
@@ -253,7 +362,13 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     return () => observer.disconnect();
   }, [pathname]);
 
-  useEffect(() => () => abort.current?.abort(), [language]);
+  useEffect(() => {
+    const turns = liveTurns.current;
+    return () => {
+      assistantVisible.current = false;
+      for (const turn of turns.values()) turn.controller.abort();
+    };
+  }, []);
   useEffect(() => {
     const savedPosition = historyScroll.current;
     if (savedPosition) {
@@ -263,8 +378,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         return;
       }
     }
-    log.current?.scrollTo({ top: messages.length || pending || animation || applying ? log.current.scrollHeight : 0, behavior: "smooth" });
-  }, [chatKey, messages, pending, animation, applying, open]);
+    log.current?.scrollTo({ top: messages.length || pending || failure || animation || applying || imageGeneration.busy || imageGeneration.image || imageGeneration.error ? log.current.scrollHeight : 0, behavior: "smooth" });
+  }, [chatKey, messages, pending, failure, animation, applying, open, imageGeneration.busy, imageGeneration.image, imageGeneration.error]);
   useEffect(() => {
     if (!fileJump || !log.current) return;
     const message = log.current.querySelector<HTMLElement>(`[data-ai-file-message="${CSS.escape(fileJump.messageId)}"]`);
@@ -272,13 +387,13 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     message?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [fileJump]);
   useEffect(() => {
-    if (!applying) return;
+    if (!runningActionId) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function readProgress() {
       let finished = false;
       try {
-        const response = await fetch(`/api/ai/assistant/action?id=${encodeURIComponent(applying!)}`, { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(`/api/ai/assistant/action?id=${encodeURIComponent(runningActionId!)}`, { signal: controller.signal, cache: "no-store" });
         const result = await response.json();
         if (response.ok && !controller.signal.aborted) {
           if (result.progress?.label) setActiveWork(result.progress);
@@ -289,14 +404,14 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     }
     void readProgress();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [applying]);
+  }, [runningActionId]);
   useEffect(() => {
     const viewport = log.current;
     if (pending && viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 160) viewport.scrollTop = viewport.scrollHeight;
-  }, [requestActivity, pending]);
+  }, [requestView?.steps, pending]);
   async function send(value = question, clarificationId?: string) {
     const content = value.trim();
-    if (busy || loadingHistory || abort.current || actionLock.current) return;
+    if (busy || loadingHistory || liveTurns.current.has(chatKey)) return;
     if (clarificationId && (!content || messages.at(-1)?.id !== clarificationId)) return;
     if (!clarificationId && ((!content && !(attachments.images.length + (attachments.files?.length ?? 0))) || attachments.processing)) return;
     const requestWebSearch = webSearchForRequest(webSearchPreference, content);
@@ -310,7 +425,14 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const userMessage: Message = { id: crypto.randomUUID(), role: "user", content, ...((sentImages.length || sentFiles.length) ? { images: sentImages, files: sentFiles } : {}) };
     const next = [...messages, userMessage];
     const imageError = chatImageLimitError([userMessage]);
-    if (imageError) { setError(imageError); return; }
+    if (imageError) {
+      setError(null);
+      setRequestViews(current => ({ ...current, [requestChatKey]: { pending: false, pageLabel: requestPageLabel, steps: [], failure: { diagnostic: createAiFailureDiagnostic("invalid_input"), retry: false, inline: Boolean(clarificationId), recoveryNote: imageError } } }));
+      return;
+    }
+    const turn: AssistantTurn = { controller: new AbortController() };
+    const { signal } = turn.controller;
+    liveTurns.current.set(requestChatKey, turn);
     setChats((current) => ({ ...current, [requestChatKey]: next }));
     if (!clarificationId) {
       setQuestion("");
@@ -318,23 +440,25 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     }
     setError(null);
     const work = activeMode === "agent" ? requestedWorkProgress(content, requestPageLabel) : undefined;
-    setSessionProblem(null);
-    setActiveWork(work ?? null);
-    setWorkPage(requestPageLabel);
-    setPending(true);
-    setRequestActivity({ chatKey: requestChatKey, steps: [] });
+    setRequestViews(current => ({ ...current, [requestChatKey]: { pending: true, pageLabel: requestPageLabel, steps: [], work, research: requestWebSearch ? {} : undefined } }));
     let activity: AssistantActivity[] = [];
-    setActiveResearch(requestWebSearch ? { chatKey: requestChatKey } : null);
-    const controller = new AbortController();
-    abort.current = controller;
     const started = performance.now();
+    let openingSavedRequest = true;
+    let responseStatus: number | undefined;
+    let uncertain = false;
+    let failed = false;
     try {
-      const reference = await history.ensure(userMessage.id);
-      if (controller.signal.aborted) return;
+      const reference = await history.ensure(userMessage.id, {
+        signal,
+        onConversation: conversation => setConversationKeys(current => (current[conversation.id] ?? savedChatKey(conversation.id)) === requestChatKey ? current : { ...current, [conversation.id]: requestChatKey }),
+      });
+      turn.reference = reference;
+      if (signal.aborted) return;
+      openingSavedRequest = false;
       const customerChat = history.conversation?.mode === "customer";
       const response = await fetchWithSessionRecovery(customerChat ? `/api/companies/${history.conversation!.pageContext!.companyId}/chat` : "/api/ai/assistant", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: researchStreamType },
+        headers: { "Content-Type": "application/json", Accept: researchStreamType, [backgroundTurnRequestHeader]: "1" },
         body: JSON.stringify(customerChat ? {
           language, history: reference, webSearch: requestWebSearch,
           messages: [{ role: "user", content, images: sentImages, files: sentFiles }],
@@ -342,85 +466,180 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           language,
           history: reference,
           webSearch: requestWebSearch,
+          ...(clarificationId ? { answeringClarification: true } : {}),
           mode: activeMode === "agent" ? "work" : "analyze",
           approvalMode,
-          completedActionIds: Object.values(chats).flat().flatMap((message) => message.actions ?? []).filter((proposal) => ["completed", "failed", "unknown"].includes(actionResults[proposal.id]?.status ?? "")).map((proposal) => proposal.id).slice(-20),
+          completedActionIds: messages.flatMap((message) => message.actions ?? []).filter((proposal) => ["completed", "failed", "unknown"].includes(actionResults[proposal.id]?.status ?? "")).map((proposal) => proposal.id).slice(-20),
           pageContext,
           pathname: requestPathname,
           pageLabel: requestPageLabel,
           pageText: restoredElsewhere ? "" : visiblePageText(),
           messages: [{ role: "user", content, images: sentImages, files: sentFiles }],
         }),
-        signal: controller.signal,
-      }, { fetcher: fetch, onRetry: () => setReconnecting(true) });
-      setReconnecting(false);
+        signal,
+      }, { fetcher: fetch, onRetry: () => updateRequest(requestChatKey, { reconnecting: true }) });
+      responseStatus = response.status;
+      updateRequest(requestChatKey, { reconnecting: false });
       const result = await readResearchResponse<AssistantReply>(response, progress => {
-        if (!controller.signal.aborted) setActiveResearch({ chatKey: requestChatKey, progress });
+        if (!signal.aborted) updateRequest(requestChatKey, { research: { progress } });
       }, steps => {
-        if (!controller.signal.aborted) { activity = steps; setRequestActivity({ chatKey: requestChatKey, steps }); }
+        if (!signal.aborted) {
+          activity = steps;
+          updateRequest(requestChatKey, { steps });
+          // Without saved history, Stop can still abort the foreground request.
+          if (turn.stopRequested && !turn.accepted && !turn.cancelling) turn.controller.abort();
+        }
+      }, () => {
+        turn.accepted = true;
+        if (turn.stopRequested) void cancelTurn(requestChatKey, reference, turn);
       });
-      if (controller.signal.aborted) return;
-      if (response.status === 401 || isWorkspaceSessionRetry(response, result)) throw new AssistantSessionError(response.status);
-      if (!response.ok || typeof result?.output !== "string") throw new Error(result?.error || "Unable to reach NewAI.");
+      if (signal.aborted) return;
+      if (!response.ok || typeof result?.output !== "string") throw new ResearchResponseError(response.status, result);
       history.accept(result.history);
       const id = crypto.randomUUID();
       for (const proposal of (result.actions ?? []) as AgentProposal[]) proposalContexts.current.set(proposal.id, pageContext);
+      const replyFiles = result.replyFiles ? parseReplyFiles(result.replyFiles) : undefined;
       setChats((current) => ({
         ...current,
-        [requestChatKey]: [...(current[requestChatKey] ?? next), { id, role: "assistant", content: result.output, clarification: result.clarification, agentHandoffBlocked: result.agentHandoffBlocked, actions: result.actions, durationMs: performance.now() - started, work, activity: result.activity ?? activity, research: result.research, presentation: parseResponsePresentation(result.presentation) }],
+        [requestChatKey]: [...(current[requestChatKey] ?? next), { id, role: "assistant", content: result.output, clarification: result.clarification, agentHandoffBlocked: result.agentHandoffBlocked, actions: result.actions, durationMs: performance.now() - started, work, activity: result.activity ?? activity, research: result.research, presentation: parseResponsePresentation(result.presentation), ...(replyFiles ? { replyFiles, ...(replyFiles.requestId ? {} : { inlineReplyFiles: result.inlineReplyFiles }) } : {}) }],
       }));
-      if (visibleChatKey.current === requestChatKey && !result.clarification) setAnimation({ id, run: 1 });
+      if (assistantVisible.current && visibleChatKey.current === requestChatKey && !result.clarification) setAnimation({ id, run: 1 });
       // Auto approval applies only to proposals created by this request. Changing
       // the selector never executes older proposals waiting for review.
       if (activeMode === "agent" && approvalMode === "auto") {
-        for (const proposal of (result.actions ?? []) as AgentProposal[]) {
-          if (controller.signal.aborted) break;
-          if (proposal.approvalMode !== "auto") break;
-          if (!await applyAction(proposal, "approve", "auto")) break;
-        }
+        const execute = async () => {
+          for (const proposal of result.actions ?? []) {
+            if (signal.aborted || turn.stopRequested || proposal.approvalMode !== "auto") break;
+            if (!await applyAction(proposal, "approve", "auto", { key: requestChatKey, stopped: () => signal.aborted || Boolean(turn.stopRequested) })) break;
+          }
+        };
+        autoApprovals.current = autoApprovals.current.then(execute, execute);
+        await autoApprovals.current;
       }
     } catch (reason) {
-      if (!controller.signal.aborted) {
-        const sessionFailure = reason instanceof AssistantSessionError ? reason
-          : reason && typeof reason === "object" && "status" in reason && reason.status === 401 ? new AssistantSessionError(401) : null;
-        setError(sessionFailure?.message ?? (reason instanceof Error ? reason.message : "Unable to reach NewAI."));
-        setSessionProblem(sessionFailure ? { status: sessionFailure.status, inline: Boolean(clarificationId) } : null);
-        setRequestActivity({ chatKey: requestChatKey, steps: activity.map(step => step.status === "active" ? { ...step, status: "failed" } : step) });
+      if (reason instanceof ResearchResponseError && reason.status === 409 && reason.message === stoppedChatTurnMessage) {
+        turn.stopped = true;
+        turn.controller.abort();
+        return;
+      }
+      if (!signal.aborted) {
+        failed = true;
+        const diagnostic = assistantRequestDiagnostic(reason, openingSavedRequest, responseStatus);
+        const recoveryNote = openingSavedRequest && reason instanceof Error && historyRecoveryNotes.has(reason.message) ? reason.message : undefined;
+        uncertain = !openingSavedRequest && (!(reason instanceof ResearchResponseError) || reason.status === 409);
         setChats((current) => ({ ...current, [requestChatKey]: (current[requestChatKey] ?? []).filter((message) => message.id !== userMessage.id) }));
-        if (!clarificationId) {
+        // A lost response may conceal a saved answer or an Agent proposal.
+        const retry = diagnostic.retryable && !clarificationId && !recoveryNote && (!uncertain || !turn.accepted) && (activeMode === "chat" || Boolean(diagnostic.reference) || openingSavedRequest);
+        updateRequest(requestChatKey, {
+          steps: activity.map(step => step.status === "active" ? { ...step, status: "failed" } : step),
+          failure: { diagnostic, inline: Boolean(clarificationId), retry, recoveryNote, draft: clarificationId ? undefined : userMessage },
+        });
+        if (visibleChatKey.current === requestChatKey) {
+          if (!clarificationId) {
+            setQuestion(content);
+            attachments.setImages(sentImages);
+            attachments.setFiles(sentFiles);
+          }
+        }
+      }
+    } finally {
+      liveTurns.current.delete(requestChatKey);
+      if (signal.aborted) {
+        setChats(current => current[requestChatKey]?.at(-1)?.id === userMessage.id ? { ...current, [requestChatKey]: current[requestChatKey].slice(0, -1) } : current);
+        if (turn.stopRequested && !clarificationId && visibleChatKey.current === requestChatKey) {
           setQuestion(content);
           attachments.setImages(sentImages);
           attachments.setFiles(sentFiles);
         }
       }
-    } finally {
-      if (clarificationId && controller.signal.aborted) {
-        setChats(current => current[requestChatKey]?.at(-1)?.id === userMessage.id
-          ? { ...current, [requestChatKey]: current[requestChatKey].slice(0, -1) }
-          : current);
-      }
-      if (abort.current === controller) abort.current = null;
+      if (turn.reference) history.finish(turn.reference, { uncertain: uncertain || (signal.aborted && !turn.stopped && turn.accepted === true) });
+      if (failed) updateRequest(requestChatKey, { pending: false, reconnecting: false, research: undefined });
+      else clearRequest(requestChatKey);
       notifyAiCreditsChanged();
-      setPending(false);
-      setReconnecting(false);
-      setActiveResearch(current => current?.chatKey === requestChatKey ? null : current);
     }
+  }
+
+  async function cancelTurn(key: string, reference: Pick<HistoryReference, "conversationId" | "requestId">, turn?: AssistantTurn) {
+    if (turn?.cancelling) return;
+    if (turn) turn.cancelling = true;
+    try {
+      const response = await fetch(`/api/ai/history/${reference.conversationId}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: reference.requestId }),
+      });
+      if (!response.ok) throw new Error("Stop request failed.");
+      const result = await response.json();
+      if (turn && result.status === "stopped") {
+        turn.stopped = true;
+        turn.controller.abort();
+      } else if (turn?.accepted && result.status === "not_started") {
+        throw new Error("Stop request is unavailable.");
+      }
+    } catch {
+      if (visibleChatKey.current === key) setError("Could not stop this reply. Try again.");
+    } finally {
+      if (turn) turn.cancelling = false;
+    }
+  }
+
+  function stopReply() {
+    setAnimation(null);
+    const turn = liveTurns.current.get(chatKey);
+    if (turn) {
+      turn.stopRequested = true;
+      if (turn.accepted && turn.reference) void cancelTurn(chatKey, turn.reference, turn);
+      else if (!turn.reference) turn.controller.abort();
+    } else if (history.conversation?.pendingRequestId) {
+      void cancelTurn(chatKey, { conversationId: history.conversation.id, requestId: history.conversation.pendingRequestId });
+    }
+  }
+
+  function openComposerPanel(tool: AiAttachmentTool | "projects") {
+    setComposerPanel({ chatKey, tool });
+  }
+
+  function closeComposerPanel() {
+    setComposerPanel(null);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+
+  function selectImageMode(enabled: boolean) {
+    setComposerPanel(null);
+    setImageModeKey(enabled ? chatKey : null);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+
+  async function submitComposer(value = question) {
+    if (!canSendFromComposer) return;
+    setComposerPanel(null);
+    if (!imageMode) return send(value);
+    if (await imageGeneration.generate(value) && visibleChatKey.current === chatKey) {
+      setQuestion(current => current === value ? "" : current);
+    }
+  }
+
+  function stopFromComposer() {
+    if (imageGeneration.busy) imageGeneration.cancel();
+    else stopReply();
+  }
+
+  async function attachGeneratedImage(files: File[]) {
+    const added = await attachments.add(files);
+    if (added && visibleChatKey.current === chatKey) selectImageMode(false);
+    return added;
   }
 
   function newChat() {
     setPagePanel(null);
+    setComposerPanel(null);
     history.newConversation();
+    startDraft(modeKey);
     setQueuedLaunch(null);
-    setRequestActivity(null);
-    abort.current?.abort();
-    abort.current = null;
-    setPending(false);
     setAnimation(null);
-    setChats((current) => ({ ...current, [chatKey]: [] }));
     setQuestion("");
     attachments.clear();
     setError(null);
-    setSessionProblem(null);
     if (fullPage) requestAnimationFrame(() => input.current?.focus());
     else input.current?.focus();
   }
@@ -432,30 +651,82 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     setFileJump({ messageId });
   }
 
-  function closePage() {
+  function showPdfPreview(tab: ReplyPdfTab, trigger?: HTMLButtonElement) {
     setPagePanel(null);
+    setPdfPreview(current => {
+      const sameConversation = current?.chatKey === chatKey && current.scope === history.scope ? current : null;
+      const openTabs = sameConversation?.tabs ?? [];
+      const tabs = openTabs.some(openTab => openTab.id === tab.id) ? openTabs : [...openTabs, tab];
+      return { chatKey, scope: history.scope, tabs, activeTabId: tab.id, trigger: trigger ?? sameConversation?.trigger };
+    });
+  }
+
+  function closePdfPreview() {
+    const trigger = activePdfPreview?.trigger;
+    setPdfPreview(null);
+    if (trigger) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+  }
+
+  function selectPdfTab(id: string) {
+    setPdfPreview(current => current && current.activeTabId !== id && current.tabs.some(tab => tab.id === id) ? { ...current, activeTabId: id } : current);
+  }
+
+  function closePdfTab(id: string) {
+    if (!activePdfPreview) return;
+    const index = activePdfPreview.tabs.findIndex(tab => tab.id === id);
+    if (index < 0) return;
+    const tabs = activePdfPreview.tabs.filter(tab => tab.id !== id);
+    if (!tabs.length) { closePdfPreview(); return; }
+    const activeTabId = activePdfPreview.activeTabId === id ? tabs[Math.min(index, tabs.length - 1)].id : activePdfPreview.activeTabId;
+    setPdfPreview({ ...activePdfPreview, tabs, activeTabId });
+  }
+
+  function recheckPdfAccess() {
+    void history.recheckAccess()?.then(allowed => {
+      if (allowed && assistantVisible.current && visibleChatKey.current === chatKey) toast.error(t("This file is no longer available."));
+    });
+  }
+
+  function closePage() {
+    assistantVisible.current = false;
+    setPagePanel(null);
+    setComposerPanel(null);
     onOpenChange(false);
   }
 
+  function selectProject(project: AiProject | null) {
+    closeComposerPanel();
+    if (project?.id === activeProject?.id) return;
+    const nextHistory = { ...historyInput, projectId: project?.id };
+    const nextKey = project ? `${recordChatKey}:project:${project.id}` : recordChatKey;
+    chatHistory.newConversation({ ...nextHistory, mode: "chat" });
+    agentHistory.newConversation({ ...nextHistory, mode: "agent" });
+    startDraft(`${nextKey}:chat`, `${nextKey}:agent`);
+    setSelectedProject(project);
+    setPagePanel(null);
+    setQueuedLaunch(null);
+    setError(null);
+  }
+
   function changeMode(value: Mode) {
-    if (busy || value === activeMode) return;
+    if (value === activeMode) return;
     if (restoredElsewhere) newChat();
+    setPagePanel(current => current === "files" ? null : current);
+    setComposerPanel(null);
     setQueuedLaunch(null);
     setMode(value);
     setAnimation(null);
     setError(null);
-    setSessionProblem(null);
     setQuestion("");
     attachments.clear();
   }
 
   function openInAgent(request: Message, prepareCustomer: boolean) {
     if (busy || loadingHistory || restoredElsewhere || request.role !== "user") return;
-    agentHistory.newConversation({ mode: "agent", pathname, pageContext: historyContext.context });
-    setChats((current) => ({ ...current, [`${pathname}:${recordScope}:agent`]: [] }));
+    agentHistory.newConversation({ mode: "agent", ...historyInput });
+    startDraft(`${projectChatKey}:agent`);
     setAnimation(null);
     setError(null);
-    setSessionProblem(null);
     setMode("agent");
     setQuestion(request.content);
     attachments.setImages(request.images ?? []);
@@ -476,8 +747,9 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     }
   }
 
-  function openActionResult(proposal: AgentProposal, result: AgentActionResult) {
+  function openActionResult(proposal: AgentProposal, result: AgentActionResult, showResult = true) {
     router.refresh();
+    if (!showResult) return;
     window.dispatchEvent(new CustomEvent("filazoo:agent-action", { detail: { draftId: result.draft ? proposal.id : undefined, draftMessage: result.draftMessage, flowId: result.flowId, flowEditorBefore: proposalContexts.current.get(proposal.id)?.flowDraft } }));
     if (result.draft && !document.querySelector(".email-workspace")) router.push(`/email?agentDraft=${proposal.id}`);
   }
@@ -492,27 +764,39 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     return result?.awaitingAction ? { ...result, awaitingResult: actionResults[result.awaitingAction.id] ?? result.awaitingResult } : result;
   }
 
+  function beginAction(id: string, key: string) {
+    const done = Promise.withResolvers<void>();
+    actionLock.current = done;
+    setRunningAction({ id, chatKey: key });
+    return () => {
+      setRunningAction(null);
+      actionLock.current = null;
+      done.resolve();
+    };
+  }
+
   async function checkAction(proposal: AgentProposal) {
     const actionId = proposal.id;
     if (actionLock.current) return;
-    actionLock.current = true;
-    setApplying(actionId);
+    const release = beginAction(actionId, chatKey);
     try {
       const result = await recoverAgentAction(actionId);
       setActionResults(current => ({ ...current, [actionId]: result.status === "pending" && !result.workflow ? {} : result }));
-      if (result.status === "completed") { openActionResult(proposal, result); continueParentWorkflow(actionId); }
-    } finally { setApplying(null); actionLock.current = false; }
+      if (result.status === "completed") { openActionResult(proposal, result, assistantVisible.current && visibleChatKey.current === chatKey); continueParentWorkflow(actionId); }
+    } finally { release(); }
   }
 
-  async function applyAction(proposal: AgentProposal, decision: "approve" | "decline" | "resume" = "approve", approval: "manual" | "auto" = "manual") {
+  async function applyAction(proposal: AgentProposal, decision: "approve" | "decline" | "resume" = "approve", approval: "manual" | "auto" = "manual", source?: { key: string; stopped: () => boolean }) {
     const actionId = proposal.id;
-    if (actionLock.current || (actionResults[actionId]?.status && !(decision === "resume" && actionResults[actionId]?.canResume))) return false;
-    actionLock.current = true;
-    setApplying(actionId);
+    while (source && !source.stopped() && actionLock.current) await actionLock.current.promise;
+    if (source?.stopped() || actionLock.current || (actionResults[actionId]?.status && !(decision === "resume" && actionResults[actionId]?.canResume))) return false;
+    const key = source?.key ?? chatKey;
+    const release = beginAction(actionId, key);
     const progress = actionWorkProgress(proposal.action);
     setActiveWork(decision === "decline" ? { ...progress, label: "Declining action…" } : progress);
     setWorkPage(pageLabel);
     setActionResults((current) => ({ ...current, [actionId]: {} }));
+    const showResult = () => assistantVisible.current && visibleChatKey.current === key;
     try {
       const response = await fetch("/api/ai/assistant/action", {
         method: "POST",
@@ -532,31 +816,49 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
       setActionResults((current) => ({ ...current, [actionId]: result }));
       if (result.status === "declined") continueParentWorkflow(actionId);
       if (decision !== "decline") {
-        openActionResult(proposal, result);
+        openActionResult(proposal, result, showResult());
         continueParentWorkflow(actionId);
       }
       return true;
     } catch {
       const result = await recoverAgentAction(actionId);
       setActionResults(current => ({ ...current, [actionId]: result.status === "pending" && !result.workflow ? {} : result }));
-      if (result.status === "completed") { openActionResult(proposal, result); continueParentWorkflow(actionId); }
+      if (result.status === "completed") { openActionResult(proposal, result, showResult()); continueParentWorkflow(actionId); }
       return result.status === "completed" || result.status === "declined";
     } finally {
-      setApplying(null);
-      actionLock.current = false;
+      release();
     }
   }
 
   // Keep history hooks alive; presence unmounts visuals after the closing motion.
   const Container = fullPage ? "main" : AnimatedAiSidebar;
   const pageName = openingHistory || historyAccessLost ? undefined : history.conversation?.title;
-  const pageWelcome = fullPage && !messages.length && !openingHistory && !busy && !history.error && !error;
-  return <AnimatePresence>{open ? <Container key={presentation} id={fullPage ? "workspace-ai-content" : undefined} tabIndex={-1} data-ai-workspace data-ai-presentation={presentation} aria-label="NewAI workspace" className={fullPage ? "workspace-ai-page fixed inset-y-0 right-0 left-0 z-40 flex h-dvh min-h-0 flex-col overflow-hidden bg-background outline-none lg:left-[var(--workspace-sidebar-width)]" : "fixed inset-y-0 right-0 z-[60] flex h-dvh min-h-0 w-full flex-col overflow-hidden border-l bg-background lg:w-[var(--workspace-ai-width)]"}>
+  const pageWelcome = fullPage && !messages.length && !openingHistory && !busy && !history.error && !error && !failure && !imageGeneration.busy && !imageGeneration.image && !(imageMode && imageGeneration.error);
+  const agentWelcome = pageWelcome && agentMode;
+  const composerPanelId = `${composerId}-tools`;
+  const canAddAttachments = !composerBusy && !attachments.processing && attachments.images.length + (attachments.files?.length ?? 0) < MAX_CHAT_ATTACHMENTS;
+  const welcomeShortcuts = [
+    ...(browseAll ? [{ tool: "projects" as const, label: t("Choose project"), icon: FolderOpen, disabled: composerBusy }] : []),
+    { tool: "library" as const, label: t("Files"), icon: Files, disabled: !canAddAttachments },
+    { tool: "browser-tab" as const, label: t("Browser tabs"), icon: AppWindow, disabled: !canAddAttachments },
+  ];
+  const imageChip = imageMode ? <AiImageModeChip onRemove={() => selectImageMode(false)} disabled={composerBusy} descriptionTooLong={imagePromptTooLong} hasAttachments={hasAttachments} /> : null;
+  const imagePlaceholder = imageMode ? "Describe the image you want to create" : undefined;
+  const imageSendLabel = imageMode ? "Create image" : undefined;
+  const composerMaxLength = imageMode ? MAX_IMAGE_PROMPT_LENGTH : 6000;
+  const attachmentPicker = <AiImagePicker attachments={attachments} disabled={composerBusy}
+    menuAnchor={fullPage ? () => input.current?.form ?? null : undefined}
+    webSearch={showAdvancedControls ? { enabled: webSearch, onChange: setWebSearch } : undefined}
+    onOpenAttachmentTool={showAdvancedControls ? openComposerPanel : undefined} onCreateImage={() => selectImageMode(true)}
+    onOpenProjects={browseAll && agentMode ? () => openComposerPanel("projects") : undefined} />;
+  const searchShortcut = !imageMode ? <WebSearchOption enabled={webSearch} onChange={setWebSearch} disabled={composerBusy} /> : null;
+  const approvalMenu = activeMode === "agent" && !imageMode ? <AgentApprovalMenu value={approvalMode} onChange={setApprovalMode} disabled={composerBusy} iconOnly /> : null;
+  return <AnimatePresence>{open ? <Container key={presentation} id={fullPage ? "workspace-ai-content" : undefined} tabIndex={-1} data-ai-workspace data-ai-presentation={presentation} data-ai-agent-welcome={agentWelcome || undefined} aria-label="NewAI workspace" className={fullPage ? "workspace-ai-page fixed inset-y-0 right-0 left-0 z-40 flex h-dvh min-h-0 flex-col overflow-hidden bg-background outline-none lg:left-[var(--workspace-sidebar-width)]" : "fixed inset-y-0 right-0 z-[60] flex h-dvh min-h-0 w-full flex-col overflow-hidden border-l bg-background lg:w-[var(--workspace-ai-width)]"}>
       {!fullPage ? <>
         <ColumnResizeHandle label="AI sidebar width" variable="--workspace-ai-preferred-width" container="[data-workspace-shell]" panel="[data-ai-workspace]" min={320} max={720} reverse className="ai-sidebar-resize" />
-        <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={busy} onNew={newChat} onRetry={() => setError(null)} onClose={() => onOpenChange(false)} onSettings={() => router.push("/settings/ai")} />
+        <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} onNew={newChat} onRetry={() => setError(null)} onClose={() => onOpenChange(false)} onSettings={() => router.push("/settings/ai")} />
       </> : null}
-      <div className={fullPage ? "workspace-ai-page-layout" : "flex min-h-0 flex-1 flex-col"} data-ai-page-panel={fullPage ? visiblePagePanel ?? undefined : undefined} data-ai-has-files={fullPage && files.length ? true : undefined}>
+      <div className={fullPage ? "workspace-ai-page-layout" : "workspace-ai-sidebar-layout flex min-h-0 flex-1 flex-col"} data-ai-page-panel={fullPage ? visiblePagePanel ?? undefined : undefined} data-ai-has-files={fullPage && files.length && !pdfPaneOpen ? true : undefined} data-ai-has-pdf={pdfPaneOpen || undefined}>
         {fullPage ? <RecheckPageConversation recheckAccess={history.recheckAccess} /> : null}
         {fullPage ? <aside id={`${composerId}-history`} aria-label="Conversation history" className="workspace-ai-history min-h-0 min-w-0 overflow-hidden">
           <header className="workspace-ai-rail-header">
@@ -565,7 +867,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
             <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="AI settings" title="AI settings" onClick={() => router.push("/settings/ai")}><Settings2 aria-hidden="true" /></Button>
           </header>
           <div className="min-h-0 flex-1">
-            <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={busy} presentation="rail" onNew={newChat} onRetry={() => setError(null)} onSelect={() => { setPagePanel(null); pageToolbar.current?.focus(); }} />
+            <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} presentation="rail" onNew={newChat} onRetry={() => setError(null)} onSelect={() => { setPagePanel(null); setComposerPanel(null); pageToolbar.current?.focus(); }} />
           </div>
         </aside> : null}
         {fullPage ? <header ref={pageToolbar} tabIndex={-1} className="workspace-ai-page-header" aria-label={pageName || "AI conversation controls"}>
@@ -575,30 +877,30 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
             {pageName ? <h1 className="workspace-ai-thread-title truncate text-sm font-medium" title={pageName} data-no-translate>{pageName}</h1> : null}
           </div>
           <div className="workspace-ai-page-modes" role="group" aria-label="AI assistant mode">
-            {(["chat", "agent"] as const).map(value => <button key={value} type="button" aria-pressed={activeMode === value} disabled={busy || openingHistory} onClick={() => { setPagePanel(null); changeMode(value); }}>
+            {(["chat", "agent"] as const).map(value => <button key={value} type="button" aria-pressed={activeMode === value} onClick={() => { setPagePanel(null); changeMode(value); }}>
               {value === "chat" ? <AiIcon aria-hidden="true" className="size-4" /> : <AgentIcon aria-hidden="true" className="size-4" />}
               {value === "chat" ? "Chat" : "Agent"}
             </button>)}
           </div>
           <div className="flex min-w-0 items-center justify-end gap-1">
-            {files.length ? <Button type="button" variant={visiblePagePanel === "files" ? "secondary" : "ghost"} size="icon-sm" className="workspace-ai-files-toggle" aria-label="Conversation files" aria-controls={`${composerId}-files`} aria-expanded={visiblePagePanel === "files"} title="Conversation files" onClick={() => setPagePanel(current => current === "files" ? null : "files")}><Files aria-hidden="true" /></Button> : null}
+            {files.length && !activePdfPreview ? <Button type="button" variant={visiblePagePanel === "files" ? "secondary" : "ghost"} size="icon-sm" className="workspace-ai-files-toggle" aria-label="Conversation files" aria-controls={`${composerId}-files`} aria-expanded={visiblePagePanel === "files"} title="Conversation files" onClick={() => setPagePanel(current => current === "files" ? null : "files")}><Files aria-hidden="true" /></Button> : null}
             <Button type="button" variant="ghost" size="icon-sm" className="workspace-ai-mobile-control" aria-label="AI settings" title="AI settings" onClick={() => router.push("/settings/ai")}><Settings2 aria-hidden="true" /></Button>
           </div>
         </header> : null}
-        <div className={fullPage ? "workspace-ai-page-thread" : "flex min-h-0 flex-1 flex-col"} data-ai-empty={pageWelcome || undefined}>
+        <div className={fullPage ? "workspace-ai-page-thread" : "workspace-ai-sidebar-thread flex min-h-0 flex-1 flex-col"} data-ai-empty={pageWelcome || undefined}>
         {fullPage && history.error ? <div className="shrink-0 px-5 py-2">
           <HistoryFailure message={history.error} signIn={history.errorStatus === 401} disabled={busy || loadingHistory} onRetry={() => { setError(null); history.retry(); }} />
-          {history.errorStatus !== 401 ? <Button type="button" variant="outline" size="sm" disabled={busy} onClick={newChat}>Start a new conversation</Button> : null}
+          {history.errorStatus !== 401 ? <Button type="button" variant="outline" size="sm" onClick={newChat}>Start a new conversation</Button> : null}
         </div> : null}
         {pageWelcome ? <h1 className="workspace-ai-welcome-title">{activeMode === "agent" ? "What should the agent handle?" : "What are you working on?"}</h1> : <div className="relative isolate min-h-0 flex-1">
           {presentation === "sidebar" ? <div className="workspace-ai-mode-tabs absolute top-2 left-1/2 z-10 inline-flex -translate-x-1/2 gap-0.5 rounded-lg bg-muted/85 p-0.5" role="tablist" aria-label="AI mode">
-            {(["chat", "agent"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={activeMode === value} disabled={busy} onClick={() => changeMode(value)} className={`flex min-h-8 items-center gap-2 rounded-md px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${activeMode === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}>
+            {(["chat", "agent"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={activeMode === value} onClick={() => changeMode(value)} className={`flex min-h-8 items-center gap-2 rounded-md px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${activeMode === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}>
               {value === "chat" ? <AiIcon aria-hidden="true" className="size-4" /> : <AgentIcon aria-hidden="true" className="size-5" />}{value === "chat" ? "Chat" : "Agent"}
             </button>)}
           </div> : null}
         <div ref={log} role="log" aria-live="polite" aria-busy={busy || openingHistory} className={`relative h-full min-h-0 overflow-y-auto overscroll-y-contain px-5 pb-6 ${fullPage ? "workspace-ai-page-log pt-6" : "pt-16"}`}>
           {fullPage && !openingHistory && !historyAccessLost && (history.hasMore || history.conversation?.summary) ? <AiHistoryThreadTools history={history} disabled={busy || loadingHistory} /> : null}
-          {openingHistory ? <p role="status" className="text-sm text-muted-foreground">Loading conversation…</p> : fullPage && (historyAccessLost || !messages.length) ? null : !messages.length ? activeMode === "agent" ? <div className="flex min-h-full flex-col items-center justify-center py-4 text-center">
+          {openingHistory ? <p role="status" className="text-sm text-muted-foreground">Loading conversation…</p> : (fullPage && historyAccessLost) || (!messages.length && (fullPage || pending || failure)) ? null : !messages.length ? activeMode === "agent" ? <div className="flex min-h-full flex-col items-center justify-center py-4 text-center">
             <div className="w-full max-w-sm"><OrbitingCirclesGlobe active={open} /></div>
             <h2 className="mt-5 text-lg font-semibold tracking-tight text-balance">What should I take care of?</h2>
             <p className="mt-2 max-w-xs text-sm leading-6 text-pretty text-muted-foreground">Create invoices, draft emails, and update customers.</p>
@@ -623,29 +925,40 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
             const canOpenInAgent = message.role === "assistant" && request?.role === "user" && activeMode === "chat" && !restoredElsewhere && !message.agentHandoffBlocked;
             const prepareCustomer = canOpenInAgent && isCustomerCreationRequest(request.content);
             const openInvoice = canOpenInAgent && !prepareCustomer && isInvoiceCreationRequest(request.content);
+            const downloads = !historyAccessLost && !openingHistory && message.replyFiles ? parseReplyFiles(message.replyFiles) : undefined;
             return <div key={message.id} data-ai-file-message={fullPage && message.role === "user" ? message.id : undefined} tabIndex={fullPage && message.role === "user" ? -1 : undefined} className={message.role === "user" ? "ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-muted px-4 py-3" : "group max-w-full"}>
             {message.role === "user" ? <><AiImagePreviews images={message.images} files={message.files} />{message.attachmentNames?.length ? <p className="mb-2 text-xs text-muted-foreground">Attached: {message.attachmentNames.join(", ")}. Files are not retained; reattach to inspect them again.</p> : null}<p data-no-translate className="whitespace-pre-wrap text-sm leading-6">{message.content}</p></> : <>
-              <ThinkingState working={false} writing={animation?.id === message.id} durationMs={message.durationMs} scope={t(pageLabel)} steps={message.activity} activity={message.work} className="mb-2" />
+              {showAdvancedControls ? <ThinkingState working={false} writing={animation?.id === message.id} durationMs={message.durationMs} scope={t(pageLabel)} steps={message.activity} activity={message.work} className="mb-2" /> : null}
               {message.clarification ? <AiClarification question={message.clarification.question} disabled={busy || loadingHistory} onAnswer={index === messages.length - 1 ? value => void send(value, message.id) : undefined} /> : <StreamingText key={`${message.id}-${animation?.id === message.id ? animation.run : 0}`} text={message.content} onFollowUp={value => void send(value)} followUpsDisabled={busy || loadingHistory || attachments.processing} sources={message.research?.sources} animate={animation?.id === message.id} onProgress={() => { const viewport = log.current; if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120) viewport.scrollTop = viewport.scrollHeight; }} onComplete={() => setAnimation((current) => current?.id === message.id ? null : current)} />}
               <CustomerResearchSources research={message.research} />
               <AiResponsePresentation presentation={message.presentation} legacyText={message.content} />
+              {downloads ? <AiReplyFiles files={downloads} conversationId={conversationId} inlineFiles={message.inlineReplyFiles} onAccessLost={history.recheckAccess} onPreviewPdf={(pdf, trigger) => showPdfPreview({ id: message.id, pdf }, trigger)} /> : null}
               {prepareCustomer || openInvoice ? <Button type="button" variant="outline" size="sm" className="mt-3" disabled={busy || loadingHistory} onClick={() => openInAgent(request, prepareCustomer)}><AgentIcon className="size-5" />{prepareCustomer ? t("Prepare in Agent") : language === "zh-CN" ? "转到 Agent" : "Open in Agent"}</Button> : null}
               {animation?.id === message.id ? <Button type="button" variant="ghost" size="xs" className="mt-2" onClick={() => setAnimation(null)}>Show full reply</Button> : <>
               <div className="mt-2 flex gap-1">{!message.clarification ? <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" disabled={busy} onClick={() => setAnimation({ id: message.id, run: performance.now() })}><RotateCcw />Replay</Button> : null}<Button type="button" variant="ghost" size="xs" className="text-muted-foreground" onClick={() => void copy(message)}><Copy />{copiedId === message.id ? "Copied" : "Copy"}</Button></div>
               </>}
-              {message.actions?.length ? <div className="mt-4 space-y-3">{message.actions.map((proposal) => <AgentActionCard key={proposal.id} proposal={proposal} result={currentActionResult(proposal.id)} executing={applying === proposal.id} progress={applying === proposal.id ? activeWork ?? undefined : undefined} disabled={pending || Boolean(applying)} onApprove={() => void applyAction(proposal)} onDecline={() => void applyAction(proposal, "decline")} onCheck={() => void checkAction(proposal)} onResume={() => void applyAction(proposal, "resume")} onChildApprove={child => void applyAction(child)} onChildDecline={child => void applyAction(child, "decline")} onChildCheck={child => void checkAction(child)} onChildResume={child => void applyAction(child, "resume")} />)}</div> : null}
+              {message.actions?.length ? <div className="mt-4 space-y-3">{message.actions.map((proposal) => <AgentActionCard key={proposal.id} proposal={proposal} result={currentActionResult(proposal.id)} executing={applying === proposal.id} progress={applying === proposal.id ? activeWork ?? undefined : undefined} disabled={pending || Boolean(runningActionId)} onApprove={() => void applyAction(proposal)} onDecline={() => void applyAction(proposal, "decline")} onCheck={() => void checkAction(proposal)} onResume={() => void applyAction(proposal, "resume")} onChildApprove={child => void applyAction(child)} onChildDecline={child => void applyAction(child, "decline")} onChildCheck={child => void checkAction(child)} onChildResume={child => void applyAction(child, "resume")} />)}</div> : null}
             </>}
           </div>;
           })}</div>}
-          {(pending || error) && requestActivity?.chatKey === chatKey ? <div className="mt-5"><ThinkingState key={messages.at(-1)?.id} working={pending} failed={!pending && Boolean(error)} errorMessage={error ?? undefined} scope={t(workPage || pageLabel)} steps={requestActivity.steps} activity={activeMode === "agent" ? activeWork ?? undefined : undefined} /></div> : null}
-          {reconnecting ? <p role="status" className="mt-3 text-sm text-muted-foreground">Reconnecting to your workspace… Your request will continue automatically.</p> : null}
-          {pending && activeResearch?.chatKey === chatKey ? <ResearchSearching progress={activeResearch.progress} /> : null}
+          {failure && !openingHistory ? <AiFailure diagnostic={failure.diagnostic} className="mt-3" signInHref={failure.diagnostic.code === "sign_in" ? `/login?next=${encodeURIComponent(pathname)}` : undefined} note={t(failure.recoveryNote ?? (failure.inline ? "Your answer is preserved in the question above." : "Your prompt is preserved in the message box."))} onRetry={failure.retry ? () => void send() : undefined} retryDisabled={imageMode || composerBusy || loadingHistory || attachments.processing || (!question.trim() && !hasAttachments)} /> : null}
+          {showAdvancedControls && showRequestStatus && (pending || failure) ? <div className="mt-3"><ThinkingState key={messages.at(-1)?.id} working={pending} failed={!pending && Boolean(failure)} scope={t(requestView?.pageLabel ?? pageLabel)} steps={requestView?.steps} activity={requestView?.work} /></div> : null}
+          {!showAdvancedControls && showRequestStatus && pending && !requestView?.reconnecting ? <p role="status" className="mt-3 text-sm text-muted-foreground">{t(requestView?.research ? "Searching Google" : "Thinking…")}</p> : null}
+          {requestView?.reconnecting ? <p role="status" className="mt-3 text-sm text-muted-foreground">Reconnecting to your workspace… Your request will continue automatically.</p> : null}
+          {showAdvancedControls && pending && requestView?.research ? <ResearchSearching progress={requestView.research.progress} /> : null}
+          {!openingHistory && !historyAccessLost && imageGeneration.busy ? <p role="status" className="mt-4 text-sm text-muted-foreground">Generating image…</p> : null}
+          {!openingHistory && !historyAccessLost && imageMode && imageGeneration.error ? <AiFailure diagnostic={imageGeneration.error} className="mt-3" signInHref={imageGeneration.error.code === "sign_in" ? `/login?next=${encodeURIComponent(pathname)}` : undefined} /> : null}
+          {!openingHistory && !historyAccessLost && imageGeneration.image ? <div className="mt-4"><AiGeneratedImageResult image={imageGeneration.image} onAdd={attachGeneratedImage} disabled={composerBusy || attachments.processing} /></div> : null}
           {error && error !== history.error ? <NotificationToast>{error}</NotificationToast> : null}
-          {sessionProblem && error ? <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{sessionProblem.inline ? t("Your answer is preserved in the question above.") : t("Your prompt is preserved in the message box.")}</p>{sessionProblem.status === 401 ? <a className="text-xs font-medium text-ai-foreground underline" href={`/login?next=${encodeURIComponent(pathname)}`} target="_blank" rel="noopener noreferrer">Sign in to continue</a> : null}{!sessionProblem.inline ? <Button type="button" variant="outline" size="sm" disabled={busy || loadingHistory} onClick={() => void send()}>Retry request</Button> : null}</div> : null}
         </div>
         </div>}
 
         <div className={fullPage ? "workspace-ai-page-input" : "shrink-0 bg-background px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"}>
+          {activeProject && !agentWelcome ? <Button type="button" variant="secondary" size="sm" className="mb-2 max-w-full gap-2 rounded-full" title={t("Change project")} onClick={() => openComposerPanel("projects")}>
+            <FolderOpen aria-hidden="true" />
+            <span className="truncate" data-no-translate>{activeProject.name}</span>
+            <span className="sr-only">{t("Change project")}</span>
+          </Button> : null}
           {activeMode === "agent" && applying && activeWork ? <div className="mb-3 rounded-xl border border-ai-border bg-ai-soft px-3 py-2"><ThinkingState key={applying} working scope={t(workPage)} activity={activeWork} /></div> : null}
           {presentation === "sidebar" ? <div className="mb-2.5 flex min-h-7 min-w-0 items-center justify-between gap-3 px-1">
             <div id={`${composerId}-context`} className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
@@ -653,35 +966,60 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
               <span className="truncate font-medium">{pageLabel}</span>
             </div>
           </div> : null}
-          {fullPage ? <HomeAiInput compact id={composerId} inputRef={input} mode={activeMode} onModeChange={changeMode} value={question} onChange={setQuestion} onSend={value => void send(value)} busy={busy || Boolean(queuedLaunch)} canSend={!busy && !loadingHistory && !attachments.processing && Boolean(question.trim() || (attachments.images.length + (attachments.files?.length ?? 0)))} canStop={!applying && (pending || Boolean(animation))} onStop={() => { abort.current?.abort(); setAnimation(null); }} onPaste={busy ? undefined : attachments.onPaste} leadingTools={<AiImagePicker attachments={attachments} disabled={busy} />} tools={<>{activeMode === "agent" ? <AgentApprovalMenu value={approvalMode} onChange={setApprovalMode} disabled={busy} iconOnly /> : null}<WebSearchOption enabled={webSearch} onChange={setWebSearch} disabled={busy} /></>}>
-            <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={busy || attachments.processing} /><AiImageFeedback attachments={attachments} />
-          </HomeAiInput> : activeMode === "agent" ? <AiMascotInput key={`${chatKey}:${open}`} id={composerId} value={question} onChange={setQuestion} onSend={() => void send()} onCancel={() => { abort.current?.abort(); setAnimation(null); }} inputRef={input} attachments={attachments} webSearch={webSearch} onWebSearchChange={setWebSearch} busy={busy} loadingHistory={loadingHistory} canStop={!applying && (pending || Boolean(animation))} active={open} language={language} label="Instructions for the NewAI agent" placeholder="Tell the agent what to do…">
-            <AgentApprovalMenu value={approvalMode} onChange={setApprovalMode} disabled={busy} iconOnly />
-          </AiMascotInput> : <form onSubmit={(event) => { event.preventDefault(); void send(); }} className="ai-composer min-w-0 rounded-2xl border border-border/80 bg-card p-3 shadow-[0_2px_8px_rgba(15,23,42,.03)] transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/10 motion-reduce:transition-none">
-            <label htmlFor={composerId} className="sr-only">Message NewAI</label>
-            <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={busy || attachments.processing} /><AiImageFeedback attachments={attachments} />
-            <textarea ref={input} id={composerId} aria-describedby={`${composerId}-context ${composerId}-hint`} value={question} onPaste={busy ? undefined : attachments.onPaste} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} placeholder={`Ask about ${pageLabel}…`} disabled={busy} rows={2} maxLength={6_000} className="block max-h-40 min-h-20 w-full resize-none overflow-y-auto bg-transparent px-1 pt-1 pb-3 text-base leading-6 outline-none [field-sizing:content] placeholder:text-muted-foreground/80 disabled:opacity-60 sm:text-sm" />
+          {fullPage ? <HomeAiInput compact welcome={agentWelcome} id={composerId} inputRef={input} mode={activeMode} onModeChange={changeMode} value={question} onChange={setQuestion}
+            onSend={value => void submitComposer(value)} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} onStop={stopFromComposer} onPaste={composerBusy ? undefined : attachments.onPaste}
+            inputLabel={imageMode ? "Image description" : undefined} placeholder={imagePlaceholder} maxLength={composerMaxLength} sendLabel={imageSendLabel}
+            leadingTools={attachmentPicker} tools={<>{approvalMenu}{searchShortcut}</>}>
+            {imageChip}
+            <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={composerBusy || attachments.processing} /><AiImageFeedback attachments={attachments} />
+          </HomeAiInput> : activeMode === "agent" ? <AiMascotInput key={`${chatKey}:${open}`} id={composerId} value={question} onChange={setQuestion} onSend={() => void submitComposer()} onCancel={stopFromComposer}
+            inputRef={input} attachments={attachments} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} active={open} language={language}
+            label={imageMode ? "Image description" : "Instructions for the NewAI agent"} placeholder={imagePlaceholder ?? "Tell the agent what to do…"}
+            maxLength={composerMaxLength} sendLabel={imageSendLabel} beforeInput={imageChip} optionalActions={<>{attachmentPicker}{searchShortcut}</>}>
+            {approvalMenu}
+          </AiMascotInput> : <form onSubmit={(event) => { event.preventDefault(); void submitComposer(); }} className="ai-composer min-w-0 rounded-2xl border border-border/80 bg-card p-3 shadow-[0_2px_8px_rgba(15,23,42,.03)] transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/10 motion-reduce:transition-none">
+            <label htmlFor={composerId} className="sr-only">{imageMode ? "Image description" : "Message NewAI"}</label>
+            {imageChip}
+            <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={composerBusy || attachments.processing} /><AiImageFeedback attachments={attachments} />
+            <textarea ref={input} id={composerId} aria-describedby={`${composerId}-context ${composerId}-hint`} value={question} onPaste={composerBusy ? undefined : attachments.onPaste} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submitComposer(); } }} placeholder={imagePlaceholder ?? `Ask about ${pageLabel}…`} disabled={composerBusy} rows={2} maxLength={composerMaxLength} className="block max-h-40 min-h-20 w-full resize-none overflow-y-auto bg-transparent px-1 pt-1 pb-3 text-base leading-6 outline-none [field-sizing:content] placeholder:text-muted-foreground/80 disabled:opacity-60 sm:text-sm" />
             <div className="ai-composer-toolbar justify-between">
               <div className="ai-composer-optional-actions [&>button]:min-h-9 [&>button]:rounded-lg [&>button]:px-2 [&>button:not([aria-pressed=true])]:border-transparent [&>button:not([aria-pressed=true])]:bg-transparent [&>button:not([aria-pressed=true]):hover]:bg-muted [&>button]:focus-visible:outline-2 [&>button]:focus-visible:outline-offset-2 [&>button]:focus-visible:outline-ring">
-                <AiImagePicker attachments={attachments} disabled={busy} />
-                <WebSearchOption enabled={webSearch} onChange={setWebSearch} disabled={busy} />
+                {attachmentPicker}{searchShortcut}
               </div>
-              <Button type="submit" size="icon" className="size-9 shrink-0 rounded-xl bg-foreground text-background shadow-none hover:bg-foreground/85 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60" disabled={busy || loadingHistory || attachments.processing || (!question.trim() && !(attachments.images.length + (attachments.files?.length ?? 0)))} aria-label="Send to NewAI" title="Send message (Enter)"><ArrowUp aria-hidden="true" className="size-4" /></Button>
+              {canStopFromComposer ? <Button type="button" size="icon" variant="destructive" className="size-9 shrink-0 rounded-xl" onClick={stopFromComposer} aria-label="Stop response" title="Stop response"><Square aria-hidden="true" className="size-4 fill-current" /></Button> : <Button type="submit" size="icon" className="size-9 shrink-0 rounded-xl bg-foreground text-background shadow-none hover:bg-foreground/85 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60" disabled={!canSendFromComposer} aria-label={imageSendLabel ?? "Send to NewAI"} title={imageSendLabel ?? "Send message (Enter)"}><ArrowUp aria-hidden="true" className="size-4" /></Button>}
             </div>
           </form>}
+          {agentWelcome ? <div role="group" aria-label={t("Composer shortcuts")} className="workspace-ai-welcome-shortcuts">
+            {welcomeShortcuts.map(({ tool, label, icon: Icon, disabled }) => {
+              const expanded = activeComposerPanel === tool;
+              const project = tool === "projects" ? activeProject : null;
+              return <button key={tool} type="button" disabled={disabled} aria-expanded={expanded} aria-controls={expanded ? composerPanelId : undefined}
+                aria-label={project ? `${t("Change project")} (${project.name})` : undefined}
+                onClick={() => expanded ? closeComposerPanel() : openComposerPanel(tool)}>
+                <Icon aria-hidden="true" className="size-4" />
+                {project ? <span className="truncate" data-no-translate>{project.name}</span> : label}
+              </button>;
+            })}
+          </div> : null}
+          {activeComposerPanel ? <div id={composerPanelId}>
+            {activeComposerPanel === "projects" ? <div className="workspace-ai-project-panel mx-auto mt-2 max-w-[40rem] rounded-2xl border border-border bg-card p-3"><AiProjectPicker selected={activeProject} onSelect={selectProject} onClose={closeComposerPanel} /></div>
+              : <AiAttachmentToolPanel tool={activeComposerPanel} attachments={attachments} onClose={closeComposerPanel} />}
+          </div> : null}
           {presentation === "sidebar" ? <p id={`${composerId}-hint`} className="sr-only">Enter to send · Shift + Enter for a new line</p> : null}
         </div>
-        {pageWelcome ? <div role="group" aria-label="Suggested prompts" className="workspace-ai-welcome-prompts">
+        {pageWelcome && !imageMode && !activeComposerPanel ? <div role="group" aria-label="Suggested prompts" className="workspace-ai-welcome-prompts">
           {activeMode === "chat" ? pageChatStarters.map(({ label, prompt, icon: Icon }) => <button key={label} type="button" disabled={loadingHistory} onClick={() => void send(t(prompt))}><Icon aria-hidden="true" className="size-4" />{label}</button>) : pageAgentStarters.map(({ id, label, prompt, icon }) => <button key={id} type="button" disabled={loadingHistory} onClick={() => void send(t(prompt))}><HomePromptIcon name={icon} size={16} />{label}</button>)}
         </div> : null}
         </div>
-        {fullPage && files.length ? <aside id={`${composerId}-files`} aria-labelledby={`${composerId}-files-title`} className="workspace-ai-files min-h-0 min-w-0 flex-col overflow-hidden">
-          <header className="flex shrink-0 items-center gap-2 px-4 pt-4 pb-3">
-            <Files aria-hidden="true" className="size-4 text-muted-foreground" />
-            <h2 id={`${composerId}-files-title`} className="text-sm font-semibold tracking-tight">Conversation files</h2>
-            <span className="ml-auto text-xs tabular-nums text-muted-foreground">{files.length}</span>
+        {activePdfPreview ? <AiReplyPdfPane id={`${composerId}-pdf-preview`} tabs={activePdfPreview.tabs} activeTabId={activePdfPreview.activeTabId} availableFiles={availablePdfFiles}
+          onOpenTab={showPdfPreview} onSelectTab={selectPdfTab} onCloseTab={closePdfTab} onClose={closePdfPreview} onAccessLost={recheckPdfAccess} /> : null}
+        {fullPage && files.length && !activePdfPreview ? <aside id={`${composerId}-files`} aria-labelledby={`${composerId}-files-title`} className="workspace-ai-files min-h-0 min-w-0 flex-col overflow-hidden">
+          <header className="workspace-ai-rail-header">
+            <Files aria-hidden="true" className="size-5 shrink-0 p-0.5 text-muted-foreground" />
+            <h2 id={`${composerId}-files-title`} className="min-w-0 flex-1 text-[15px] font-semibold tracking-tight">Conversation files</h2>
+            <span className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">{files.length}</span>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pt-1.5 pb-2">
             <AiConversationFiles files={files} onSelectMessage={messageId => void showFileMessage(messageId)} disabled={busy || loadingHistory} />
             {loadingHistory && !openingHistory ? <p role="status" className="px-1 pt-3 text-xs text-muted-foreground">Loading earlier messages…</p> : null}
           </div>

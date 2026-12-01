@@ -49,10 +49,10 @@ export function AiConversationFiles({ files, onSelectMessage, disabled }: {
   disabled: boolean;
 }) {
   return <>
-    <ul className="space-y-1.5">
+    <ul className="space-y-0.5">
       {files.map((file) => <li key={file.key}>
-        <button type="button" disabled={disabled} onClick={() => onSelectMessage(file.messageId)} className="group flex w-full min-w-0 items-center gap-2.5 rounded-xl border border-border/70 bg-background p-2 text-left transition-colors enabled:hover:border-ai-accent/35 enabled:hover:bg-ai-accent/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60">
-          <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-ai-accent/10 text-ai-foreground">
+        <button type="button" disabled={disabled} onClick={() => onSelectMessage(file.messageId)} className="group flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start transition-colors enabled:hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60">
+          <span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-md text-ai-foreground">
             {file.previewUrl ? (
               // The local data URL is already sized for previews.
               // eslint-disable-next-line @next/next/no-img-element
@@ -60,7 +60,7 @@ export function AiConversationFiles({ files, onSelectMessage, disabled }: {
             ) : <FileText aria-hidden="true" className="size-4" />}
           </span>
           <span className="min-w-0 flex-1">
-            <span data-no-translate title={file.name} className="block truncate text-sm font-medium leading-tight">{file.name}</span>
+            <span data-no-translate title={file.name} className="block truncate text-[13px] font-medium leading-tight">{file.name}</span>
             <span className="block text-xs text-muted-foreground">{file.kind === "image" ? "Image" : "File"}</span>
           </span>
           <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />

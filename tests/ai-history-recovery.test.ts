@@ -32,13 +32,16 @@ test("history mutations, authentication failures and cancellation never auto-rep
   await assert.rejects(requestHistoryJson("/api/ai/history", { signal: controller.signal }, async () => { controller.abort(); throw controller.signal.reason; }), { name: "AbortError" });
 });
 
-function renderHistoryFailure(source: "list" | "restore", status: number) {
+function renderHistoryFailure(source: "list" | "restore", status: number, withSavedTitles = false) {
   const require = createRequire(import.meta.url);
   let cursor = 0;
   const failure = new HistoryHttpError(status === 401 ? "Your session has expired. Sign in again to continue." : "History is temporarily unavailable.", status);
   const dependencies: Record<string, unknown> = {
     react: { useState: (initial: unknown) => { const index = cursor++; return [index === 0 ? true : initial, () => {}]; } },
-    "@/components/use-ai-history-list": { useAiHistoryList: () => ({ items: [], loading: false, loaded: false, error: source === "list" ? failure : null, unavailable: 0, more: false }) },
+    "@/components/use-ai-history-list": { useAiHistoryList: () => ({
+      items: withSavedTitles ? [{ id: "saved", title: "Earlier chat", mode: "chat", updated_at: "2026-12-01T00:00:00Z" }] : [],
+      loading: false, loaded: withSavedTitles, error: source === "list" ? failure : null, unavailable: 0, more: false,
+    }) },
     "next/navigation": { usePathname: () => "/workflow" },
     "lucide-react": new Proxy({}, { get: () => () => null }),
     "@/components/ui/button": { Button: "button" },
@@ -50,7 +53,7 @@ function renderHistoryFailure(source: "list" | "restore", status: number) {
   const code = ts.transpileModule(readFileSync(new URL("../components/ai-history-menu.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exports: { AiHistoryMenu?: (props: unknown) => ReturnType<typeof import("react").createElement> } = {};
   vm.runInNewContext(code, { exports, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : ((name: string) => dependencies[name] ?? require(name))(name), Error, URLSearchParams });
-  return renderToStaticMarkup(exports.AiHistoryMenu!({ history: { scope: "test", error: source === "restore" ? failure.message : null, errorStatus: status, retry: () => {} }, disabled: false, onNew: () => {} }));
+  return renderToStaticMarkup(exports.AiHistoryMenu!({ history: { scope: "test", error: source === "restore" ? failure.message : null, errorStatus: status, retry: () => {} }, disabled: false, onNew: () => {}, presentation: withSavedTitles ? "rail" : "menu" }));
 }
 
 test("expired history offers sign-in without navigating away from unsaved work", () => {
@@ -70,6 +73,12 @@ test("history outages offer retry without falsely prompting sign-in or showing e
   assert.doesNotMatch(html, /Sign in in a new tab|Your saved conversations will appear here/);
 });
 
+test("a failed list refresh with saved titles shows retry in the history sidebar", () => {
+  const html = renderHistoryFailure("list", 503, true);
+  assert.match(html, /role="status"[^>]*><p>History is temporarily unavailable\.<\/p><button[^>]*>Retry loading conversations/);
+  assert.match(html, />Earlier chat<\/span>/);
+});
+
 test("persistent history outage stops after two reads with a recoverable message", async () => {
   let calls = 0;
   await assert.rejects(requestHistoryJson("/api/ai/history", undefined, async () => { calls++; return new Response("Bad gateway", { status: 502 }); }), /Retry loading/);
@@ -78,13 +87,27 @@ test("persistent history outage stops after two reads with a recoverable message
 
 test("stalled history has one bounded deadline and never retries after expiry", async t => {
   const timeout = AbortSignal.abort(new DOMException("Timed out", "TimeoutError"));
-  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => { assert.equal(milliseconds, 15000); return timeout; });
+  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => { assert.equal(milliseconds, 35_000); return timeout; });
   let calls = 0;
   await assert.rejects(requestHistoryJson("/api/ai/history", undefined, async (_url, init) => {
     calls++; init?.signal?.throwIfAborted();
     throw new Error("Unreachable");
   }), /too long to respond/);
   assert.equal(calls, 1);
+});
+
+test("slow history reads have time for the server's retry while writes and usage keep their deadline", async t => {
+  const deadlines: number[] = [];
+  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+    deadlines.push(milliseconds);
+    return new AbortController().signal;
+  });
+  const fetcher = async () => Response.json({ success: true });
+  await requestHistoryJson("/api/ai/history?titles=true", undefined, fetcher);
+  await requestHistoryJson("/api/ai/history/conversation-id?files=true", undefined, fetcher);
+  await requestHistoryJson("/api/ai/history", { method: "POST" }, fetcher);
+  await requestHistoryJson("/api/ai/usage", undefined, fetcher);
+  assert.deepEqual(deadlines, [35_000, 35_000, 15_000, 15_000]);
 });
 
 test("read-only POST session RPC retries preserve credentials, body, scope and request deadline", async () => {

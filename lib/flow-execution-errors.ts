@@ -1,3 +1,5 @@
+import { classifyAiFailure, ProviderAiError } from "./ai/failure-server.ts";
+
 /** Preserve PostgREST messages too: database failures are often plain objects. */
 export function workflowErrorMessage(cause: unknown) {
   if (cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string") return cause.message;
@@ -19,6 +21,15 @@ export class FlowPreparationRetry extends Error {
 
 export function flowPreparationError(cause: unknown): unknown {
   const message = workflowErrorMessage(cause);
+  if (cause instanceof ProviderAiError) {
+    const code = classifyAiFailure(cause);
+    if (["gateway_billing", "gateway_budget", "gateway_credits", "payment_verification", "provider_auth", "provider_access", "provider_billing", "model_unavailable", "configuration"].includes(code)) {
+      return new FlowPreparationRetry(message, 3_600_000, "configuration");
+    }
+    if (["network", "rate_limited", "timeout", "provider_unavailable", "incomplete_output"].includes(code)) {
+      return new FlowPreparationRetry(message, 60_000, "provider");
+    }
+  }
   if (/AI Gateway.*(?:authentication|credentials|expired|credits|spending budget|access is blocked)|AI auto-reply is not configured/i.test(message)) return new FlowPreparationRetry(message, 3_600_000, "configuration");
   if (/quota|rate.?limit|AI Gateway is busy|AI Gateway could not respond|incomplete response|empty response|fetch failed|timed?\s*out|timeout|ECONNRESET|ETIMEDOUT/i.test(message)
     || (cause instanceof Error && ["TimeoutError", "AbortError"].includes(cause.name))) return new FlowPreparationRetry(message, 60_000, "provider");

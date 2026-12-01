@@ -6,8 +6,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { ArrowUp, Mic, Square } from "lucide-react";
 import { AgentMascot } from "@/components/agent-mascot";
-import { AiImageFeedback, AiImagePicker, AiImagePreviews, type AiImageAttachments } from "@/components/ui/ai-image-attachments";
-import { WebSearchOption } from "@/components/ui/customer-research";
+import { AiImageFeedback, AiImagePreviews, type AiImageAttachments } from "@/components/ui/ai-image-attachments";
 import "./ai-composer.css";
 import { startVoiceInput, type VoiceRecognition } from "@/lib/ai/voice-input";
 
@@ -19,24 +18,25 @@ type AiMascotInputProps = {
   onCancel: () => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   attachments: AiImageAttachments;
-  webSearch: boolean;
-  onWebSearchChange: (value: boolean) => void;
   busy: boolean;
-  loadingHistory?: boolean;
+  canSend: boolean;
   canStop: boolean;
   active: boolean;
   language: string;
   label: string;
   placeholder: string;
+  maxLength?: number;
+  sendLabel?: string;
+  beforeInput?: ReactNode;
+  optionalActions: ReactNode;
   children?: ReactNode;
 };
 
-export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef, attachments, webSearch, onWebSearchChange, busy, loadingHistory = false, canStop, active, language, label, placeholder, children }: AiMascotInputProps) {
+export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef, attachments, busy, canSend, canStop, active, language, label, placeholder, maxLength = 6000, sendLabel, beforeInput, optionalActions, children }: AiMascotInputProps) {
   const reduceMotion = useReducedMotion();
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const recognition = useRef<ReturnType<typeof startVoiceInput> | null>(null);
-  const canSend = !busy && !loadingHistory && !attachments.processing && Boolean(value.trim() || (attachments.images.length + (attachments.files?.length ?? 0)));
   const engaged = Boolean(value.length || (attachments.images.length + (attachments.files?.length ?? 0)) || busy || listening);
   const mascotTransition = reduceMotion ? { duration: 0 } : { type: "spring" as const, stiffness: 230, damping: 26, mass: 1 };
   const mascot = <AgentMascot className="h-[72px] w-24" liveSize={active ? 72 : undefined} />;
@@ -87,18 +87,18 @@ export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef,
       <label htmlFor={id} className="sr-only">{label}</label>
       <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={busy || attachments.processing} />
       <AiImageFeedback attachments={attachments} />
+      {beforeInput}
       <textarea ref={inputRef} id={id} aria-describedby={`${id}-context ${id}-hint`} value={value} onChange={(event) => { stopListening(); setVoiceError(null); onChange(event.target.value); }} onPaste={busy ? undefined : attachments.onPaste} onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
-      }} placeholder={listening && active && !busy ? "Listening to your voice…" : busy ? "Thinking…" : placeholder} disabled={busy} rows={2} maxLength={6_000} className="block max-h-64 min-h-16 w-full resize-none overflow-y-auto bg-transparent pb-3 text-base leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60 sm:text-sm" />
+      }} placeholder={listening && active && !busy ? "Listening to your voice…" : busy ? "Thinking…" : placeholder} disabled={busy} rows={2} maxLength={maxLength} className="block max-h-64 min-h-16 w-full resize-none overflow-y-auto bg-transparent pb-3 text-base leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60 sm:text-sm" />
       <div className="ai-composer-toolbar border-t border-border/70 pt-3">
         {children}
         <div className="ai-composer-optional-actions [&>button]:rounded-xl [&>button]:px-2 [&>button:not([aria-pressed=true])]:border-transparent">
-          <AiImagePicker attachments={attachments} disabled={busy} />
-          <WebSearchOption enabled={webSearch} onChange={onWebSearchChange} disabled={busy} />
+          {optionalActions}
         </div>
         <div className="ai-composer-submit-actions">
           <button type="button" disabled={busy} onClick={toggleListening} aria-label={listening && active && !busy ? "Stop voice input" : "Dictate with voice"} aria-pressed={listening && active && !busy} title="Voice input" className={`grid size-9 place-items-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 ${listening && active && !busy ? "bg-action text-action-foreground" : "text-muted-foreground hover:bg-muted"}`}><Mic aria-hidden="true" className="size-4" /></button>
-          <button type={busy ? "button" : "submit"} onClick={busy && canStop ? onCancel : undefined} disabled={busy ? !canStop : !canSend} aria-label={busy ? canStop ? "Stop AI response" : "Agent action in progress" : "Send to NewAI"} title={busy ? canStop ? "Stop response" : "Agent action in progress" : "Send message (Enter)"} className={`grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:bg-muted disabled:text-muted-foreground ${busy ? "bg-amber-400/20 text-amber-600" : "bg-ai-foreground text-ai-contrast hover:bg-ai-foreground/85"}`}>{busy ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <ArrowUp aria-hidden="true" className="size-4" />}</button>
+          <button type={busy ? "button" : "submit"} onClick={busy && canStop ? onCancel : undefined} disabled={busy ? !canStop : !canSend} aria-label={busy ? canStop ? "Stop AI response" : "Agent action in progress" : sendLabel ?? "Send to NewAI"} title={busy ? canStop ? "Stop response" : "Agent action in progress" : sendLabel ?? "Send message (Enter)"} className={`grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:bg-muted disabled:text-muted-foreground ${busy ? "bg-amber-400/20 text-amber-600" : "bg-ai-foreground text-ai-contrast hover:bg-ai-foreground/85"}`}>{busy ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <ArrowUp aria-hidden="true" className="size-4" />}</button>
         </div>
       </div>
       {listening && active && !busy ? <p role="status" className="mt-2 text-xs text-muted-foreground">Listening…</p> : null}

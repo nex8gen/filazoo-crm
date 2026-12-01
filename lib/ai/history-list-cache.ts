@@ -1,16 +1,29 @@
-import { conversationScope, historyExpired, historyPage, type Conversation } from "./chat-history.ts";
+import { conversationScope, historyExpired, historyPage, historyProject, type Conversation } from "./chat-history.ts";
 import { HistoryHttpError, requestHistoryJson } from "./history-http.ts";
 
 export type HistoryListQuery = { scope: string; all?: boolean; page?: boolean; search: string; archived: boolean };
 export type HistoryListSnapshot = { items: Conversation[]; more: boolean; offset: number; unavailable: number; loading: boolean; loaded: boolean; error: Error | null };
 const empty: HistoryListSnapshot = { items: [], more: false, offset: 0, unavailable: 0, loading: false, loaded: false, error: null };
 type Entry = { query: HistoryListQuery; snapshot: HistoryListSnapshot; updatedAt: number; request?: { controller: AbortController; promise: Promise<void> } };
-export const historyListKey = (query: HistoryListQuery) => JSON.stringify([query.all ? "all" : query.page ? ["page", historyPage(query.scope)] : query.scope, query.search, query.archived]);
+export const historyListKey = (query: HistoryListQuery) => {
+  const project = historyProject(query.scope);
+  const scope = query.all ? ["all", project] : query.page ? ["page", historyPage(query.scope), project] : query.scope;
+  return JSON.stringify([scope, query.search, query.archived]);
+};
+const matchesHistoryQuery = (query: HistoryListQuery, conversation: Conversation) =>
+  historyProject(query.scope) === conversation.projectId
+  && (query.all || (query.page ? historyPage(query.scope) === conversation.pathname : query.scope === conversationScope(conversation)))
+  && query.archived === conversation.archived;
+const sortConversations = (items: Conversation[]) => items.sort((a, b) =>
+  Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
+const titleMetadata = (conversation: Conversation): Conversation => ({ ...conversation, summary: "", pendingRequestId: undefined });
 
 /** One mounted workspace's title metadata only. Never shared globally or persisted. */
 export function createHistoryListCache(fetcher: typeof fetch = fetch, now = Date.now) {
   const entries = new Map<string, Entry>();
   const listeners = new Map<string, Set<() => void>>();
+  const localRequests = new Map<string, Conversation>();
+  let accessInvalidated = false;
   const emit = (key: string) => listeners.get(key)?.forEach(listener => listener());
   function entry(query: HistoryListQuery) {
     const key = historyListKey(query);
@@ -44,13 +57,27 @@ export function createHistoryListCache(fetcher: typeof fetch = fetch, now = Date
       try {
         const data = await requestHistoryJson(`/api/ai/history?${new URLSearchParams({ scope: query.scope, view: query.all ? "all" : query.page ? "page" : "record", titles: "true", search: query.search, archived: String(query.archived), offset: String(offset) })}`, { signal: controller.signal }, fetcher);
         if (controller.signal.aborted) return;
-        const items = append ? [...new Map([...value.snapshot.items, ...data.conversations as Conversation[]].map(item => [item.id, item])).values()] : data.conversations as Conversation[];
+        const project = historyProject(query.scope);
+        const selected = (data.conversations as Conversation[]).filter(item => item.projectId === project);
+        accessInvalidated = false;
+        const itemsById = new Map((append ? [...value.snapshot.items, ...selected] : selected).map(item => [item.id, item]));
+        let merged = false;
+        if (!query.search) for (const pending of localRequests.values()) {
+          const saved = itemsById.get(pending.id);
+          if (matchesHistoryQuery(query, pending) && (!saved || saved.version <= pending.version)) {
+            itemsById.set(pending.id, saved ? { ...saved, pending: true } : pending);
+            merged = true;
+          }
+        }
+        const items = merged ? sortConversations([...itemsById.values()]) : [...itemsById.values()];
         value.snapshot = { items: items.filter(item => !historyExpired(item, now())), more: data.hasMore, offset: data.offset, unavailable: (append ? value.snapshot.unavailable : 0) + (data.unavailable ?? 0), loading: false, loaded: true, error: null };
         value.updatedAt = now();
       } catch (error) {
         if (controller.signal.aborted) return;
         const failure = error instanceof Error ? error : new Error("Unable to load history.");
         if (error instanceof HistoryHttpError && [401, 403].includes(error.status)) {
+          localRequests.clear();
+          accessInvalidated = true;
           for (const [otherKey, other] of entries) {
             if (other !== value) { other.request?.controller.abort(); other.request = undefined; }
             other.snapshot = { ...empty, error: failure }; other.updatedAt = 0; emit(otherKey);
@@ -71,30 +98,35 @@ export function createHistoryListCache(fetcher: typeof fetch = fetch, now = Date
       return () => { subscribers.delete(listener); if (!subscribers.size) listeners.delete(key); };
     },
     load,
-    remember(conversation: Conversation) {
-      if (conversation.version < 1 || historyExpired(conversation, now())) return;
+    remember(conversation: Conversation, localPending?: boolean) {
+      if (accessInvalidated || historyExpired(conversation, now())) return;
+      if (localPending === true) localRequests.set(conversation.id, titleMetadata(conversation));
+      else if (localPending === false) localRequests.delete(conversation.id);
       for (const [key, value] of entries) {
-        const matches = value.query.all || (value.query.page ? historyPage(value.query.scope) === conversation.pathname : value.query.scope === conversationScope(conversation));
-        if (value.query.search || value.query.archived !== conversation.archived || !matches) continue;
+        if (value.query.search || !matchesHistoryQuery(value.query, conversation)) continue;
         const prior = value.snapshot.items.find(item => item.id === conversation.id);
-        if (prior && prior.version === conversation.version && prior.updated_at === conversation.updated_at && prior.title === conversation.title) continue;
+        if (prior && prior.version > conversation.version) continue;
+        if (prior && prior.version === conversation.version && prior.updated_at === conversation.updated_at && prior.title === conversation.title && Boolean(prior.pending) === Boolean(conversation.pending)) continue;
+        const visible = conversation.version > 0 || conversation.pending;
+        if (!visible && !prior) continue;
         value.request?.controller.abort(); value.request = undefined; value.updatedAt = 0;
-        const items = [{ ...conversation, summary: "" }, ...value.snapshot.items.filter(item => item.id !== conversation.id)];
-        items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
-        value.snapshot = { ...value.snapshot, items, loading: false }; emit(key);
+        const items = value.snapshot.items.filter(item => item.id !== conversation.id);
+        if (visible) items.push(titleMetadata(conversation));
+        value.snapshot = { ...value.snapshot, items: sortConversations(items), loading: false }; emit(key);
       }
     },
     change(id: string, patch?: { title?: string; pinned?: boolean; archived?: boolean }) {
+      if (!patch) localRequests.delete(id);
       for (const [key, value] of entries) {
         value.request?.controller.abort(); value.request = undefined; value.updatedAt = 0;
         const items = value.snapshot.items.flatMap(item => item.id !== id ? [item] : !patch || (patch.archived !== undefined && patch.archived !== value.query.archived) ? [] : [{ ...item, ...patch }]);
-        items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
-        value.snapshot = { ...value.snapshot, items, loading: false }; emit(key);
+        value.snapshot = { ...value.snapshot, items: sortConversations(items), loading: false }; emit(key);
       }
     },
     dispose() {
       for (const value of entries.values()) value.request?.controller.abort();
       entries.clear();
+      localRequests.clear();
       for (const key of listeners.keys()) emit(key);
     },
   };

@@ -1,9 +1,11 @@
 import "server-only";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
-import { AiBudgetError, BUDGET_MODELS, type AiBudgetSummary, type BudgetRate } from "./budget.ts";
-import { createBudgetedAiFetch, type AiBudgetStore } from "./budget-fetch.ts";
+import { AiBudgetError, BUDGET_MODELS, USD_MICROS, type AiBudgetSummary, type BudgetRate } from "./budget.ts";
+import { createBudgetedAiFetch, fetchWithAiBudget, type AiBudgetStore } from "./budget-fetch.ts";
 
+export const IMAGE_GENERATION_MODEL = "bfl/flux-kontext-pro";
 let rates: { expires: number; values: Map<string, BudgetRate> } | undefined;
+let imageRate: { expires: number; micros: number } | undefined;
 
 function budgetStoreError(operation: string, error: { code?: string; message?: string }, model?: string) {
   // Log identifiers only: database details can contain private request data.
@@ -37,8 +39,8 @@ export async function readBudgetRate(model: string): Promise<BudgetRate> {
   if (!rate) throw new AiBudgetError("This AI model is not configured for workspace spending limits.", 503);
   return rate;
 }
-export function budgetedAiFetch(userId: string, fetcher: typeof fetch = fetch) {
-  const store: AiBudgetStore = {
+function createAiBudgetStore(): AiBudgetStore {
+  return {
     read: readAiBudget,
     async reserve(owner, model, micros) {
       const { data, error } = await createSupabaseAdmin().rpc("reserve_ai_budget", { p_user_id: owner, p_model: model, p_micros: micros });
@@ -50,8 +52,49 @@ export function budgetedAiFetch(userId: string, fetcher: typeof fetch = fetch) {
       if (error) throw new Error("AI budget settlement unavailable");
     },
   };
-  return createBudgetedAiFetch(userId, store, readBudgetRate, fetcher);
 }
+
+export function budgetedAiFetch(userId: string, fetcher: typeof fetch = fetch) {
+  return createBudgetedAiFetch(userId, createAiBudgetStore(), readBudgetRate, fetcher);
+}
+
+async function readImageBudgetRate() {
+  if (imageRate && imageRate.expires > Date.now()) return imageRate.micros;
+  const response = await fetch("https://ai-gateway.vercel.sh/v1/models", { signal: AbortSignal.timeout(10_000), cache: "no-store" });
+  if (!response.ok) throw new AiBudgetError("Unable to verify AI image prices. Please try again later.", 503);
+  const catalog = await response.json() as { data?: Array<{ id: string; type?: string; pricing?: Record<string, unknown> }> };
+  const model = catalog.data?.find(item => item.id === IMAGE_GENERATION_MODEL);
+  const price = model?.pricing?.image;
+  const micros = Math.ceil(Number(price) * USD_MICROS);
+  if (model?.type !== "image" || typeof price !== "string" || !Number.isSafeInteger(micros) || micros <= 0 || model.pricing?.varies_by_provider || model.pricing?.image_dimension_quality_pricing) {
+    throw new AiBudgetError("This AI image model is not configured for workspace spending limits.", 503);
+  }
+  imageRate = { expires: Date.now() + 60_000, micros };
+  return micros;
+}
+
+export function budgetedAiImageFetch(userId: string, fetcher: typeof fetch = fetch): typeof fetch {
+  const store = createAiBudgetStore();
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const headers = new Headers(init?.headers);
+    if (url.origin !== "https://ai-gateway.vercel.sh" || url.pathname !== "/v4/ai/image-model" || headers.get("ai-model-id") !== IMAGE_GENERATION_MODEL || !userId || typeof init?.body !== "string") {
+      throw new AiBudgetError("This AI image request cannot be priced safely within the workspace allowance.", 503);
+    }
+    const body = JSON.parse(init.body) as Record<string, unknown>;
+    if (body.n !== 1 || body.aspectRatio !== "1:1" || typeof body.prompt !== "string" || body.files || body.mask || body.size) {
+      throw new AiBudgetError("This AI image request cannot be priced safely within the workspace allowance.", 503);
+    }
+    const reservedMicros = await readImageBudgetRate();
+    return fetchWithAiBudget({
+      userId, model: IMAGE_GENERATION_MODEL, reservedMicros, store, signal: init.signal,
+      send: () => fetcher(input, init),
+      // This model has a published price per image. Uncertain provider failures retain the reservation.
+      charge: response => [400, 401, 402, 403, 404, 413, 422, 429].includes(response.status) ? 0 : reservedMicros,
+    });
+  };
+}
+
 export async function readAiBudget(userId: string): Promise<AiBudgetSummary> {
   const { data, error } = await createSupabaseAdmin().rpc("read_ai_budget", { p_user_id: userId });
   if (error) throw budgetStoreError("read", error);

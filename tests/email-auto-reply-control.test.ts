@@ -54,6 +54,7 @@ function control(initialVisibility = "visible") {
   const dependencies: Record<string, unknown> = {
     react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "fragment" },
     "next/link": { default: "link" }, "lucide-react": {}, "@/components/ui/button": { Button: "button" },
+    "@/components/agent-icon": { AgentIcon: "agent-icon" },
     "@/components/ui/dialog": {}, "@/lib/email-auto-reply": {}, "@/lib/invoices": {},
     "@/lib/email-auto-reply-client": { requestAutoReply: (url: string, init: RequestInit) => requestAutoReply(url, init, { request }) },
   };

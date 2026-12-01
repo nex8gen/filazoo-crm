@@ -10,6 +10,7 @@ import * as allowancePolicy from "../lib/lead-allowance.ts";
 import { createHash } from "node:crypto";
 import { leadDiscoveryPlan } from "../lib/ai/lead-discovery.ts";
 import { quoteAiBudget } from "../lib/ai/budget.ts";
+import * as failures from "../lib/ai/failure-server.ts";
 
 function workerFixture(historyFails=false) {
   const viewer={id:"actor",workspaceId:"tenant",role:"operator"};
@@ -43,6 +44,7 @@ function workerFixture(historyFails=false) {
     return query;
   }};
   const deps:Record<string,unknown>={
+    "../ai/failure-server.ts": failures,
     "server-only":{},"node:crypto":{},"../supabase/admin.ts":{createSupabaseAdmin:()=>db},
     "../workspace-context.ts":{withWorkspaceViewer:async(actual:typeof viewer,work:()=>Promise<unknown>)=>{assert.equal(actual.workspaceId,"tenant");return work();}},
     "../ai-leads.ts":leadTypes,"../lead-prospecting.ts":prospecting,"../lead-discovery-policy.ts":policy,
@@ -100,6 +102,7 @@ function startFixture(availableMicros:number){
     };return query;
   }};
   const deps:Record<string,unknown>={
+    "../ai/failure-server.ts": failures,
     "server-only":{},"node:crypto":{createHash},"../supabase/admin.ts":{createSupabaseAdmin:()=>db},"../workspace-context.ts":{withWorkspaceViewer:async(_viewer:unknown,work:()=>Promise<unknown>)=>work()},
     "../ai-leads.ts":leadTypes,"../lead-prospecting.ts":prospecting,"../lead-discovery-policy.ts":policy,"../lead-allowance.ts":allowancePolicy,
     "../ai/lead-buyer-profile.ts":{},"./product-personalization.ts":{withPersonalProducts:async(rows:unknown)=>rows},"./ai-settings.ts":{requireAiFeature:async()=>({businessContext:""})},

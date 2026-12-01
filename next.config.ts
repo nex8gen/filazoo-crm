@@ -45,7 +45,9 @@ const nextConfig: NextConfig = {
     "/api/invoices/*/pdf": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
     "/api/invoices/*/send": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
     "/api/tasks/*/work": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
+    "/api/ai/assistant": ["./public/fonts/*.woff", "./public/fonts/noto-sans-sc-regular.otf"],
     "/api/ai/assistant/action": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
+    "/api/ai/history/*/files": ["./public/fonts/*.woff", "./public/fonts/noto-sans-sc-regular.otf"],
   },
   turbopack: {
     rules: {

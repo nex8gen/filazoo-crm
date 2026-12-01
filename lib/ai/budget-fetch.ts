@@ -6,6 +6,38 @@ export type AiBudgetStore = {
 };
 const owners = new WeakMap<typeof fetch, string>();
 export const budgetFetchOwner = (fetcher: typeof fetch) => owners.get(fetcher);
+
+export async function fetchWithAiBudget({ userId, model, reservedMicros, store, signal, send, charge }: {
+  userId: string;
+  model: string;
+  reservedMicros: number;
+  store: AiBudgetStore;
+  signal?: AbortSignal | null;
+  send: () => Promise<Response>;
+  charge: (response: Response) => number | Promise<number>;
+}) {
+  signal?.throwIfAborted();
+  const reservation = await store.reserve(userId, model, reservedMicros);
+  if (!reservation.allowed) {
+    // A rejected reservation may exceed a nonzero balance.
+    const limits = reservation.reason === "user_disabled" ? undefined : await store.read?.(userId).catch(() => undefined);
+    throw budgetFailure(reservation.reason ?? "request", limits);
+  }
+  if (!reservation.reservationId) throw new AiBudgetError("Unable to reserve AI allowance. Please try again later.", 503);
+  let charged = 0;
+  try {
+    signal?.throwIfAborted();
+    charged = reservedMicros;
+    const response = await send();
+    charged = await charge(response);
+    return response;
+  } finally {
+    // The reservation stays charged if settlement is temporarily unavailable.
+    // A successful provider response must not be retried because logging failed.
+    await store.settle(userId, reservation.reservationId, charged).catch(() => { console.error("AI budget settlement pending; reservation retained."); });
+  }
+}
+
 export function createBudgetedAiFetch(userId: string, store: AiBudgetStore, rateFor: (model: string) => Promise<BudgetRate>, fetcher: typeof fetch = fetch): typeof fetch {
   const guarded: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -25,29 +57,11 @@ export function createBudgetedAiFetch(userId: string, store: AiBudgetStore, rate
     // Search results and URL context are opaque provider inputs. Reserve the
     // full context and settle using SDK totals, which include reasoning tokens.
     const quote = quoteAiBudget(body, rate, native);
-    init.signal?.throwIfAborted();
-    const reservation = await store.reserve(userId, String(body.model), quote.reservedMicros);
-    if (!reservation.allowed) {
-      // A rejected reservation may exceed a nonzero balance. Never describe
-      // that as exhausted credit, and never retry a paid call to work around it.
-      const limits = reservation.reason === "user_disabled" ? undefined : await store.read?.(userId).catch(() => undefined);
-      throw budgetFailure(reservation.reason ?? "request", limits);
-    }
-    if (!reservation.reservationId) throw new AiBudgetError("Unable to reserve AI allowance. Please try again later.", 503);
-    let charged = quote.reservedMicros;
-    let started = false;
-    try {
-      init.signal?.throwIfAborted();
-      started = true;
-      const response = await fetcher(input, init);
-      charged = chargedAiBudget(await response.clone().json().catch(() => ({})), rate, quote, response.status);
-      return response;
-    } finally {
-      if (!started) charged = 0;
-      // The reservation stays charged if settlement is temporarily unavailable.
-      // A successful provider response must not be retried because logging failed.
-      await store.settle(userId, reservation.reservationId, charged).catch(() => { console.error("AI budget settlement pending; reservation retained."); });
-    }
+    return fetchWithAiBudget({
+      userId, model: String(body.model), reservedMicros: quote.reservedMicros, store, signal: init.signal,
+      send: () => fetcher(input, init),
+      charge: async response => chargedAiBudget(await response.clone().json().catch(() => ({})), rate, quote, response.status),
+    });
   };
   owners.set(guarded, userId);
   return guarded;

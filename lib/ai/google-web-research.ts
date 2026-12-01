@@ -8,6 +8,7 @@ import { SIMPLE_AI_MODEL } from "./model-routing.ts";
 import { publicCompanyResearchInstruction, researchQueries, researchTopics } from "./research-plan.ts";
 import type { ResearchProgress } from "./research-progress.ts";
 import { workspaceAiFetch } from "./provider-fetch.ts";
+import { aiFailure } from "./failure-server.ts";
 
 export { researchQueries } from "./research-plan.ts";
 
@@ -26,6 +27,13 @@ export async function researchWithGateway({ identity, language, checkedAt, fetch
 }): Promise<CustomerResearch> {
   const empty = { checkedAt, findings: "", sources: [], queries: [], visitedUrls: [] };
   const sources: CustomerResearch["sources"] = [], queries: string[] = [], visitedUrls: string[] = [];
+  let diagnostic: CustomerResearch["diagnostic"];
+  let failureStage = "web-research-setup";
+  const researchFailure = (error: unknown) => {
+    // A caller's deadline is an operational failure. Closing the request is not.
+    if (signal?.aborted && signal.reason?.name !== "TimeoutError") return;
+    return aiFailure(signal?.aborted ? signal.reason : error, failureStage).diagnostic;
+  };
   let groundedSearch = false;
   const supportingStatements: Array<{ statement: string; sources: string[] }> = [];
   const addSource = (value?: string, label?: string) => {
@@ -54,7 +62,7 @@ export async function researchWithGateway({ identity, language, checkedAt, fetch
   };
   try {
     const token = resolveGatewayToken(process.env);
-    if (!token) throw new Error("Public web research is not configured.");
+    if (!token) throw new Error("AI provider is not configured.");
     // Send identity fields only. The contact email can corroborate a public
     // business match; correspondence, quotes and notes never go to search.
     const target = researchIdentity(identity), searches = researchQueries(target);
@@ -76,6 +84,7 @@ export async function researchWithGateway({ identity, language, checkedAt, fetch
       aiLanguageInstruction(language),
     ].join("\n");
     const topics = researchTopics(questions);
+    failureStage = "web-research-search";
     deadline.throwIfAborted();
     onProgress?.({ phase: "searching", sources: [], queries: [], visitedUrls: [] });
     let discovery: Generation = { text: "" };
@@ -99,6 +108,7 @@ export async function researchWithGateway({ identity, language, checkedAt, fetch
     } catch (error) {
       if (!target.website || signal?.aborted || (error instanceof Error && error.name === "AiBudgetError")) throw error;
       // A search failure does not establish anything about the supplied site.
+      diagnostic = researchFailure(error);
     }
     const searched = hasSearchEvidence();
     if (!searched && !target.website) return { ...empty, status: "no_results", queries, warning: "The search provider returned no verifiable search evidence after a retry. This does not establish that the company has no public information." };
@@ -131,6 +141,7 @@ export async function researchWithGateway({ identity, language, checkedAt, fetch
       : discovery.text.slice(0, 12_000);
     let pageBrief = false;
     let warning: string | undefined = searched ? undefined : "Google Search did not verify a company match. Findings rely on the supplied website pages that were successfully read.";
+    failureStage = "web-research-read";
     try {
       deadline.throwIfAborted();
       const allowed = new Set(urls);
@@ -145,11 +156,16 @@ export async function researchWithGateway({ identity, language, checkedAt, fetch
         supportingStatements.push({ statement: brief, sources: sources.filter(source => visitedUrls.includes(source.url)).map(source => source.id) });
         if (visitedUrls.length < urls.length) warning = [warning, "Some requested pages were not verified. The report uses the pages read and available search evidence."].filter(Boolean).join(" ");
       } else warning = searched ? "Google Search returned sources, but website contents could not be verified. This report uses search evidence only." : "Neither Google Search nor the supplied website returned verifiable company information.";
-    } catch { warning = searched ? "Google Search returned sources, but the website-reading step could not finish. This report uses search evidence only." : "Google Search did not verify the business and the supplied website could not be read. Public company information remains unverified."; }
-    if (!searched && !pageBrief) return { ...empty, status: "no_results", queries: queries.slice(0, 12), visitedUrls, warning };
-    return { status: "complete", checkedAt, sources, queries: queries.slice(0, 12), visitedUrls, warning,
+    } catch (error) {
+      warning = searched ? "Google Search returned sources, but the website-reading step could not finish. This report uses search evidence only." : "Google Search did not verify the business and the supplied website could not be read. Public company information remains unverified.";
+      diagnostic = researchFailure(error) ?? diagnostic;
+    }
+    const details = diagnostic ? { warning, diagnostic } : { warning };
+    if (!searched && !pageBrief) return { ...empty, status: "no_results", queries: queries.slice(0, 12), visitedUrls, ...details };
+    return { status: "complete", checkedAt, sources, queries: queries.slice(0, 12), visitedUrls, ...details,
       findings: JSON.stringify({ brief, supportingStatements, coverage: { engine: "Google Search", queries: queries.length, pagesRead: visitedUrls.length }, identityCaution: "A retrieved namesake is not automatically the CRM company. Preserve match uncertainty." }) };
   } catch (error) {
-    return { ...empty, status: "unavailable", warning: error instanceof Error && error.name === "AiBudgetError" ? error.message : "Google web research could not complete. Public company information has not been verified. Please retry." };
+    const failure = researchFailure(error);
+    return { ...empty, status: "unavailable", warning: "Google web research could not complete. Public company information has not been verified.", ...(failure ? { diagnostic: failure } : {}) };
   }
 }

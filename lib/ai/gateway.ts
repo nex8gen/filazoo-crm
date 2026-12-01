@@ -2,14 +2,15 @@ import type { ProviderImage, ProviderFile } from "./image-input.ts";
 import { gatewayTokenUsage, type AiTokenUsage } from "./usage.ts";
 import { selectAiModel, type AiTask } from "./model-routing.ts";
 import { workspaceAiFetch } from "./provider-fetch.ts";
+import { ProviderAiError } from "./failure-server.ts";
 
 type GatewayResponse = {
   id?: string;
   model?: string;
   choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
-  error?: { message?: string };
   usage?: Record<string, unknown>;
   status?: string;
+  incomplete_details?: { reason?: string } | null;
   output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
 };
 
@@ -126,13 +127,12 @@ export async function generateGatewayText({
           continue;
         }
       }
-      if (response.status === 401) throw new Error("AI Gateway authentication failed. Refresh the development token or configure a valid AI Gateway API key.");
-      if (response.status === 402) throw new Error("AI Gateway credits or spending budget are exhausted. Add credits or review the configured budget in Vercel.");
-      if (response.status === 403) throw new Error("AI Gateway access is blocked. Check the team's payment verification and model permissions in Vercel.");
-      if (response.status === 429) throw new Error("AI Gateway is busy or its rate limit was reached. Please try again shortly.");
-      throw new Error("AI Gateway could not process this request. Check model availability and provider status in Vercel.");
+      throw new ProviderAiError(response, result);
     }
 
+    if (result.incomplete_details?.reason === "content_filter") {
+      throw new ProviderAiError(response, { id: result.id, error: { code: "content_filter" } });
+    }
     if (result.status && result.status !== "completed") throw new Error("AI returned an incomplete response. No actions from it can be prepared. Please retry with a smaller task.");
     const output = result.output?.filter((item) => item.type === "message").flatMap((item) => item.content ?? []).filter((part) => part.type === "output_text").map((part) => part.text || "").join("\n").trim();
 

@@ -7,6 +7,9 @@ import vm from "node:vm";
 import ts from "typescript";
 import { homePrompts } from "../lib/home-prompts.ts";
 import * as historyHelpers from "../lib/ai/chat-history.ts";
+import * as failureHelpers from "../lib/ai/failure.ts";
+import * as researchProgress from "../lib/ai/research-progress.ts";
+import { AssistantSessionError } from "../lib/ai/session-recovery-fetch.ts";
 
 const require = createRequire(import.meta.url);
 type Element = { type?: unknown; props?: {
@@ -14,6 +17,7 @@ type Element = { type?: unknown; props?: {
   id?: string; htmlFor?: string; onChange?: (event: { target: { value: string } }) => void;
   onSubmit?: (event: { preventDefault: () => void }) => void;
   onAnswer?: (answer: string) => void; onFollowUp?: (question: string) => void; followUpsDisabled?: boolean;
+  diagnostic?: failureHelpers.AiFailureDiagnostic; onRetry?: () => void;
 } };
 function find(value: unknown, matches: (element: Element) => boolean): Element | undefined {
   if (!value || typeof value !== "object") return;
@@ -29,7 +33,7 @@ function conversationFixture(surface: "workspace" | "company", {
   images = [],
 }: {
   previous: Array<Pick<historyHelpers.HistoryMessage, "id" | "role" | "content"> & { clarification?: { question: string } }>;
-  reply: { output: string; clarification?: { question: string } };
+  reply: { output: string; clarification?: { question: string } } | (() => Response | Promise<Response>);
   draft?: string;
   images?: Array<{ id: string; name: string; dataUrl: string }>;
 }) {
@@ -55,12 +59,13 @@ function conversationFixture(surface: "workspace" | "company", {
   const ui = new Proxy({}, { get: () => () => null });
   function Answer() {}
   function Composer() {}
+  function Failure() {}
   const reference = { conversationId: "saved-conversation", requestId: "new-request", version: 3 };
   const history = { scope: "saved", loading: false, ensure: async () => reference, accept() {} };
-  const attachments = { images, files: [], clear() { this.images = []; }, processing: false };
+  const attachments = { images, files: [], clear() { this.images = []; }, setImages(value: typeof images) { this.images = value; }, setFiles() {}, processing: false };
   const fetcher = async (url: string, init: RequestInit) => {
     requests.push({ url, body: JSON.parse(String(init.body)) });
-    return Response.json(reply);
+    return typeof reply === "function" ? reply() : Response.json(reply);
   };
   const dependencies: Record<string, unknown> = {
     "@/lib/home-prompts": { homePrompts },
@@ -68,6 +73,7 @@ function conversationFixture(surface: "workspace" | "company", {
     "next/navigation": { usePathname: () => pathname, useRouter: () => ({ refresh() {} }) },
     "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
     "@/components/ui/ai-agent-response": { StreamingText: Answer, ThinkingState: () => null },
+    "@/components/ui/ai-failure": { AiFailure: Failure },
     "@/components/home-ai-composer": { HomeAiInput: Composer },
     "@/components/ai-conversation-files": { conversationFiles: () => [] },
     "@/components/use-ai-conversation": { useAiConversation: () => history },
@@ -75,8 +81,9 @@ function conversationFixture(surface: "workspace" | "company", {
     "@/lib/ai/chat-history": historyHelpers,
     "@/lib/ai/page-context": { readAssistantPageContext: () => ({}) },
     "@/lib/ai/research-request": { webSearchForRequest: () => false },
-    "@/lib/ai/research-progress": { readResearchResponse: (response: Response) => response.json() },
-    "@/lib/ai/session-recovery-fetch": { fetchWithSessionRecovery: fetcher },
+    "@/lib/ai/research-progress": researchProgress,
+    "@/lib/ai/failure": failureHelpers,
+    "@/lib/ai/session-recovery-fetch": { fetchWithSessionRecovery: fetcher, AssistantSessionError },
     "@/lib/workspace-session-response": { isWorkspaceSessionRetry: () => false },
   };
   const code = ts.transpileModule(readFileSync(new URL(`../components/${surface === "workspace" ? "workspace-ai-assistant" : "company-ai"}.tsx`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -94,7 +101,7 @@ function conversationFixture(surface: "workspace" | "company", {
     try { return (child.type as (props: unknown) => unknown)(child.props); }
     finally { cursor = start; }
   }
-  return { render, renderChild, Answer, Composer, requests, reference, attachments };
+  return { render, renderChild, Answer, Composer, Failure, requests, reference, attachments };
 }
 
 for (const surface of ["workspace", "company"] as const) test(`${surface} suggestion sends immediately in the saved conversation and rejects a duplicate click`, async () => {
@@ -158,4 +165,28 @@ test("an inline Agent answer continues the saved conversation and preserves the 
   assert.ok(find(thread, element => element.props?.question === nextQuestion), "The next live question is shown inline.");
   assert.equal(find(thread, element => element.type === Composer)?.props?.value, draft);
   assert.deepEqual(attachments.images, images);
+});
+
+for (const code of ["gateway_credits", "timeout", "rate_limited"] as const) test(`the assistant retains a failed prompt and applies Agent retry rules for ${code}`, async () => {
+  const prompt = "Draft a follow-up for this company.";
+  const reference = randomUUID();
+  const diagnostic = failureHelpers.createAiFailureDiagnostic(code, reference);
+  const streamRequest = new Request("https://crm.test/api/ai/assistant", { headers: { Accept: researchProgress.researchStreamType } });
+  const { render, Answer, Composer, Failure, requests } = conversationFixture("workspace", {
+    previous: [{ id: "answer", role: "assistant", content: "The company requested a quote." }],
+    reply: () => researchProgress.withResearchProgress(streamRequest, async (_report, track) => {
+      await track("Preparing the action plan", async () => {});
+      return Response.json({ error: diagnostic.message, diagnostic }, { status: 502 });
+    }),
+    draft: "",
+  });
+  find(render(), element => element.type === Answer)?.props?.onFollowUp?.(prompt);
+  for (let attempt = 0; attempt < 20 && !find(render(), element => element.type === Failure); attempt++) await new Promise(resolve => setImmediate(resolve));
+  const result = render();
+  assert.equal(requests.length, 1);
+  const failure = find(result, element => element.type === Failure);
+  assert.equal(failure?.props?.diagnostic?.code, code);
+  assert.equal(failure?.props?.diagnostic?.reference, reference);
+  assert.equal(Boolean(failure?.props?.onRetry), code === "rate_limited");
+  assert.equal(find(result, element => element.type === Composer)?.props?.value, prompt);
 });

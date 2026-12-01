@@ -1,38 +1,70 @@
 "use client";
-import { NotificationToast } from "@/components/ui/notification-toast";
-
-
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus, RefreshCw } from "lucide-react";
+import { NotificationToast } from "@/components/ui/notification-toast";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import "./document-pdf-preview.css";
 
-export function DocumentPdfPreview({ url, name, onRefresh }: { url: string; name: string; onRefresh: () => void }) {
+type PreviewSource = { url: string; inlineFile?: never } | { url?: never; inlineFile: string };
+export type DocumentPdfView = { pageNumber: number; zoom: number };
+const defaultView: DocumentPdfView = { pageNumber: 1, zoom: 1 };
+const inaccessibleFile = "This file is no longer available.";
+
+export function DocumentPdfPreview({ url, inlineFile, name, onRefresh, onAccessLost, initialView, onViewChange }: PreviewSource & {
+  name: string;
+  onRefresh?: () => void;
+  onAccessLost?: () => void;
+  initialView?: DocumentPdfView;
+  onViewChange?: (view: DocumentPdfView) => void;
+}) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
-  const [loaded, setLoaded] = useState<{ url: string; pdf: PDFDocumentProxy } | null>(null);
-  const [pageNumber, setPageNumber] = useState(1);
-  const [zoom, setZoom] = useState(1);
+  const [loaded, setLoaded] = useState<{ source: string; pdf: PDFDocumentProxy } | null>(null);
+  const [pageNumber, setPageNumber] = useState(initialView?.pageNumber ?? defaultView.pageNumber);
+  const [zoom, setZoom] = useState(initialView?.zoom ?? defaultView.zoom);
   const [width, setWidth] = useState(280);
   const [loading, setLoading] = useState(true);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState("");
   const [pageText, setPageText] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const pdf = loaded?.url === url ? loaded.pdf : null;
+  const source = url ?? inlineFile;
+  const pdf = loaded?.source === source ? loaded.pdf : null;
+  const checkAccess = Boolean(onAccessLost);
+  const notifyAccessLost = useEffectEvent(() => onAccessLost?.());
+  const readInitialView = useEffectEvent(() => initialView ?? defaultView);
+  const notifyViewChange = useEffectEvent((view: DocumentPdfView) => onViewChange?.(view));
 
   useEffect(() => {
     const controller = new AbortController();
     let task: PDFDocumentLoadingTask | undefined;
     void (async () => {
-      setLoading(true); setError("");
+      // Skip the discarded development effect before requesting private PDF bytes.
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
+      setLoading(true);
+      setRendering(false);
+      setLoaded(null);
+      setPageText("");
+      setError("");
       try {
         // Fetch as data instead of navigating an iframe to a PDF. This bypasses
         // browser / embedded-WebView PDF handlers that launch Save As dialogs.
-        const [pdfjs, response] = await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"), fetch(url, { signal: controller.signal })]);
-        if (!response.ok) throw new Error("Unable to load the PDF. Refresh its preview and try again.");
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (controller.signal.aborted) return;
+        const [pdfjs, bytes] = await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"), (async () => {
+          if (inlineFile !== undefined) return Uint8Array.from(atob(inlineFile), byte => byte.charCodeAt(0));
+          const response = await fetch(url, { signal: controller.signal, ...(checkAccess ? { cache: "no-store" } : {}) });
+          if (controller.signal.aborted) return;
+          if (checkAccess && [401, 403, 404, 410].includes(response.status)) {
+            setError(inaccessibleFile);
+            notifyAccessLost();
+            return;
+          }
+          const mediaType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+          if (!response.ok || (checkAccess && mediaType !== "application/pdf")) throw new Error("Unable to load the PDF.");
+          return new Uint8Array(await response.arrayBuffer());
+        })()]);
+        if (!bytes || controller.signal.aborted) return;
         pdfjs.GlobalWorkerOptions.workerSrc = `/api/documents/pdf-worker?v=${pdfjs.version}&build=legacy`;
         task = pdfjs.getDocument({ data: bytes, disableWorkerRendering: true,
           cMapUrl: "/api/documents/pdf-assets/cmaps/", cMapPacked: true,
@@ -40,13 +72,20 @@ export function DocumentPdfPreview({ url, name, onRefresh }: { url: string; name
         });
         const document = await task.promise;
         if (controller.signal.aborted) return;
-        setLoaded({ url, pdf: document }); setPageNumber(1); setZoom(1);
+        const view = readInitialView();
+        setLoaded({ source, pdf: document });
+        setPageNumber(Math.min(view.pageNumber, document.numPages));
+        setZoom(view.zoom);
       } catch (cause) {
         if (!controller.signal.aborted) setError(cause instanceof Error && cause.name === "PasswordException" ? "This PDF is password protected. Download it to open it with your password." : "This PDF could not be previewed. Try again or use Download file to open the original.");
       } finally { if (!controller.signal.aborted) setLoading(false); }
     })();
     return () => { controller.abort(); void task?.destroy(); };
-  }, [url, attempt]);
+  }, [source, url, inlineFile, checkAccess, attempt]);
+
+  useEffect(() => {
+    if (pdf && !loading) notifyViewChange({ pageNumber, zoom });
+  }, [pdf, loading, pageNumber, zoom]);
 
   useEffect(() => {
     const element = viewportRef.current;
@@ -106,10 +145,13 @@ export function DocumentPdfPreview({ url, name, onRefresh }: { url: string; name
     </div>
     <div ref={viewportRef} className="library-pdf-viewport">
       {loading ? <div className="library-pdf-status" role="status"><Loader2 className="animate-spin" />Loading PDF…</div> : null}
-      {error ? <NotificationToast><p>{error}</p><button type="button" onClick={() => { setAttempt(value => value + 1); onRefresh(); }}><RefreshCw />Retry preview</button></NotificationToast> : null}
-      <canvas ref={canvasRef} role="img" aria-label={`${name}, page ${pageNumber}${pdf ? ` of ${pdf.numPages}` : ""}`} hidden={loading || !!error} />
+      {error ? checkAccess ? <div className="library-pdf-status">
+        <p role="alert">{error}</p>
+        {error !== inaccessibleFile ? <button type="button" onClick={() => setAttempt(value => value + 1)}><RefreshCw />Retry preview</button> : null}
+      </div> : <NotificationToast><p>{error}</p><button type="button" onClick={() => { setAttempt(value => value + 1); onRefresh?.(); }}><RefreshCw />Retry preview</button></NotificationToast> : null}
+      <canvas ref={canvasRef} role="img" aria-label={`${name}, page ${pageNumber}${pdf ? ` of ${pdf.numPages}` : ""}`} hidden={loading || !!error || !pdf} />
       {rendering && !loading && !error ? <span className="library-pdf-rendering" role="status"><Loader2 className="animate-spin" />Rendering page…</span> : null}
-      <p className="sr-only">{pageText}</p>
+      {pdf && !loading && !error ? <p className="sr-only">{pageText}</p> : null}
     </div>
   </div>;
 }

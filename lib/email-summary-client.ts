@@ -1,4 +1,5 @@
 import { parseEmailSummary } from "./ai/email-summary.ts";
+import { ResearchResponseError } from "./ai/research-progress.ts";
 import { notifyAiCreditsChanged } from "./billing/credit-events.ts";
 
 const pending = new Map<string, Promise<{ summary: ReturnType<typeof parseEmailSummary>; cached: boolean; generatedAt?: string }>>();
@@ -31,7 +32,7 @@ export function requestEmailSummary(body: string, refresh = false, fetcher: type
         });
         continue;
       }
-      if (!response.ok || !result?.ok) throw new Error(result?.error || "Unable to load the analysis. Check your connection and sign in again if your session expired.");
+      if (!response.ok || !result?.ok) throw new ResearchResponseError(response.status, result ?? { error: "Unable to load the analysis. Check your connection and sign in again if your session expired." });
       return { summary: parseEmailSummary(result.output), cached: result.cached === true, generatedAt: result.generatedAt as string | undefined };
     }
   })();

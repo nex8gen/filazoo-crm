@@ -1,5 +1,6 @@
 import type { AppLanguage } from "../i18n.ts";
 import type { ResearchProgress } from "./research-progress.ts";
+import type { AiFailureDiagnostic } from "./failure.ts";
 import { publicResearchUrl } from "./public-research-url.ts";
 export { publicResearchUrl } from "./public-research-url.ts";
 
@@ -13,6 +14,7 @@ export type CustomerResearch = {
   searchSuggestionsHtml?: string;
   visitedUrls?: string[];
   warning?: string;
+  diagnostic?: AiFailureDiagnostic;
 };
 export type ResearchIdentity = { name?: string; website?: string; email?: string; contact?: string; country?: string; city?: string };
 

@@ -3,6 +3,7 @@ import { getWorkspaceViewer } from "@/lib/auth";
 import { followupContextSchema, followupSaveSchema } from "@/lib/email-followup";
 import { listFollowupActions, readFollowupStatus } from "@/lib/data/email-followup-status";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
+import { aiFailureResponse, classifyAiFailure } from "@/lib/ai/failure-server";
 
 export const maxDuration = 90;
 const statusSchema = followupContextSchema.extend({ anchors: z.array(z.string().min(1).max(1100)).max(100) });
@@ -53,7 +54,15 @@ export async function POST(request: Request) {
         : await saveFollowup(viewer, input.data, input.data.baseline);
       return Response.json({ followup: presentFollowup(row) });
     });
-  } catch (error) { return failure(error); }
+  } catch (error) {
+    if (input.data.action === "preview" && classifyAiFailure(error) !== "unknown") {
+      return aiFailureResponse(error, "Email follow-up", { status: 409 });
+    }
+    if (input.data.action === "preview" && error instanceof Error && error.message === "Configure an AI provider before generating a follow-up.") {
+      return aiFailureResponse(error, "Email follow-up", { code: "configuration", status: 409 });
+    }
+    return failure(error);
+  }
 }
 function unauthenticated() {
   return Response.json({ error: "Your session has expired. Sign in again to load follow-ups." }, { status: 401, headers: { "Cache-Control": "private, no-store" } });

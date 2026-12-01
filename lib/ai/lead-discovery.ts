@@ -1,5 +1,6 @@
 import { RESEARCH_AI_MODEL } from "./model-routing.ts";
 import { resolveGatewayTokenAsync } from "./provider-credentials.ts";
+import { ProviderAiError } from "./failure-server.ts";
 import { publicResearchUrl } from "./customer-research.ts";
 import { buildLeadResult, leadDomain, type BusinessPage, type LeadCandidate, type LeadFeedback, type LeadProduct, type LeadResult, type LeadSearchInput } from "../ai-leads.ts";
 import { readBusinessWebsite } from "../public-business-page.ts";
@@ -51,7 +52,7 @@ export function businessEvidenceExcerpt(page: BusinessPage, terms: string[], max
 /** Profile preparation has its own $0.02 bound; research is limited to $0.18. */
 export async function createLeadAiCall(userId: string, options: { maximumCalls?: number; limitMicros?: number } = {}): Promise<LeadAiCall> {
   const token = await resolveGatewayTokenAsync();
-  if (!token) throw new Error("AI Gateway is not configured. Check Settings → AI.");
+  if (!token) throw new Error("AI assistance is not configured. Ask an administrator to connect an AI provider.");
   const { budgetedAiFetch, readBudgetRate } = await import("./budget-server.ts");
   const { quoteAiBudget } = await import("./budget.ts");
   const fetcher = budgetedAiFetch(userId);
@@ -65,12 +66,9 @@ export async function createLeadAiCall(userId: string, options: { maximumCalls?:
       method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
       body: JSON.stringify(body), signal,
     });
-    const payload = await response.json() as Record<string, unknown>;
-    if (!response.ok) {
-      console.error("Lead discovery Gateway request rejected", { status: response.status });
-      throw new Error(response.status === 402 || response.status === 429 ? "AI Gateway credits or rate allowance are unavailable. No automatic retry was made." : "AI Gateway could not complete this search. Please try again later.");
-    }
-    if (payload.status === "incomplete" || !responseText(payload)) throw new Error("AI returned an incomplete result. Try a smaller search.");
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    if (!response.ok) throw new ProviderAiError(response, payload, "gateway");
+    if (payload.status === "incomplete" || !responseText(payload)) throw new Error("AI returned an incomplete response. Try a smaller search.");
     return payload;
   };
 }

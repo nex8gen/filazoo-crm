@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppLanguage } from "../i18n.ts";
 import { aiLanguageInstruction } from "./language.ts";
+import { readAiFailureDiagnostic } from "./failure.ts";
 import { validProductImage } from "../product-images.ts";
 
 export const emailSummaryProductSchema = z.object({
@@ -30,6 +31,8 @@ export const emailSummarySchema = z.object({
     status: z.enum(["complete", "no_results", "unavailable", "disabled", "no_identity"]),
     checkedAt: z.string().datetime({ offset: true }).optional(),
     sources: z.array(z.object({ id: z.string().max(20), label: z.string().max(300), url: z.string().url().max(2000) })).max(20),
+    warning: z.unknown().transform(value => typeof value === "string" && value.length <= 500 ? value : undefined).optional(),
+    diagnostic: z.unknown().transform(readAiFailureDiagnostic).optional(),
   }).optional(),
   nextStep: z.string().trim().min(1).max(400),
   followUpAt: z.string().datetime({ offset: true }).nullable(),

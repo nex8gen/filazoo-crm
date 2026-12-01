@@ -14,7 +14,7 @@ const sessionId = "bbbbbbbb-1111-2222-3333-444444444444";
 const claims = { sub: id, session_id: sessionId, aud: "authenticated", role: "authenticated", iss: "https://test.supabase.co/auth/v1", user_metadata: { avatar_preset: "male", role: "admin" } };
 const member = { id, email: "staff@example.com", user_metadata: { avatar_preset: "female" }, role: "operator", display_name: "Staff", activated_at: "2026-01-01", workspace_id: "cccccccc-1111-4222-8333-444444444444", workspace_name: "Test workspace", owner_id: id, subscription_active: true, mfa_required: false };
 const source = ts.transpileModule(readFileSync(new URL("../lib/auth.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-type Options = { claims?: unknown; claimError?: unknown; row?: unknown; rpcError?: { code: string; message: string }; cache?: boolean; legacySignedIn?: boolean };
+type Options = { claims?: unknown; claimError?: unknown; row?: unknown; rpcError?: { code: string; message: string }; rpcStatus?: number; cache?: boolean; legacySignedIn?: boolean };
 function load(options: Options = {}) {
   const calls = { claims: 0, rpc: 0, getUser: 0, membership: 0 };
   const state = { claims: "claims" in options ? options.claims : claims, row: "row" in options ? options.row : member };
@@ -37,7 +37,7 @@ function load(options: Options = {}) {
         calls.rpc++;
         assert.equal(name, "read_secure_workspace_session");
         assert.deepEqual(JSON.parse(JSON.stringify(params)), { p_user_id: id, p_session_id: sessionId, p_workspace_id: null });
-        return { maybeSingle: async () => ({ data: name === "read_crm_session" && options.legacySignedIn === false ? null : state.row, error: name === "read_crm_session" ? null : options.rpcError ?? null }) };
+        return { maybeSingle: async () => ({ data: name === "read_crm_session" && options.legacySignedIn === false ? null : state.row, error: name === "read_crm_session" ? null : options.rpcError ?? null, status: options.rpcStatus ?? 200 }) };
       },
       from: (table: string) => { calls.membership++; assert.equal(table, "workspace_members"); const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: state.row, error: null }) }; return query; },
     }) },
@@ -159,6 +159,20 @@ test("database outages and permission errors cannot become successful authorizat
     const { api, calls } = load({ rpcError: { code, message: "Unavailable" } });
     await assert.rejects(api.requireWorkspaceMember(), /Workspace session lookup failed/);
     assert.equal(calls.getUser, 0);
+  }
+});
+
+test("only temporary session read failures are eligible for page recovery", async () => {
+  for (const [rpcStatus, expected] of [[0, true], [503, true], [403, false], [404, false]] as const) {
+    const rpcError = { code: "", message: "Session lookup failed" };
+    const { api, calls } = load({ rpcStatus, rpcError });
+    const recoveryError = api.WorkspaceSessionUnavailableError as unknown as typeof Error;
+    await assert.rejects(api.requireWorkspaceMember(), (error: unknown) => {
+      assert.equal(error instanceof recoveryError, expected);
+      if (expected) assert.equal((error as Error).cause, rpcError);
+      return true;
+    });
+    assert.equal(calls.rpc, 1);
   }
 });
 

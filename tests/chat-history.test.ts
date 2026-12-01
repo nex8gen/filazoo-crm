@@ -8,6 +8,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { createClient } from "@supabase/supabase-js";
 import * as history from "../lib/ai/chat-history.ts";
+import * as conversationTitle from "../lib/ai/conversation-title.ts";
 import { parseAiUsage, trackAiUsage } from "../lib/ai/chat-usage.ts";
 import * as assistant from "../lib/ai/workspace-assistant.ts";
 import * as assistantIntent from "../lib/ai/assistant-intent.ts";
@@ -25,10 +26,19 @@ const reference = { conversationId, requestId, version: 0 };
 const scopeInput = { mode: "chat", pathname: "/companies", pageContext: {} } as const;
 type Handler = (request: Request, context?: { params: Promise<{ id: string }> }) => Promise<Response>;
 function load(file: string, dependencies: Record<string, unknown>, env = {}) {
-  dependencies = { "@/lib/ai/assistant-intent": assistantIntent, "@/lib/ai/history-http": historyHttp, "@/lib/ai/customer-intelligence": customerIntelligence, "@/lib/ai/customer-intelligence-population": customerPopulation, "@/lib/ai/customer-opportunities": customerOpportunities, ...dependencies };
+  dependencies = {
+    "@/lib/ai/assistant-intent": assistantIntent,
+    "@/lib/ai/history-http": historyHttp,
+    "@/lib/ai/customer-intelligence": customerIntelligence,
+    "@/lib/ai/customer-intelligence-population": customerPopulation,
+    "@/lib/ai/customer-opportunities": customerOpportunities,
+    "@/lib/data/ai-projects": { findAiProject: () => { throw new Error("Ordinary history must not read project storage"); } },
+    "./conversation-title": conversationTitle,
+    ...dependencies,
+  };
   const exports: Record<string, unknown> = {};
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(code, { exports, require: (name: string) => policyTestDependency(name) ?? (dependencies[name] ?? (name === "@/lib/ai/invoice-readiness" ? readiness : undefined) ?? (name === "server-only" ? {} : require(name))), Request, Response, URL, AbortSignal, AbortController, Date, Error, Object, JSON, console, process: { env }, fetch: dependencies.fetch ?? fetch });
+  vm.runInNewContext(code, { exports, require: (name: string) => policyTestDependency(name) ?? (dependencies[name] ?? (name === "@/lib/ai/invoice-readiness" ? readiness : undefined) ?? (name === "server-only" ? {} : require(name))), Request, Response, URL, AbortSignal, AbortController, Date, Error, Object, JSON, console, process: { env }, fetch: dependencies.fetch ?? fetch, setTimeout: dependencies.setTimeout ?? setTimeout, clearTimeout: dependencies.clearTimeout ?? clearTimeout });
   return exports;
 }
 function req(method: string, body?: unknown, url = "http://localhost:3000/api/ai/history", origin = "http://localhost:3000") {
@@ -69,7 +79,7 @@ test("combined history rejects non-Home scopes before reading storage", async ()
 test("page titles use the current pathname across modes and records with a retention cutoff", async () => {
   const reads: Array<[string, unknown[]]> = [];
   const query: Record<string, unknown> = {};
-  for (const method of ["select", "eq", "gt", "in", "order", "range"]) query[method] = (...args: unknown[]) => { reads.push([method, args]); return query; };
+  for (const method of ["select", "eq", "gt", "in", "not", "or", "order", "range"]) query[method] = (...args: unknown[]) => { reads.push([method, args]); return query; };
   query.then = (resolve: (value: unknown) => void) => Promise.resolve({ data: [], error: null }).then(resolve);
   const routes = load("../app/api/ai/history/route.ts", {
     "@/lib/auth": { getWorkspaceViewer: async () => viewer },
@@ -82,7 +92,35 @@ test("page titles use the current pathname across modes and records with a reten
   assert.ok(reads.some(([method, args]) => method === "eq" && args[0] === "pathname" && args[1] === "/email"));
   assert.ok(reads.some(([method, args]) => method === "in" && args[0] === "mode" && JSON.stringify(args[1]) === '["chat","agent"]'));
   assert.ok(reads.some(([method, args]) => method === "gt" && args[0] === "created_at"));
+  assert.ok(reads.some(([method, args]) => method === "or" && args[0] === "version.gt.0,active_request.not.is.null"));
+  assert.ok(reads.some(([method, args]) => method === "not" && args[0] === "scope" && args[1] === "like" && args[2] === "project:%"));
   assert.ok(!reads.some(([method, args]) => method === "eq" && args[0] === "scope"));
+});
+
+test("the title index only shows first pending turns for records the viewer can still use", async () => {
+  const rows = [
+    { id: "allowed", mode: "chat", pathname: "/email", page_context: { emailId: "mine" }, version: 0, active_request: requestId },
+    { id: "denied", mode: "chat", pathname: "/email", page_context: { emailId: "revoked" }, version: 0, active_request: requestId },
+    { id: "unstarted", mode: "chat", pathname: "/email", page_context: { emailId: "mine" }, version: 0, active_request: null },
+  ];
+  const query: Record<string, unknown> = {};
+  for (const method of ["select", "eq", "gt", "in", "not", "or", "order", "range"]) query[method] = () => query;
+  query.then = (resolve: (value: unknown) => void) => Promise.resolve({ data: rows, error: null }).then(resolve);
+  const routes = load("../app/api/ai/history/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer },
+    "@/lib/supabase/admin": { createSupabaseAdmin: () => ({ from: () => query }) },
+    "@/lib/ai/chat-history": history,
+    "@/lib/ai/chat-history-server": {
+      conversationAccessKey: async () => "fresh-access",
+      assertConversationAccess: async (input: history.ConversationInput) => { if (input.pageContext?.emailId !== "mine") throw new Error("access revoked"); },
+      presentConversation: (row: typeof rows[number]) => ({ id: row.id, pending: Boolean(row.active_request), pendingRequestId: row.active_request, summary: "private" }),
+    },
+  });
+  const scope = history.conversationScope({ mode: "chat", pathname: "/email" });
+  const response = await (routes.GET as Handler)(req("GET", undefined, `http://localhost:3000/api/ai/history?${new URLSearchParams({ scope, view: "page", titles: "true" })}`));
+  const result = await response.json();
+  assert.deepEqual(result.conversations, [{ id: "allowed", pending: true, summary: "" }]);
+  assert.equal(result.unavailable, 2);
 });
 
 test("saved record context excludes unsaved editor data and authorization cannot be supplied by a client", () => {
@@ -169,7 +207,7 @@ test("search uses the authenticated owner and role, binds search text and pagina
 test("resume returns authorized messages with the conversation in one request", async () => {
   let checks = 0, details = 0;
   const row = { ...scopeInput, id: conversationId, page_context: {}, version: 2 };
-  const query = { select() { return this; }, eq() { return this; }, gt() { return this; }, order() { return this; }, limit: async () => ({ data: [row], error: null }) };
+  const query = { select() { return this; }, eq() { return this; }, gt() { return this; }, or() { return this; }, order() { return this; }, limit: async () => ({ data: [row], error: null }) };
   const routes = load("../app/api/ai/history/route.ts", {
     "@/lib/auth": { getWorkspaceViewer: async () => viewer },
     "@/lib/supabase/admin": { createSupabaseAdmin: () => ({ from: () => query }) },
@@ -189,7 +227,7 @@ test("title-only history uses a bounded owner/role/access index without reading 
   const reads: Array<[string, unknown[]]> = [];
   const row = { id: conversationId, mode: "agent", pathname: "/email", page_context: {}, title: "Saved title", version: 2, summary: "Must never be returned in the title index", active_request: null };
   const query: Record<string, unknown> = {};
-  for (const method of ["select", "eq", "gt", "in", "order", "range"]) query[method] = (...args: unknown[]) => { reads.push([method, args]); return query; };
+  for (const method of ["select", "eq", "gt", "in", "not", "or", "order", "range"]) query[method] = (...args: unknown[]) => { reads.push([method, args]); return query; };
   query.then = (resolve: (value: unknown) => void) => Promise.resolve({ data: [row], error: null }).then(resolve);
   const routes = load("../app/api/ai/history/route.ts", {
     "@/lib/auth": { getWorkspaceViewer: async () => viewer },
@@ -219,7 +257,7 @@ test("resume overlaps record checks with message reads and never exposes a denie
     let release: () => void = () => {};
     const messagesStarted = new Promise<void>(resolve => { release = resolve; });
     const row = { ...scopeInput, id: conversationId, page_context: {}, version: 2 };
-    const query = { select() { return this; }, eq() { return this; }, gt() { return this; }, order() { return this; }, limit: async () => ({ data: [row], error: null }) };
+    const query = { select() { return this; }, eq() { return this; }, gt() { return this; }, or() { return this; }, order() { return this; }, limit: async () => ({ data: [row], error: null }) };
     const routes = load("../app/api/ai/history/route.ts", {
       "@/lib/auth": { getWorkspaceViewer: async () => viewer },
       "@/lib/supabase/admin": { createSupabaseAdmin: () => ({ from: () => query }) },
@@ -335,6 +373,104 @@ test("an inbox can restore and continue a saved agent conversation from another 
   assert.equal(render(true).conversation, null);
 });
 
+test("creating and completing an inactive turn cannot change the newly selected conversation", async () => {
+  const slots: unknown[] = [];
+  let cursor = 0;
+  let releaseFirst: (response: Response) => void = () => assert.fail("first creation has not started");
+  let creations = 0;
+  const secondId = "65ea02a9-20c7-4037-99b3-b018955c1b2c";
+  const draft = (id: string): history.Conversation => ({ ...scopeInput, id, version: 0, title: "New conversation", summary: "", pinned: false, archived: false, updated_at: "2026-12-01T00:00:00Z" });
+  let opened = 0;
+  const historyChanges: Array<[string, number, boolean | undefined]> = [];
+  const hook = load("../components/use-ai-conversation.ts", {
+    fetch: async (url: string, init: RequestInit) => {
+      if (url === `/api/ai/history/${conversationId}`) {
+        return Response.json({ conversation: ++opened === 1 ? draft(conversationId) : { ...draft(conversationId), version: 1, title: "First completed answer" }, messages: [], hasMore: false, actionResults: {} });
+      }
+      assert.equal(init.method, "POST");
+      if (++creations === 1) return new Promise<Response>(resolve => { releaseFirst = resolve; });
+      return Response.json({ conversation: draft(secondId) });
+    },
+    react: {
+      useRef: (initial: unknown) => { const index = cursor++; return slots[index] ??= { current: initial }; },
+      useState: (initial: unknown) => {
+        const index = cursor++;
+        slots[index] ??= initial;
+        return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
+      },
+      useEffect: () => {}, useEffectEvent: (callback: unknown) => callback,
+    },
+    "@/lib/ai/chat-history": history,
+  });
+  type Controller = ReturnType<typeof import("../components/use-ai-conversation")["useAiConversation"]>;
+  const render = () => {
+    cursor = 0;
+    return (hook.useAiConversation as (...args: unknown[]) => Controller)(scopeInput, () => {}, true, false, false, false, false,
+      (conversation: history.Conversation, local?: boolean) => historyChanges.push([conversation.id, conversation.version, local]));
+  };
+  const first = render().ensure(requestId);
+  render().newConversation();
+  const second = await render().ensure(secondId);
+  releaseFirst(Response.json({ conversation: draft(conversationId) }));
+  assert.equal((await first).conversationId, conversationId);
+  assert.equal(render().conversation?.id, secondId);
+  render().accept({ conversationId, version: 1, title: "First completed answer" });
+  assert.deepEqual(historyChanges.at(-1), [conversationId, 1, false]);
+  assert.equal(render().conversation?.id, secondId);
+  assert.equal(render().conversation?.pending, true);
+  render().finish(second);
+  assert.equal(render().conversation?.pending, false);
+  assert.equal(await render().open(conversationId), true);
+  assert.equal(opened, 2, "discard a detail read from just before the saved reply committed");
+  assert.equal(render().conversation?.title, "First completed answer");
+});
+
+test("opening a pending conversation restores the saved answer once the detached turn completes", async () => {
+  const slots: unknown[] = [];
+  const effects: Array<() => void | (() => void)> = [];
+  let cursor = 0;
+  let tick: () => void = () => assert.fail("no refresh scheduled");
+  const opened: history.Conversation = { ...scopeInput, id: conversationId, title: "New conversation", version: 0, summary: "", pinned: false, archived: false, updated_at: "2026-12-01T00:00:00Z", pending: true };
+  const completed = { ...opened, title: "Saved answer", version: 1, pending: false };
+  let read = 0;
+  let deliver: () => void = () => {};
+  const restored = new Promise<void>(resolve => { deliver = resolve; });
+  const hook = load("../components/use-ai-conversation.ts", {
+    fetch: async () => Response.json({ conversation: ++read === 1 ? opened : completed, messages: read === 1 ? [] : [{ id: requestId, role: "assistant", content: "Background answer" }], hasMore: false, actionResults: {} }),
+    setTimeout: (callback: () => void) => { tick = callback; return 1; }, clearTimeout: () => {},
+    react: {
+      useRef: (initial: unknown) => { const index = cursor++; return slots[index] ??= { current: initial }; },
+      useState: (initial: unknown) => {
+        const index = cursor++;
+        slots[index] ??= initial;
+        return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
+      },
+      useEffect: (callback: () => void | (() => void)) => effects.push(callback), useEffectEvent: (callback: unknown) => callback,
+    },
+    "@/lib/ai/chat-history": history,
+  });
+  type Controller = ReturnType<typeof import("../components/use-ai-conversation")["useAiConversation"]>;
+  const render = () => {
+    cursor = 0; effects.length = 0;
+    return (hook.useAiConversation as (...args: unknown[]) => Controller)(scopeInput,
+      (detail: history.HistoryDetail, _prepend: boolean, preserveDraft: boolean) => {
+        if (detail.conversation.version === 1) {
+          assert.equal(detail.messages[0].content, "Background answer");
+          assert.equal(preserveDraft, true);
+          deliver();
+        }
+      }, true, false, false);
+  };
+  assert.equal(await render().open(conversationId), true);
+  assert.equal(render().conversation?.pending, true);
+  const cleanup = effects.at(-1)!();
+  tick();
+  await restored;
+  assert.equal(render().conversation?.title, "Saved answer");
+  assert.equal(render().conversation?.pending, false);
+  cleanup?.();
+});
+
 test("ownership and current role are checked before transcripts are returned", async () => {
   const filters: unknown[] = [];
   const db = { from: () => ({ select() { return this; }, eq(...args: unknown[]) { filters.push(args); return this; }, gt(...args: unknown[]) { filters.push(args); return this; }, async maybeSingle() { return { data: null, error: null }; } }) };
@@ -426,6 +562,54 @@ test("saved turns retain all attachment names while excluding their raw file and
   const saved = JSON.parse(JSON.stringify(args));
   assert.deepEqual(saved.p_user_message.attachmentNames, ["photo.png", "notes.txt"]);
   assert.doesNotMatch(JSON.stringify(args), /private (?:image|file) bytes/);
+});
+
+test("the first saved turn sends the concise title to storage and preserves existing titles", async () => {
+  const writes: Array<{ p_user_message: { content: string }; p_response: { output: string; history: { title: string } } }> = [];
+  const server = load("../lib/ai/chat-history-server.ts", {
+    "../supabase/admin": { createSupabaseAdmin: () => ({ rpc: async (name: string, args: typeof writes[number]) => {
+      assert.equal(name, "finish_ai_chat_turn");
+      writes.push(args);
+      return { error: null };
+    } }) },
+    "../data/mailboxes": {}, "../data/email-access": {}, "./chat-history": history,
+  });
+  const finish = server.finishSavedTurn as (...args: unknown[]) => Promise<typeof writes[number]["p_response"]>;
+  for (const { title, version, expected } of [
+    { title: "New conversation", version: 0, expected: "问候" },
+    { title: "Renamed before first reply", version: 0, expected: "Renamed before first reply" },
+    { title: "An established topic", version: 2, expected: "An established topic" },
+  ]) {
+    const saved = await finish({ ...reference, version }, viewer, { row: { title, version, pathname: "/", summary: "" }, messages: [] },
+      { content: "Hi!" }, { output: "Private information from an authorized result" }, "zh-CN");
+    assert.equal(saved.history.title, expected);
+    assert.equal(writes.at(-1)?.p_response.history.title, expected);
+    assert.equal(writes.at(-1)?.p_user_message.content, "Hi!");
+  }
+});
+
+test("an idempotent replay returns the verified current title with the original reply", async () => {
+  const current = { id: conversationId, mode: scopeInput.mode, pathname: scopeInput.pathname, page_context: {}, scope: history.conversationScope(scopeInput), title: "Renamed conversation" };
+  const original = { output: "Saved response", history: { conversationId, version: 1, title: "Old title" } };
+  const server = load("../lib/ai/chat-history-server.ts", {
+    "../supabase/admin": { createSupabaseAdmin: () => ({
+      from(table: string) {
+        assert.equal(table, "ai_conversations", "a replay does not read messages or pending actions");
+        return { select() { return this; }, eq() { return this; }, gt() { return this; }, async maybeSingle() { return { data: current, error: null }; } };
+      },
+      async rpc(name: string) {
+        assert.equal(name, "begin_ai_chat_turn");
+        return { data: { response: original }, error: null };
+      },
+    }) },
+    "../data/mailboxes": { getViewerMailboxes: async () => [] }, "../data/email-access": { getAssignedEmailContacts: async () => null }, "./chat-history": history,
+  });
+  const begin = server.beginSavedTurn as (reference: unknown, input: unknown, actor: unknown) => Promise<{ replay: typeof original }>;
+  const { replay } = await begin(reference, scopeInput, viewer);
+  assert.equal(replay.output, original.output);
+  assert.equal(replay.history.version, original.history.version);
+  assert.equal(replay.history.title, current.title);
+  assert.equal(original.history.title, "Old title");
 });
 
 test("only authorized initial history reads include all attachment names, even beyond the message page", async () => {

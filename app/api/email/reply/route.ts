@@ -5,6 +5,7 @@ import { z } from "zod";
 import { aiLanguageSchema } from "@/lib/ai/language";
 import { requireWorkspaceMember } from "@/lib/auth";
 import { generateGatewayText } from "@/lib/ai/gateway";
+import { aiFailureResponse } from "@/lib/ai/failure-server";
 import { buildEmailReplyInstruction, parseEmailReplyPlan, replyProductSchema, replyCatalogProducts } from "@/lib/ai/email-reply";
 import { applyEmailSignature, DEFAULT_EMAIL_COMPANY, DEFAULT_EMAIL_TITLE, normalizeSignatureName } from "@/lib/ai/email-rewrite";
 import { canCreateInvoices } from "@/lib/invoice-permissions";
@@ -32,7 +33,10 @@ export async function POST(request: Request) {
   if (JSON.stringify(input.data).length > 200_000) return Response.json({ error: "Conversation context is too large." }, { status: 400 });
   let policy;
   try { policy = await requireAiFeature("email", "emails"); }
-  catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Unable to verify AI access." }, { status: error instanceof AiPolicyError ? 403 : 503 }); }
+  catch (error) {
+    if (error instanceof AiPolicyError) return Response.json({ error: error.message }, { status: 403 });
+    return aiFailureResponse(error, "Email reply", { code: "configuration", status: 503 });
+  }
   if (policy.actions.emailDrafts === "deny") return Response.json({ error: "AI email drafting is blocked in Settings → AI access & behavior." }, { status: 403 });
   if (!policy.data.customers) { input.data.customerProfile = undefined; input.data.companyName = ""; }
   if (restrictedAiContext(policy)) input.data.customerProfile = undefined;
@@ -40,12 +44,16 @@ export async function POST(request: Request) {
   if (!policy.data.team) input.data.assignedManagerName = undefined;
   const instruction = buildEmailReplyInstruction() + aiBehaviorInstruction(policy, true);
   const token = resolveGatewayToken(process.env);
-  if (!token) return Response.json({ error: "AI reply is not configured. Add an AI provider in the server settings." }, { status: 503 });
+  if (!token) return aiFailureResponse(undefined, "Email reply", { code: "configuration", status: 503 });
   const canCreateInvoice = canCreateInvoices(viewer.role) && policy.data.billing && policy.data.products && policy.data.customers && policy.actions.invoices !== "deny";
   const prompt = JSON.stringify({ ...input.data, language: "en", canCreateInvoice, seller: DEFAULT_EMAIL_COMPANY });
-  const gateway = () => generateGatewayText({ usageUserId: viewer.id, token: token!, model: process.env.AI_GATEWAY_EMAIL_MODEL?.trim(), systemInstruction: instruction, prompt, maxOutputTokens: 8192, task: "reply", signal: request.signal });
+  let output: string;
   try {
-    const output = await gateway();
+    output = await generateGatewayText({ usageUserId: viewer.id, token, model: process.env.AI_GATEWAY_EMAIL_MODEL?.trim(), systemInstruction: instruction, prompt, maxOutputTokens: 8192, task: "reply", signal: request.signal });
+  } catch (error) {
+    return aiFailureResponse(error, "Email reply");
+  }
+  try {
     const plan = parseEmailReplyPlan(output);
     if (plan.attachCatalog) {
       if (!policy.data.products || policy.actions.catalogs === "deny") throw new Error("AI catalog attachments are blocked in Settings.");
@@ -65,9 +73,9 @@ export async function POST(request: Request) {
     });
     return Response.json({ ok: true, plan }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("AI reply generation failed", error);
-    return Response.json({ error: error instanceof z.ZodError || error instanceof SyntaxError
-      ? "AI returned an incomplete reply. Please try again."
-      : error instanceof Error ? error.message : "Unable to prepare an AI reply." }, { status: error instanceof Error && error.name === "AiBudgetError" ? (error as Error & { status?: number }).status || 429 : 502 });
+    if (error instanceof z.ZodError || error instanceof SyntaxError) {
+      return aiFailureResponse(error, "Email reply", { code: "incomplete_output", status: 502 });
+    }
+    return Response.json({ error: error instanceof Error ? error.message : "Unable to prepare an AI reply." }, { status: 502 });
   }
 }

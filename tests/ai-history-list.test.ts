@@ -85,6 +85,26 @@ test("stale title lists stay visible during revalidation and transient failures"
   cache.dispose();
 });
 
+test("two pending conversations remain visible through refreshes and finish independently", async () => {
+  let rows: Conversation[] = [];
+  const cache = createHistoryListCache(async () => page(rows));
+  const first = { ...conversation("a"), version: 0, pending: true };
+  const second = { ...conversation("b"), version: 0, pending: true };
+  await cache.load(query);
+  cache.remember(first, true);
+  cache.remember(second, true);
+  await cache.load(query, true);
+  assert.deepEqual(cache.read(query).items.map(item => [item.id, item.pending]), [["a", true], ["b", true]]);
+  const completed = { ...first, version: 1, pending: false, title: "Completed topic" };
+  cache.remember(completed, false);
+  assert.deepEqual(cache.read(query).items.map(item => [item.title, item.pending]), [["Completed topic", false], ["Title b", true]]);
+  cache.remember({ ...second, pending: false }, false);
+  rows = [completed];
+  await cache.load(query, true);
+  assert.deepEqual(cache.read(query).items.map(item => item.id), ["a"]);
+  cache.dispose();
+});
+
 test("searches, archived lists and record scopes never display another query's titles", async () => {
   const cache = createHistoryListCache(async () => page());
   await cache.load(query);

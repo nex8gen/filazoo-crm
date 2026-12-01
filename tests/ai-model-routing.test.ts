@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { selectAiModel, needsExpertCrmReasoning, SIMPLE_AI_MODEL, STANDARD_AI_MODEL, COMPLEX_AI_MODEL, EXPERT_AI_MODEL, RESEARCH_AI_MODEL, TAGGING_REVIEW_AI_MODEL } from "../lib/ai/model-routing.ts";
 import { generateGatewayText } from "../lib/ai/gateway.ts";
+import { classifyAiFailure } from "../lib/ai/failure-server.ts";
 import { parseAiUsage, trackAiUsage } from "../lib/ai/chat-usage.ts";
 import { gatewayTokenUsage } from "../lib/ai/usage.ts";
 
@@ -91,6 +92,7 @@ test("cancellation never retries, incomplete or refused model output never becom
   await assert.rejects(generateGatewayText({ ...base, signal: controller.signal, fetcher: async () => { calls++; return Response.json(completed); } }));
   assert.equal(calls, 0);
   await assert.rejects(generateGatewayText({ ...base, fetcher: async () => Response.json({ ...completed, status: "incomplete" }) }), /incomplete response/);
+  await assert.rejects(generateGatewayText({ ...base, fetcher: async () => Response.json({ ...completed, status: "incomplete", incomplete_details: { reason: "content_filter" } }) }), error => classifyAiFailure(error) === "content_filtered");
   await assert.rejects(generateGatewayText({ ...base, fetcher: async () => Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "refusal", refusal: "Cannot comply" }] }] }) }), /empty response/);
 });
 

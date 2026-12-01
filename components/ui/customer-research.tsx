@@ -4,7 +4,9 @@
 import { BookOpen, ChevronDown, Database, ExternalLink, Globe, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { useLanguage } from "@/components/language-provider";
+import { AiFailure } from "@/components/ui/ai-failure";
 import type { CustomerResearch } from "@/lib/ai/customer-research";
+import { readAiFailureDiagnostic } from "@/lib/ai/failure";
 import type { ResearchProgress } from "@/lib/ai/research-progress";
 import { citationParts, citationUrl, sourceDomain, type CitationSource } from "@/lib/ai/source-citations";
 
@@ -73,9 +75,11 @@ export function WebSearchOption({ enabled, onChange, disabled }: { enabled: bool
 export function CustomerResearchSources({ research }: { research?: ResearchResult }) {
   const { language, t } = useLanguage();
   if (!research) return null;
+  const diagnostic = readAiFailureDiagnostic(research.diagnostic);
   return <div className="mt-3 space-y-2 text-xs text-muted-foreground">
     <p className="flex flex-wrap items-center gap-1.5"><Globe aria-hidden="true" className="size-3.5" />{research.status === "complete" ? t("Web research") : t("Web research incomplete")}<span>· {new Date(research.checkedAt).toLocaleString(language, { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" })}</span></p>
     {research.warning ? <p role="status" className="leading-5">{t(research.warning)}</p> : null}
+    {diagnostic ? <AiFailure diagnostic={diagnostic} /> : null}
     {research.queries?.length ? <details><summary className="cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring">{t("Google search queries")} ({research.queries.length})</summary><ul className="mt-1 space-y-1">{research.queries.map((query, index) => <li key={`${index}-${query}`} data-no-translate>{query}</li>)}</ul></details> : null}
     {research.visitedUrls?.length ? <details><summary className="cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring">{t("Pages read")} ({research.visitedUrls.length})</summary><ul className="mt-1 space-y-1">{research.visitedUrls.map(url => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer" className="break-words text-ai-foreground underline underline-offset-2" data-no-translate>{research.sources.find(source => source.url === url)?.label || new URL(url).hostname}</a></li>)}</ul></details> : null}
     <SourceList sources={research.sources} />

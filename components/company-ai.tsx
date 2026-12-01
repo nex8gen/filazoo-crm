@@ -13,7 +13,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { StreamingText, ThinkingState } from "@/components/ui/ai-agent-response";
 import { AiChatInput } from "@/components/ui/ai-chat-input";
 import { CustomerResearchSources, ResearchSearching, SourceList, type ResearchResult } from "@/components/ui/customer-research";
-import { readResearchResponse, researchStreamType, type ResearchProgress, type AssistantActivity } from "@/lib/ai/research-progress";
+import { readResearchResponse, researchStreamType, ResearchResponseError, type ResearchProgress, type AssistantActivity } from "@/lib/ai/research-progress";
+import { createAiFailureDiagnostic, readAiFailureDiagnostic, type AiFailureDiagnostic } from "@/lib/ai/failure";
+import { AiFailure } from "@/components/ui/ai-failure";
 import type { AppLanguage } from "@/lib/i18n";
 import type { Company } from "@/lib/types";
 import type { CompanyChatMessage, CompanyChatSource } from "@/lib/ai/company-chat";
@@ -44,7 +46,8 @@ async function requestCustomerReply(companyId: string, messages: ChatEntry[], si
     signal,
   });
   const result = await readResearchResponse<CustomerReply>(response, onProgress, onActivity);
-  if (!response.ok || typeof result?.output !== "string") throw new Error(result?.error || "Unable to reach the assistant. Check your connection and sign in again if needed.");
+  if (!response.ok) throw new ResearchResponseError(response.status, result);
+  if (typeof result?.output !== "string") throw new Error("The AI response could not be read. Please try again.");
   return { ...result, durationMs: performance.now() - started };
 }
 
@@ -57,7 +60,7 @@ export function CompanyAi({ company }: { company: Company }) {
   const [pending, setPending] = useState(false);
   const [activity, setActivity] = useState<AssistantActivity[]>([]);
   const [researchProgress, setResearchProgress] = useState<ResearchProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | AiFailureDiagnostic | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [animation, setAnimation] = useState<{ id: string; run: number } | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -118,12 +121,28 @@ export function CompanyAi({ company }: { company: Company }) {
     } catch (error) {
       if (request.current !== controller) return;
       setActivity(requestActivity.map(step => step.status === "active" ? { ...step, status: "failed" } : step));
-      setError(controller.signal.aborted ? "The assistant took too long to respond. Please retry." : error instanceof Error ? error.message : "Unable to reach the assistant.");
+      const body = error instanceof ResearchResponseError ? error.body : null;
+      const diagnostic = body && typeof body === "object" && "diagnostic" in body ? readAiFailureDiagnostic(body.diagnostic) : undefined;
+      setError(controller.signal.aborted ? createAiFailureDiagnostic("timeout")
+        : diagnostic ?? (error instanceof TypeError ? createAiFailureDiagnostic("network")
+          : error instanceof Error ? error.message : "Unable to reach the assistant."));
     } finally {
       clearTimeout(timeout);
       notifyAiCreditsChanged();
       if (request.current === controller) { request.current = null; setPending(false); setResearchProgress(null); }
     }
+  }
+
+  function editQuestion() {
+    const last = retryMessages?.at(-1);
+    if (!last) return;
+    setQuestion(last.content);
+    attachments.setImages(last.images ?? []);
+    attachments.setFiles(last.files ?? []);
+    setMessages((current) => current.slice(0, -1));
+    setRetryMessages(null);
+    setError(null);
+    input.current?.focus();
   }
 
   function send(content = question) {
@@ -172,12 +191,14 @@ export function CompanyAi({ company }: { company: Company }) {
               </div>}
             </> : <><p className="mb-2 text-xs font-medium text-muted-foreground">You</p><AiImagePreviews images={entry.images} files={entry.files} />{entry.attachmentNames?.length ? <p className="mb-2 text-xs text-muted-foreground">Attached: {entry.attachmentNames.join(", ")}. Files are not retained; reattach to inspect them again.</p> : null}<p data-no-translate className="whitespace-pre-wrap break-words text-sm leading-7 [overflow-wrap:anywhere]">{entry.content}</p></>}
           </div>)}</div>}
-          {pending || error ? <div className="mt-6"><ThinkingState key={messages.at(-1)?.id} working={pending} failed={!pending && Boolean(error)} errorMessage={error ?? undefined} scope={company.name} steps={activity} />{webSearch ? <ResearchSearching progress={researchProgress} /> : null}</div> : null}
-          {error ? <NotificationToast><p className="text-sm leading-6">{error}</p>{retryMessages ? <div className="mt-3 flex gap-2"><Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void generate(retryMessages)}>Try again</Button><Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => { const last = retryMessages.at(-1); setQuestion(last?.content || ""); attachments.setImages(last?.images ?? []); attachments.setFiles(last?.files ?? []); setMessages((current) => current.slice(0, -1)); setRetryMessages(null); setError(null); input.current?.focus(); }}>Edit question</Button></div> : null}</NotificationToast> : null}
+          {pending || error ? <div className="mt-6"><ThinkingState key={messages.at(-1)?.id} working={pending} failed={!pending && Boolean(error)} errorMessage={typeof error === "string" ? error : undefined} scope={company.name} steps={activity} />{webSearch ? <ResearchSearching progress={researchProgress} /> : null}</div> : null}
+          {typeof error === "string" ? <NotificationToast><p className="text-sm leading-6">{error}</p>{retryMessages ? <Button type="button" variant="outline" size="sm" className="mt-3" disabled={pending} onClick={() => void generate(retryMessages)}>Try again</Button> : null}</NotificationToast>
+            : error ? <AiFailure diagnostic={error} onRetry={retryMessages ? () => void generate(retryMessages) : undefined} retryDisabled={pending} /> : null}
+          {error && retryMessages ? <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={editQuestion}>Edit question</Button> : null}
         </div>
         <div className="sticky bottom-0 z-10 shrink-0 border-t bg-card px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-5 sm:px-6">
           {messages.length ? <div className="mb-3 flex flex-wrap items-center gap-2">{shortcuts.map(({ label, prompt }) => <button key={label} type="button" disabled={busy || Boolean(retryMessages)} onClick={() => send(t(prompt))} className="rounded-full border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">{label}</button>)}</div> : null}
-          <AiChatInput attachments={attachments} contextLabel={company.name} value={question} onChange={setQuestion} onSend={() => send()} inputRef={input} disabled={busy || Boolean(retryMessages)} busy={busy} shortcuts={shortcuts} webSearch={webSearch} onWebSearchChange={setWebSearch} />
+          <AiChatInput attachments={attachments} contextKey={company.id} contextLabel={company.name} value={question} onChange={setQuestion} onSend={() => send()} inputRef={input} disabled={busy || Boolean(retryMessages)} busy={busy} shortcuts={shortcuts} webSearch={webSearch} onWebSearchChange={setWebSearch} />
           <p className="mt-3 text-center text-xs leading-5 text-muted-foreground">AI provides advice and drafts. Review before using. This chat lasts until you leave or refresh this page.</p>
         </div>
       </CardContent>

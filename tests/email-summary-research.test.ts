@@ -4,6 +4,7 @@ import { attachSummaryResearch, loadSummaryResearch } from "../lib/ai/email-summ
 import { attachSummaryProducts } from "../lib/ai/email-summary-products.ts";
 import { parseEmailSummary } from "../lib/ai/email-summary.ts";
 import type { CustomerResearch } from "../lib/ai/customer-research.ts";
+import { createAiFailureDiagnostic } from "../lib/ai/failure.ts";
 import { b2bProducts } from "../lib/data/b2b-products.ts";
 
 const research: CustomerResearch = { status: "complete", checkedAt: "2026-11-09T01:00:00Z", findings: "Verified business sells 3D printers.", queries: [],
@@ -26,7 +27,9 @@ test("disabled research and unknown companies never contact a provider", async (
 
 test("research errors preserve the conversation brief; unsafe sources are removed", async () => {
   const identity = { name: "Filament Shop", website: "https://filament-shop.com" };
-  assert.equal((await loadSummaryResearch({ allowed: true, identity, research: async () => { throw new Error("Timeout"); } })).status, "unavailable");
+  const failed = await loadSummaryResearch({ allowed: true, identity, research: async () => { throw new Error("Timeout"); } });
+  assert.equal(failed.status, "unavailable");
+  assert.equal(failed.diagnostic?.code, "timeout");
   const result = await loadSummaryResearch({ allowed: true, identity, research: async received => {
     assert.deepEqual(received, identity);
     return { ...research, sources: [...research.sources, { ...research.sources[0], id: "W2", url: "javascript:alert(1)" }] };
@@ -37,11 +40,15 @@ test("research errors preserve the conversation brief; unsafe sources are remove
 test("findings and inferred offers retain only actual research source IDs and server catalog products", () => {
   const product = b2bProducts.find(product => product.sku === "PETG-BASIC")!;
   const catalog = { status: "available" as const, products: [product] };
-  const result = parseEmailSummary(attachSummaryResearch(attachSummaryProducts(JSON.stringify(brief), catalog), research));
+  const diagnostic = createAiFailureDiagnostic("timeout", "b66bc611-ba37-4df3-baae-745c7f80ca96");
+  const warning = "Website reading could not finish.";
+  const result = parseEmailSummary(attachSummaryResearch(attachSummaryProducts(JSON.stringify(brief), catalog), { ...research, warning, diagnostic }));
   assert.deepEqual(result.companyFindings, [{ text: "Sells 3D printers.", sourceIds: ["W1"] }]);
   assert.equal(result.products?.[0].title, product.name);
   assert.equal(result.productRecommendations?.[0].basis, "opportunity");
   assert.equal(result.research?.sources[0].url, research.sources[0].url);
+  assert.equal(result.research?.warning, warning);
+  assert.deepEqual(result.research?.diagnostic, diagnostic);
   assert.deepEqual(result.keyPoints, brief.keyPoints);
 });
 

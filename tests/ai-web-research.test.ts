@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { researchWithGateway, researchQueries, GOOGLE_WEB_RESEARCH_MODEL, type ResearchGenerator } from "../lib/ai/google-web-research.ts";
 import { trackAiUsage } from "../lib/ai/chat-usage.ts";
+import { ProviderAiError } from "../lib/ai/failure-server.ts";
 
 function token(t: test.TestContext) {
   const before = process.env.AI_GATEWAY_API_KEY; process.env.AI_GATEWAY_API_KEY = "synthetic";
@@ -95,9 +96,12 @@ test("private redirect destinations are rejected and resolving a citation never 
 });
 test("page failures retain real search evidence with an explicit warning and no visited-page claim", async t => {
   token(t); let calls = 0;
-  const result = await researchWithGateway({ ...options, generate: async () => { if (++calls === 1) return discovery; throw new Error("private provider error"); } });
+  const billing = new ProviderAiError(new Response(null, { status: 402 }), { error: { code: "insufficient_funds", message: "private provider error" } });
+  const result = await researchWithGateway({ ...options, generate: async () => { if (++calls === 1) return discovery; throw billing; } });
   assert.equal(result.status, "complete"); assert.equal(result.sources.length, 2); assert.equal(result.visitedUrls?.length, 0);
   assert.match(result.warning!, /search evidence only/); assert.doesNotMatch(JSON.stringify(result), /private provider error/);
+  assert.equal(result.diagnostic?.code, "gateway_credits");
+  assert.match(result.diagnostic?.reference ?? "", /^[0-9a-f-]{36}$/);
 });
 test("only successful public page receipts count; model-written URLs do not enter the read list", async t => {
   token(t); let calls = 0;
@@ -120,6 +124,7 @@ test("query and page budgets are bounded, and cancellation stops before provider
   let calls = 0; const controller = new AbortController(); controller.abort();
   const result = await researchWithGateway({ ...options, signal: controller.signal, generate: async () => { calls++; return discovery; } });
   assert.equal(result.status, "unavailable"); assert.equal(calls, 0);
+  assert.equal(result.diagnostic, undefined);
 });
 test("native Gateway search and URL-reading usage retain model identity and token counts", async () => {
   const tracker = trackAiUsage(async () => Response.json({ usage: { inputTokens: { total: 123, cacheRead: 0 }, outputTokens: { total: 45 } } }));
@@ -146,9 +151,19 @@ test("supplied website is read when search is empty or fails, without retaining 
     assert.equal(result.status, "complete");
     assert.deepEqual(result.visitedUrls, ["https://3dnearyou.com/"]);
     assert.match(result.warning!, /Google Search did not verify/);
+    assert.equal(result.diagnostic?.code, failedSearch ? "timeout" : undefined);
     assert.doesNotMatch(result.findings, /Invented revenue/);
     assert.deepEqual(result.queries, []);
   }
+});
+
+test("a terminal Gateway refusal returns the research diagnostic without exposing the provider's raw response", async t => {
+  token(t);
+  const result = await researchWithGateway({ ...options, fetcher: async () => Response.json({ error: { type: "insufficient_funds", message: "private provider payload" } }, { status: 402 }) });
+  assert.equal(result.status, "unavailable");
+  assert.equal(result.diagnostic?.code, "gateway_credits");
+  assert.match(result.warning ?? "", /has not been verified/);
+  assert.doesNotMatch(JSON.stringify(result), /private provider payload/);
 });
 
 test("failed search and failed supplied website cannot claim a completed research report", async t => {

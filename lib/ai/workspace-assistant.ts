@@ -21,6 +21,7 @@ import { workflowAnalyticsAiInstruction } from "../flow-analytics-prompts.ts";
 export const workspaceAssistantSchema = z.object({
   language: aiLanguageSchema,
   webSearch: z.boolean().optional(),
+  answeringClarification: z.literal(true).optional(),
   history: historyReferenceSchema.optional(),
   mode: z.enum(["analyze", "work"]),
   approvalMode: z.enum(["ask", "auto"]).default("ask"),

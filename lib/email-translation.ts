@@ -22,8 +22,8 @@ async function fetchTranslation(fetcher: typeof fetch, url: URL, options: Reques
     let response: Response;
     try {
       response = await withProviderSlot(() => fetcher(url, { ...options, signal: AbortSignal.timeout(12_000) }));
-    } catch {
-      if (attempt >= 2) throw new Error("Could not connect to the translation service. Please retry translation shortly.");
+    } catch (cause) {
+      if (attempt >= 2) throw new Error("Could not connect to the translation service. Please retry translation shortly.", { cause: cause instanceof DOMException ? cause : new Error("Network error") });
       await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt));
       continue;
     }
@@ -132,16 +132,17 @@ export async function translateEnglishEmail(
       cache: "no-store",
     });
     if (!response.ok) {
-      throw new Error(response.status === 429
+      const error = new Error(response.status === 429
         ? "The translation service is busy. Please try again shortly."
         : "The translation service is temporarily unavailable. Please try again.");
+      throw Object.assign(error, { statusCode: response.status });
     }
     const result: unknown = await response.json().catch(() => null);
     const translatedText = libreTranslateUrl
       ? (result && typeof result === "object" && "translatedText" in result && typeof result.translatedText === "string" ? result.translatedText.trim() : undefined)
       : readGoogleTranslation(result);
     if (!translatedText) {
-      throw new Error("The translation service returned an invalid response. Please try again.");
+      throw new Error("The translation service returned an invalid response. Please try again.", { cause: new Error("Incomplete response") });
     }
     translations.push(translatedText);
   }

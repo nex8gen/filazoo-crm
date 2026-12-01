@@ -9,7 +9,7 @@ import { librarySearchTerms, libraryTermsInstruction, librarySelectionInstructio
 export async function searchLibraryWithAi(viewer: WorkspaceViewer, query: string, kind?: "file" | "template") {
   await requireAiFeature("email", "customers", "products", "billing", "knowledge", "emails");
   const token = await resolveGatewayTokenAsync(process.env);
-  if (!token) throw new Error("Configure an AI provider to search the library with AI.");
+  if (!token) throw new Error("AI assistance is not configured. Ask an administrator to connect an AI provider.");
   const signal = AbortSignal.timeout(55_000);
   const generate = (systemInstruction: string, prompt: string) => generateGatewayText({ token, task: "email", usageUserId: viewer.id, systemInstruction, prompt, maxOutputTokens: 1200, signal });
   const terms = librarySearchTerms.parse(parseLibraryJson(await generate(libraryTermsInstruction, query)));

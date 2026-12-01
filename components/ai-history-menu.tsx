@@ -3,7 +3,7 @@ import { NotificationToast } from "@/components/ui/notification-toast";
 
 import { useState } from "react";
 import { usePathname } from "next/navigation";
-import { Archive, ArchiveRestore, ArrowLeft, History, MoreHorizontal, Pin, PinOff, Pencil, RefreshCw, Search, Settings2, SquarePen, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, History, LoaderCircle, MoreHorizontal, Pin, PinOff, Pencil, RefreshCw, Search, Settings2, SquarePen, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -13,13 +13,14 @@ import { HistoryHttpError, requestHistoryJson } from "@/lib/ai/history-http";
 import { useAiHistoryList } from "@/components/use-ai-history-list";
 import type { HistoryListCache } from "@/lib/ai/history-list-cache";
 
-export function HistoryFailure({ message, signIn, disabled, onRetry, retryLabel = "Retry loading conversations" }: { message: string; signIn: boolean; disabled: boolean; onRetry: () => void; retryLabel?: string }) {
+export function HistoryFailure({ message, signIn, disabled, onRetry, inline = false }: { message: string; signIn: boolean; disabled: boolean; onRetry: () => void; inline?: boolean }) {
   const pathname = usePathname();
-  return <NotificationToast>
+  const content = <>
     <p>{message}</p>
     {signIn ? <><a className="underline" href={`/login?${new URLSearchParams({ next: pathname || "/" })}`} target="_blank" rel="noopener noreferrer" onClick={(event) => { event.currentTarget.href = `/login?${new URLSearchParams({ next: window.location.pathname + window.location.search + window.location.hash })}`; }}>Sign in in a new tab</a><p className="text-muted-foreground">Keep this tab open to preserve your edits. After signing in, return here and retry.</p></> : null}
-    <button type="button" className="underline disabled:opacity-50" disabled={disabled} onClick={onRetry}>{retryLabel}</button>
-  </NotificationToast>;
+    <button type="button" className="underline disabled:opacity-50" disabled={disabled} onClick={onRetry}>Retry loading conversations</button>
+  </>;
+  return inline ? <div role="status" className="space-y-1 px-2 text-xs text-muted-foreground">{content}</div> : <NotificationToast>{content}</NotificationToast>;
 }
 type AiHistoryMenuProps = {
   history: AiConversationController;
@@ -46,6 +47,8 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
   const { items, loading, unavailable } = list;
   const [mutationError, setMutationError] = useState<Error | null>(null);
   const error = mutationError ?? list.error;
+  const signIn = error instanceof HistoryHttpError && error.status === 401;
+  const inlineListError = !mutationError && !signIn && items.length > 0;
   const [editing, setEditing] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -63,7 +66,14 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
     setSearch("");
   }
 
+  function retryList() {
+    setOpen(true);
+    setMutationError(null);
+    list.refresh();
+  }
+
   async function change(item: Conversation, patch?: { title?: string; pinned?: boolean; archived?: boolean }) {
+    if (item.pending) return;
     setMutating(true); setMutationError(null);
     try {
       await requestHistoryJson(`/api/ai/history/${item.id}`, { method: patch ? "PATCH" : "DELETE", headers: { "Content-Type": "application/json" }, body: patch ? JSON.stringify(patch) : undefined });
@@ -100,8 +110,8 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
           <DropdownMenuTrigger disabled={mutationBlocked} render={<Button type="button" variant="ghost" size="icon-xs" aria-label="More conversation actions" title="More actions" />}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" positionerClassName="z-[80]" className="w-56">
             {history.conversation ? <>
-              <DropdownMenuItem disabled={blocked} onClick={() => void change(history.conversation!, { pinned: !history.conversation!.pinned })}>{history.conversation.pinned ? <PinOff /> : <Pin />}{history.conversation.pinned ? "Unpin conversation" : "Pin conversation"}</DropdownMenuItem>
-              <DropdownMenuItem disabled={blocked} onClick={() => void change(history.conversation!, { archived: !history.conversation!.archived })}>{history.conversation.archived ? <ArchiveRestore /> : <Archive />}{history.conversation.archived ? "Restore conversation" : "Archive conversation"}</DropdownMenuItem>
+              <DropdownMenuItem disabled={blocked || history.conversation.pending} onClick={() => void change(history.conversation!, { pinned: !history.conversation!.pinned })}>{history.conversation.pinned ? <PinOff /> : <Pin />}{history.conversation.pinned ? "Unpin conversation" : "Pin conversation"}</DropdownMenuItem>
+              <DropdownMenuItem disabled={blocked || history.conversation.pending} onClick={() => void change(history.conversation!, { archived: !history.conversation!.archived })}>{history.conversation.archived ? <ArchiveRestore /> : <Archive />}{history.conversation.archived ? "Restore conversation" : "Archive conversation"}</DropdownMenuItem>
             </> : null}
             <DropdownMenuItem onClick={() => { setArchived(true); setOpen(true); }}><Archive />Archived conversations</DropdownMenuItem>
             <DropdownMenuItem disabled={loading} onClick={() => { setOpen(true); setMutationError(null); list.refresh(); }}><RefreshCw />Refresh history</DropdownMenuItem>
@@ -113,7 +123,7 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
       </div>
     </header>}
     {!rail && history.error ? <><HistoryFailure message={history.error} signIn={history.errorStatus === 401} disabled={disabled || history.loading} onRetry={() => { onRetry?.(); history.retry(); setMutationError(null); list.refresh(); }} />{history.errorStatus !== 401 ? <button type="button" className="mt-1 text-xs underline" disabled={disabled} onClick={() => { history.newConversation(); onNew(); }}>Start a new conversation</button> : null}</> : null}
-    {error && !showHistory ? <HistoryFailure message={error.message} signIn={error instanceof HistoryHttpError && error.status === 401} disabled={disabled || loading} onRetry={() => { setOpen(true); setMutationError(null); list.refresh(); onRetry?.(); history.retry(); }} /> : null}
+    {error && !showHistory ? <HistoryFailure message={error.message} signIn={signIn} disabled={disabled || loading} onRetry={retryList} /> : null}
     {showHistory ? <section aria-label="Saved conversation history" className={rail ? "flex min-h-0 flex-1 flex-col" : "mt-3 max-h-[45dvh] space-y-3 overflow-y-auto pb-2"}>
       {rail ? <>
         <div id="workspace-ai-history-search" hidden={!searchOpen} className="relative mb-2 shrink-0 px-0.5">
@@ -132,7 +142,7 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
         </div>
       </div>}
       <div className={rail ? "min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pb-2" : "space-y-3"}>
-        {error ? <HistoryFailure message={error.message} signIn={error instanceof HistoryHttpError && error.status === 401} disabled={disabled || loading} onRetry={() => { setMutationError(null); list.refresh(); onRetry?.(); history.retry(); }} /> : null}
+        {error ? <HistoryFailure message={error.message} signIn={signIn} disabled={disabled || loading} onRetry={retryList} inline={inlineListError} /> : null}
         {unavailable ? <p className="text-xs text-muted-foreground">Some conversations are unavailable because their records or access have changed.</p> : null}
         {loading && !items.length ? <p role="status" className={rail ? "px-2 py-1 text-xs text-muted-foreground" : "text-xs text-muted-foreground"}>Loading conversations…</p> : !error && list.loaded && !items.length ? <p className={rail ? "px-2 py-1 text-xs text-muted-foreground" : "py-3 text-xs text-muted-foreground"}>{searching ? "No matching conversations." : archived ? "No archived conversations." : "Your saved conversations will appear here."}</p> : null}
         {groups.map(group => <div key={group.label}>
@@ -142,12 +152,12 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
             const current = history.conversation?.id === item.id;
             return <li key={item.id} className={rail ? `group/conversation rounded-md ${current ? "bg-ai-soft" : "hover:bg-foreground/5 focus-within:bg-foreground/5"}` : `rounded-lg border p-2 ${current ? "border-ai-accent/40 bg-ai-accent/5" : ""}`}>
               <div className={rail ? "flex min-h-8 items-center gap-0.5 ps-1 pe-0.5" : "flex items-center gap-2"}>
-                {editing === item.id ? <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={(e) => { e.preventDefault(); void change(item, { title }); }}><Input autoFocus className="min-w-0 flex-1" aria-label="Conversation title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} /><Button size="xs" type="submit" disabled={blocked || !title.trim()}>Save</Button><Button size="icon-xs" variant="ghost" type="button" aria-label="Cancel rename" onClick={() => setEditing(null)}><X /></Button></form> : <>
+                {editing === item.id && !item.pending ? <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={(e) => { e.preventDefault(); void change(item, { title }); }}><Input autoFocus className="min-w-0 flex-1" aria-label="Conversation title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} /><Button size="xs" type="submit" disabled={blocked || !title.trim()}>Save</Button><Button size="icon-xs" variant="ghost" type="button" aria-label="Cancel rename" onClick={() => setEditing(null)}><X /></Button></form> : <>
                   <button type="button" disabled={blocked} aria-current={current || undefined} title={`${item.title} · ${new Date(item.updated_at).toLocaleString(undefined, { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" })} · ${item.mode === "agent" ? "Agent" : "Chat"}${all ? ` · ${item.pathname}` : ""}`} onClick={() => { if (!rail) setOpen(false); onSelect?.(); void history.open(item.id); }} className={rail ? `flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 text-start text-[13px] disabled:opacity-50 ${current ? "font-medium text-ai-foreground" : "text-foreground"}` : "min-w-0 flex-1 rounded py-1 text-left focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"}>
                     {rail && item.pinned && group.label !== "Pinned" ? <Pin className="size-3 shrink-0 text-muted-foreground" aria-label="Pinned" /> : null}
                     <span data-no-translate className={rail ? "truncate" : "block truncate text-xs font-medium"}>{!rail && item.pinned ? "📌 " : ""}{item.title}</span>
                   </button>
-                  {rail ? <DropdownMenu>
+                  {item.pending ? <span role="status" className="pr-1"><LoaderCircle aria-hidden="true" className="size-3 text-ai-foreground motion-safe:animate-spin" /><span className="sr-only">Reply in progress</span></span> : rail ? <DropdownMenu>
                     <DropdownMenuTrigger disabled={mutationBlocked} render={<Button type="button" size="icon-xs" variant="ghost" className="shrink-0 text-muted-foreground transition-opacity group-hover/conversation:opacity-100 group-focus-within/conversation:opacity-100 data-popup-open:opacity-100 pointer-fine:opacity-0" aria-label={`Actions for ${item.title}`} title="Conversation actions" />}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" positionerClassName="z-[90]">
                       <DropdownMenuItem disabled={blocked} onClick={() => void change(item, { pinned: !item.pinned })}>{item.pinned ? <PinOff /> : <Pin />}{item.pinned ? "Unpin conversation" : "Pin conversation"}</DropdownMenuItem>
@@ -163,7 +173,7 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
                   </div>}
                 </>}
               </div>
-              {deleting === item.id ? <div className={rail ? "px-2 pb-2 text-xs" : "mt-2 text-xs"}><p>Delete this conversation and its messages? Pending proposals are cancelled. Completed CRM actions stay in the audit log.</p><div className="mt-2 flex flex-wrap gap-2"><Button type="button" size="xs" variant="destructive" disabled={mutationBlocked} onClick={() => void change(item)}>Delete permanently</Button><Button type="button" size="xs" variant="ghost" disabled={mutating} onClick={() => setDeleting(null)}>Cancel</Button></div></div> : null}
+              {deleting === item.id && !item.pending ? <div className={rail ? "px-2 pb-2 text-xs" : "mt-2 text-xs"}><p>Delete this conversation and its messages? Pending proposals are cancelled. Completed CRM actions stay in the audit log.</p><div className="mt-2 flex flex-wrap gap-2"><Button type="button" size="xs" variant="destructive" disabled={mutationBlocked} onClick={() => void change(item)}>Delete permanently</Button><Button type="button" size="xs" variant="ghost" disabled={mutating} onClick={() => setDeleting(null)}>Cancel</Button></div></div> : null}
             </li>;
           })}
           </ul>
@@ -171,7 +181,7 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
         {list.more ? <Button type="button" variant={rail ? "ghost" : "outline"} size={rail ? "xs" : "sm"} className={rail ? "px-2 text-muted-foreground" : undefined} disabled={loading} onClick={() => void list.loadMore()}>Load more conversations</Button> : null}
       </div>
     </section> : null}
-    {rail ? <p title="Pinned and archived conversations are also deleted after 7 days." className="shrink-0 border-t border-border/70 px-2 py-2 text-[11px] leading-4 text-muted-foreground">Chats are kept for 7 days.</p> : <AiHistoryThreadTools history={history} disabled={blocked} />}
+    {!rail ? <AiHistoryThreadTools history={history} disabled={blocked} /> : null}
   </div>;
 }
 

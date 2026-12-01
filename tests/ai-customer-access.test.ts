@@ -8,6 +8,7 @@ import * as access from "../lib/ai/customer-access.ts";
 import { defaultAiPolicy, aiReadResources } from "../lib/ai-policy.ts";
 import { crmReadSchema } from "../lib/ai/crm-tools.ts";
 import * as chatHistory from "../lib/ai/chat-history.ts";
+import * as conversationTitle from "../lib/ai/conversation-title.ts";
 import type { WorkspaceViewer } from "../lib/auth.ts";
 
 const require = createRequire(import.meta.url);
@@ -161,6 +162,7 @@ for (const role of ["operator", "bd_manager", "viewer"] as const) test(`${role} 
   const f = fixture(), actor = viewer(role);
   const server = load<typeof import("../lib/ai/chat-history-server.ts")>("../lib/ai/chat-history-server.ts", {
     "../supabase/admin": { createSupabaseAdmin: () => f.db }, "./customer-access.ts": access, "./chat-history": chatHistory,
+    "./conversation-title": conversationTitle,
     "../data/mailboxes": { getViewerMailboxes: async () => [] }, "../data/email-access": { getAssignedEmailContacts: async () => new Map() },
   });
   const original = await server.conversationAccessKey(actor);

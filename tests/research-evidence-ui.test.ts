@@ -7,13 +7,21 @@ import ts from "typescript";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CustomerResearch } from "../lib/ai/customer-research.ts";
 import * as citations from "../lib/ai/source-citations.ts";
+import * as failures from "../lib/ai/failure.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
 
 const require = createRequire(import.meta.url);
 function renderComponent(name: string, props: unknown) {
   const code = ts.transpileModule(readFileSync(new URL("../components/ui/customer-research.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exports = {} as Record<string, (props: unknown) => ReturnType<typeof import("react").createElement>>;
-  vm.runInNewContext(code, { exports, URL, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : ((name: string) => name === "@/components/language-provider" ? { useLanguage: () => ({ language: "en", t: (text: string) => text }) } : name === "@/lib/ai/source-citations" ? citations : require(name))(name) });
+  vm.runInNewContext(code, { exports, URL, require: (name: string) => {
+    if (name === "@/components/ui/notification-toast") return notificationToastModule;
+    if (name === "@/components/language-provider") return { useLanguage: () => ({ language: "en", t: (text: string) => text }) };
+    if (name === "@/lib/ai/source-citations") return citations;
+    if (name === "@/lib/ai/failure") return failures;
+    if (name === "@/components/ui/ai-failure") return { AiFailure: ({ diagnostic }: { diagnostic: failures.AiFailureDiagnostic }) => diagnostic.message };
+    return require(name);
+  } });
   return renderToStaticMarkup(exports[name](props));
 }
 const render = (research: Omit<CustomerResearch, "findings">) => renderComponent("CustomerResearchSources", { research });
@@ -28,6 +36,13 @@ test("saved legacy replies and partial research never invent page visits", () =>
   const html = render({ ...evidence, visitedUrls: undefined, warning: "Website reading could not finish." });
   assert.doesNotMatch(html, /Pages read/); assert.match(html, /Website reading could not finish/);
   assert.match(html, /role="status"/);
+});
+
+test("a diagnosed partial failure keeps its sources and research limitation visible", () => {
+  const html = render({ ...evidence, warning: "Website reading could not finish.", diagnostic: failures.createAiFailureDiagnostic("timeout") });
+  assert.match(html, /Website reading could not finish/);
+  assert.match(html, /AI took too long to respond/);
+  assert.match(html, /href="https:\/\/example.com\/about"/);
 });
 
 test("answers render numbered publisher-icon citations and a native expandable source list", () => {

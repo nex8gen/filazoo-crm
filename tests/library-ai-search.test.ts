@@ -4,6 +4,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { readFileSync } from "node:fs";
 import * as rules from "../lib/ai/library-search.ts";
+import * as failures from "../lib/ai/failure-server.ts";
+import { AiPolicyError } from "../lib/ai-policy.ts";
 
 const source = ts.transpileModule(readFileSync(new URL("../lib/data/library-ai-search.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const routeSource = ts.transpileModule(readFileSync(new URL("../app/api/documents/search/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -33,6 +35,8 @@ test("library AI route enforces session, request shape and origin before running
     "@/lib/auth": { getWorkspaceViewer: async () => signedIn ? { id: "viewer" } : null },
     "@/lib/workspace-context": { withWorkspaceViewer: async (_viewer: unknown, work: () => unknown) => work() },
     "@/lib/ai/library-search": rules,
+    "@/lib/ai/failure-server": failures,
+    "@/lib/ai-policy": { AiPolicyError },
     "@/lib/data/library-ai-search": { searchLibraryWithAi: async () => { calls++; return { documents: [], explanation: "No matches" }; } },
   };
   vm.runInNewContext(routeSource, { exports: api, require: (key: string) => dependencies[key], Response, URL });

@@ -8,6 +8,7 @@ import { buyerProfileSchema, legacyQualification, type BuyerProfile } from "../l
 import { generateBuyerProfile } from "../ai/lead-buyer-profile.ts";
 import { withPersonalProducts } from "./product-personalization.ts";
 import { createLeadAiCall, discoverLeads, leadDiscoveryPlan } from "../ai/lead-discovery.ts";
+import { aiFailure } from "../ai/failure-server.ts";
 import { requireAiFeature } from "./ai-settings.ts";
 import { isQualifiedLead, leadCompanyExclusions, type LeadCompanyIdentity, type LeadResearchSummary } from "../lead-discovery-policy.ts";
 import { leadDomain } from "../ai-leads.ts";
@@ -92,9 +93,8 @@ export async function prepareLeadProfile(viewer:WorkspaceViewer,value:unknown):P
       if(saved.error)throw databaseError(saved.error);
       return{...profile,id:claim.data.id};
     }catch(error) {
-      console.error("Buyer profile preparation failed", {name:error instanceof Error ? error.name : "Unknown",message:error instanceof Error ? error.message.slice(0,1200) : "Unknown error"});
       await db.from("ai_lead_buyer_profiles").update({status:"failed",error:"Buyer profile could not be prepared.",updated_at:now()}).eq("id",claim.data.id);
-      throw new LeadError(error instanceof Error&&error.name==="AiBudgetError" ? error.message : "Buyer profile could not be prepared. Add a clear product description and try again.",503);
+      throw error;
     }
   });
 }
@@ -205,8 +205,15 @@ export async function runLeadSearch(viewer: WorkspaceViewer, id: string) {
       const saved = await db.from("ai_lead_searches").update({status:"complete",phase:freshResults.length ? "Research complete" : "No new qualified matches found",results:freshResults,research_summary:finalSummary,updated_at:now()}).eq("id",id).eq("status","running");
       if (saved.error) throw databaseError(saved.error);
     } catch (error) {
-      const message = error instanceof Error && (error.name === "AiBudgetError" || error instanceof LeadError || /^(AI |This |Search |The company|The search|Public|Lead records)/.test(error.message)) ? error.message : "Research could not finish. Try fewer leads or a different location. No leads were automatically added.";
-      const failed = await db.from("ai_lead_searches").update({status:"failed",phase:error instanceof Error&&error.name==="AiBudgetError" ? "AI allowance blocked" : "Search stopped",error:message,updated_at:now()}).eq("id",id).eq("status","running");
+      const budgetError = error instanceof Error && error.name === "AiBudgetError";
+      let message: string;
+      if (error instanceof LeadError || (error instanceof Error && /^(This request (?:reached its AI call limit|exceeds its test budget)|Search returned no verifiable web sources)/.test(error.message))) {
+        message = error.message;
+      } else {
+        const failure = aiFailure(error, "AI lead research");
+        message = failure.diagnostic.reference ? `${failure.error} (${failure.diagnostic.reference})` : failure.error;
+      }
+      const failed = await db.from("ai_lead_searches").update({status:"failed",phase:budgetError ? "AI allowance blocked" : "Search stopped",error:message,updated_at:now()}).eq("id",id).eq("status","running");
       if (failed.error) console.error("Lead search failure could not be recorded",{code:failed.error.code});
     }
   });

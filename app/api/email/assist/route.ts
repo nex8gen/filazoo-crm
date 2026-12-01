@@ -3,6 +3,8 @@ import { requireAiFeature } from "@/lib/data/ai-settings";
 import { aiBehaviorInstruction, restrictedAiContext, AiPolicyError } from "@/lib/ai-policy";
 import { requireWorkspaceMember } from "@/lib/auth";
 import { generateGatewayText } from "@/lib/ai/gateway";
+import { aiFailure } from "@/lib/ai/failure-server";
+import type { AiFailureCode } from "@/lib/ai/failure";
 import {
   applyEmailSignature,
   buildEmailRewriteInstruction,
@@ -63,6 +65,12 @@ const requestSchema = z.object({
   })).max(12).optional(),
 });
 
+const featureNames = { summary: "Email analysis", rewrite: "Email rewrite", translate: "Email translation" } as const;
+function assistanceFailure(mode: keyof typeof featureNames, cause: unknown, code?: AiFailureCode) {
+  const { status, ...failure } = aiFailure(cause, featureNames[mode], { code });
+  return Response.json({ ok: false, ...failure }, { status, headers: { "Cache-Control": "private, no-store" } });
+}
+
 export async function POST(request: Request) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
 
@@ -76,7 +84,10 @@ export async function POST(request: Request) {
 
   let policy;
   try { policy = await requireAiFeature("email", "emails"); }
-  catch (error) { return Response.json({ ok: false, error: error instanceof Error ? error.message : "Unable to verify AI access." }, { status: error instanceof AiPolicyError ? 403 : 503 }); }
+  catch (error) {
+    if (error instanceof AiPolicyError) return Response.json({ ok: false, error: error.message }, { status: 403 });
+    return assistanceFailure(parsed.data.mode, error, "configuration");
+  }
   if (parsed.data.mode === "rewrite" && policy.actions.emailDrafts === "deny") return Response.json({ ok: false, error: "AI email drafting is blocked in Settings → AI access & behavior." }, { status: 403 });
   if (!policy.data.customers) parsed.data.customerProfile = undefined;
   if (!policy.data.billing && parsed.data.customerProfile) parsed.data.customerProfile.currency = undefined;
@@ -90,7 +101,7 @@ export async function POST(request: Request) {
         const segments = await translateEmailSegments(parsed.data.segments);
         return Response.json({ ok: true, segments, provider: getEmailTranslationProvider() }, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
-        return Response.json({ ok: false, error: error instanceof Error ? error.message : "Translation is temporarily unavailable." }, { status: error instanceof Error && error.name === "AiBudgetError" ? (error as Error & { status?: number }).status || 429 : 502 });
+        return assistanceFailure(mode, error);
       }
     }
     if (!looksLikeEnglish(text)) {
@@ -100,13 +111,13 @@ export async function POST(request: Request) {
       const output = await translateEnglishEmail(text);
       return Response.json({ ok: true, output, provider: getEmailTranslationProvider() }, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
-      return Response.json({ ok: false, error: error instanceof Error ? error.message : "Translation is temporarily unavailable." }, { status: error instanceof Error && error.name === "AiBudgetError" ? (error as Error & { status?: number }).status || 429 : 502 });
+      return assistanceFailure(mode, error);
     }
   }
 
   const gatewayToken = resolveGatewayToken(process.env);
   if (!gatewayToken) {
-    return Response.json({ ok: false, error: "AI assistance is not configured." }, { status: 503 });
+    return assistanceFailure(mode, undefined, "configuration");
   }
 
   const generateOutput = async (signal: AbortSignal) => {
@@ -140,7 +151,7 @@ export async function POST(request: Request) {
       currentFollowUpAt: parsed.data.currentFollowUpAt,
       productCatalog: catalog ? summaryProductContext(catalog) : undefined,
       requestedProducts: catalog?.status === "available" ? matchSummaryProducts(parsed.data, catalog.products) : undefined,
-      WEB_RESEARCH: research,
+      WEB_RESEARCH: research && { ...research, diagnostic: undefined, searchSuggestionsHtml: undefined },
     }) : buildEmailRewritePrompt({
       recipient,
       managerInput: text,
@@ -173,11 +184,12 @@ export async function POST(request: Request) {
         legacyKey: emailSummaryCacheKey(legacyInput, policy, viewer.role, process.env.AI_GATEWAY_EMAIL_MODEL?.trim()),
         update: (saved: string) => {
           const signal = AbortSignal.timeout(100_000);
+          const savedAnalysis = parseEmailSummary(saved);
           return updateEmailSummaryNextStep(saved, correction => generateGatewayText({
             usageUserId: viewer.id, task: "email", userText: text, complex: Boolean(correction), signal,
             token: gatewayToken!, model: process.env.AI_GATEWAY_EMAIL_MODEL?.trim(),
             systemInstruction: `${buildEmailNextStepInstruction(language)}\nCURRENT TIME: ${new Date().toISOString()}\nWORKSPACE TIMEZONE: Asia/Shanghai${aiBehaviorInstruction(policy, true)}`,
-            prompt: JSON.stringify({ savedAnalysis: parseEmailSummary(saved), conversationHistory,
+            prompt: JSON.stringify({ savedAnalysis: { ...savedAnalysis, research: savedAnalysis.research && { ...savedAnalysis.research, diagnostic: undefined } }, conversationHistory,
               latestMessage: { direction: parsed.data.messageDirection, subject: parsed.data.subject, body: text, timestamp: parsed.data.messageTimestamp },
               currentFollowUpAt: parsed.data.currentFollowUpAt, ...(correction ? { validationCorrection: correction } : {}),
             }),
@@ -198,6 +210,6 @@ export async function POST(request: Request) {
     return Response.json({ ok: true, output, provider: "vercel-ai-gateway" }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof EmailSummaryPendingError) return Response.json({ ok: false, pending: true }, { status: 202, headers: { "Cache-Control": "no-store", "Retry-After": "2" } });
-    return Response.json({ ok: false, error: error instanceof Error ? error.message : "AI assistance is temporarily unavailable." }, { status: error instanceof Error && error.name === "AiBudgetError" ? (error as Error & { status?: number }).status || 429 : 502 });
+    return assistanceFailure(mode, error, error instanceof z.ZodError || error instanceof SyntaxError ? "incomplete_output" : undefined);
   }
 }

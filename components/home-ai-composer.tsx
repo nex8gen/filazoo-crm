@@ -54,25 +54,24 @@ type HomeAiInputProps = {
   value: string; onChange: (value: string) => void; onSend: (value: string) => void;
   canSend: boolean; busy?: boolean; canStop?: boolean; onStop?: () => void; onOpen?: () => void;
   onPaste?: ClipboardEventHandler<HTMLTextAreaElement>; children?: ReactNode; tools?: ReactNode;
-  compact?: boolean; leadingTools?: ReactNode;
+  compact?: boolean; welcome?: boolean; leadingTools?: ReactNode;
+  inputLabel?: string; placeholder?: string; maxLength?: number; sendLabel?: string;
 };
 
-export function HomeAiInput({ id, inputRef, mode, onModeChange, value, onChange, onSend, canSend, busy = false, canStop = false, onStop, onOpen, onPaste, children, tools, compact = false, leadingTools }: HomeAiInputProps) {
+export function HomeAiInput({ id, inputRef, mode, onModeChange, value, onChange, onSend, canSend, busy = false, canStop = false, onStop, onOpen, onPaste, children, tools, compact = false, welcome = false, leadingTools, inputLabel = "Ask NewAI", placeholder, maxLength = 6000, sendLabel = "Send to NewAI" }: HomeAiInputProps) {
   const [promptsOpen, setPromptsOpen] = useState(false);
-  const input = <textarea ref={inputRef} id={id} aria-describedby={`${id}-hint`} value={value} disabled={busy} onPaste={onPaste} onChange={event => onChange(event.target.value)} onKeyDown={event => {
+  const input = <textarea key="draft" ref={inputRef} id={id} aria-describedby={`${id}-hint`} value={value} disabled={busy} onPaste={onPaste} onChange={event => onChange(event.target.value)} onKeyDown={event => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) onSend(value); }
-  }} maxLength={6000} rows={1} placeholder={mode === "chat" ? "Ask NewAI anything…" : "What would you like to get done?"} className={compact ? "home-composer-compact-input block max-h-[min(8rem,25dvh)] min-h-8 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-base leading-5 outline-none [field-sizing:content] placeholder:text-muted-foreground sm:text-sm" : "home-composer-input"} />;
-  const submit = <Button type={busy ? "button" : "submit"} onClick={busy && canStop ? onStop : undefined} size="icon" disabled={busy ? !canStop : !canSend} aria-label={busy ? canStop ? "Stop AI response" : "Agent action in progress" : "Send to NewAI"} title={busy ? "Stop AI response" : "Send to NewAI"} className="size-8 rounded-full">{busy ? <Square aria-hidden="true" className="size-3 fill-current" /> : <ArrowUp aria-hidden="true" className="size-4" />}</Button>;
-  const actions = tools ? <div className="home-composer-tools flex shrink-0 items-center gap-1">{tools}</div> : null;
+  }} maxLength={maxLength} rows={1} placeholder={placeholder ?? (mode === "chat" ? "Ask NewAI anything…" : "What would you like to get done?")} className={compact ? "home-composer-compact-input block max-h-[min(8rem,25dvh)] min-h-8 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-base leading-5 outline-none [field-sizing:content] placeholder:text-muted-foreground sm:text-sm" : "home-composer-input"} />;
+  const submit = <Button key="submit" type={busy ? "button" : "submit"} onClick={busy && canStop ? onStop : undefined} size="icon" disabled={busy ? !canStop : !canSend} aria-label={busy ? canStop ? "Stop AI response" : "Agent action in progress" : sendLabel} title={busy ? "Stop AI response" : sendLabel} className="home-composer-submit size-8 rounded-full">{busy ? <Square aria-hidden="true" className="size-3 fill-current" /> : <ArrowUp aria-hidden="true" className="size-4" />}</Button>;
+  const actions = tools ? <div key="tools" className="home-composer-tools flex shrink-0 items-center gap-1">{tools}</div> : null;
+  const leading = leadingTools ? <div key="leading" className="home-composer-leading home-composer-tools flex shrink-0 items-center">{leadingTools}</div> : null;
 
   return <form onSubmit={event => { event.preventDefault(); if (canSend) onSend(value); }} className={compact ? "home-composer-compact ai-composer mx-auto w-full max-w-[40rem] rounded-[1.5rem] border border-border bg-muted/65 p-1.5 transition-colors focus-within:border-ring/40" : "home-composer ai-composer"}>
-      <label htmlFor={id} className="sr-only">Ask NewAI</label>
+      <label htmlFor={id} className="sr-only">{inputLabel}</label>
       {children}
       {compact ? <div className="home-composer-compact-row flex min-w-0 items-end gap-1">
-        {leadingTools ? <div className="home-composer-tools flex shrink-0 items-center">{leadingTools}</div> : null}
-        {input}
-        {actions}
-        {submit}
+        {welcome ? [input, leading, actions, submit] : [leading, input, actions, submit]}
       </div> : <>
         {input}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">

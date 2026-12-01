@@ -1377,13 +1377,31 @@ end; $$;
 
 create function public.finish_ai_chat_turn(p_user_id uuid,p_conversation_id uuid,p_request_id uuid,p_user_message jsonb,p_response jsonb,p_summary text) returns void
 language plpgsql security invoker set search_path = public,pg_temp as $$
-declare c public.ai_conversations; action_id uuid;
+declare
+  c public.ai_conversations;
+  action_id uuid;
+  saved_title text;
+  proposed_title text;
 begin
   select * into c from public.ai_conversations where id=p_conversation_id and user_id=p_user_id for update;
   if not found then raise exception 'Conversation unavailable'; end if;
   if exists(select 1 from public.ai_chat_turns where request_id=p_request_id and conversation_id=c.id and status='completed') then return; end if;
   if c.active_request is distinct from p_request_id then raise exception 'Request does not own conversation'; end if;
   if jsonb_typeof(p_response->'output') <> 'string' then raise exception 'Missing assistant reply'; end if;
+
+  saved_title := c.title;
+  if c.version=0 and c.title='New conversation' then
+    proposed_title := btrim(p_response#>>'{history,title}');
+    if jsonb_typeof(p_response#>'{history,title}')='string' and char_length(proposed_title) between 1 and 120 then
+      saved_title := proposed_title;
+    else
+      saved_title := left(coalesce(nullif(btrim(p_user_message->>'content'),''),'Image conversation'),120);
+    end if;
+  end if;
+  if jsonb_typeof(p_response->'history')='object' then
+    p_response := jsonb_set(p_response, '{history,title}', to_jsonb(saved_title));
+  end if;
+
   for action_id in select (x->>'id')::uuid from jsonb_array_elements(coalesce(p_response->'actions','[]'::jsonb)) x loop
     update public.workspace_agent_actions set conversation_id=c.id where id=action_id and user_id=p_user_id and (conversation_id is null or conversation_id=c.id);
     if not found then raise exception 'Action does not belong to conversation owner'; end if;
@@ -1393,8 +1411,7 @@ begin
   insert into public.ai_chat_messages(conversation_id,turn,role,content,metadata)
     values(c.id,c.version+1,'assistant',p_response->>'output',p_response-'output'-'history');
   update public.ai_chat_turns set status='completed',response=p_response where request_id=p_request_id and conversation_id=c.id;
-  update public.ai_conversations set version=version+1,active_request=null,updated_at=now(),summary=left(p_summary,5000),
-    title=case when version=0 and title='New conversation' then left(coalesce(nullif(btrim(p_user_message->>'content'),''),'Image conversation'),120) else title end where id=c.id;
+  update public.ai_conversations set version=version+1,active_request=null,updated_at=now(),summary=left(p_summary,5000),title=saved_title where id=c.id;
 end; $$;
 
 create function public.fail_ai_chat_turn(p_user_id uuid,p_conversation_id uuid,p_request_id uuid) returns void

@@ -28,6 +28,8 @@ type AuthSnapshot = { viewer: AuthViewer; member: WorkspaceViewer | null; requir
 const workspaceRoles = new Set<string>(["admin", "operator", "bd_manager", "viewer"]);
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
+export class WorkspaceSessionUnavailableError extends Error {}
+
 function toViewer(user: { id: string; email?: string | null; user_metadata?: Record<string, unknown> | null }): AuthViewer {
   const metadata = user.user_metadata;
   // Company metadata is a naming preference, never an authorization claim.
@@ -59,7 +61,7 @@ const getAuthSnapshot = cache(async (): Promise<AuthSnapshot | null> => {
   // The SDK verifies signature and expiry using cached public signing keys.
   // Never trust decoded cookies, JWT user_metadata, or client-provided roles.
   const { data, error } = await supabase.auth.getClaims();
-  if (isTransientAuthError(error)) throw new Error("Unable to verify your workspace session. Please retry.", { cause: error });
+  if (isTransientAuthError(error)) throw new WorkspaceSessionUnavailableError("Unable to verify your workspace session. Please retry.", { cause: error });
   const claims = data?.claims;
   if (error || !claims || !uuid.test(claims.sub) || typeof claims.session_id !== "string" || !uuid.test(claims.session_id)) return null;
   const audience = Array.isArray(claims.aud) ? claims.aud[0] : claims.aud;
@@ -73,8 +75,12 @@ const getAuthSnapshot = cache(async (): Promise<AuthSnapshot | null> => {
     p_user_id: claims.sub, p_session_id: claims.session_id, p_workspace_id: selected.success ? selected.data : null,
   }).maybeSingle();
   if (result.error) {
-    // Never fall back to an older reader that cannot enforce two-step verification.
-    throw new Error(`Workspace session lookup failed: ${result.error.message}`);
+    const message = `Workspace session lookup failed: ${result.error.message}`;
+    // PostgREST reports network and body-read errors with status 0.
+    if (result.status === 0 || isTransientAuthError({ status: result.status })) {
+      throw new WorkspaceSessionUnavailableError(message, { cause: result.error });
+    }
+    throw new Error(message);
   }
   const row = result.data as SessionRow | null;
   if (!row || row.id !== claims.sub) return null;

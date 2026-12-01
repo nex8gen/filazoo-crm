@@ -1,5 +1,6 @@
 import { publicResearchUrl, type CustomerResearch, type ResearchIdentity } from "./customer-research.ts";
 import { parseEmailSummary, type EmailSummary } from "./email-summary.ts";
+import { aiFailure } from "./failure-server.ts";
 
 export type SummaryResearch = Omit<CustomerResearch, "status"> & {
   status: NonNullable<EmailSummary["research"]>["status"];
@@ -20,9 +21,9 @@ export async function loadSummaryResearch({ allowed, identity, research }: {
   try {
     const result = await research(identity);
     return { ...result, sources: result.sources.filter(source => publicResearchUrl(source.url)) };
-  } catch {
+  } catch (error) {
     // Research failures must not prevent summarizing the conversation.
-    return { ...empty, status: "unavailable" };
+    return { ...empty, status: "unavailable", diagnostic: aiFailure(error, "email-summary-research").diagnostic };
   }
 }
 
@@ -50,6 +51,6 @@ export function attachSummaryResearch(output: string, research: SummaryResearch)
     productSkus: summary.productSkus?.filter(sku => !rejected.has(sku)),
     products: summary.products?.filter(product => !rejected.has(product.sku)),
     productMatchStatus: summary.productMatchStatus === "matched" && !summary.products?.some(product => !rejected.has(product.sku)) ? "no_match" : summary.productMatchStatus,
-    research: { status: research.status, checkedAt: research.checkedAt, sources: sources.map(({ id, label, url }) => ({ id, label, url })) },
+    research: { status: research.status, checkedAt: research.checkedAt, sources: sources.map(({ id, label, url }) => ({ id, label, url })), warning: research.warning, diagnostic: research.diagnostic },
   });
 }

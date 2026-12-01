@@ -7,7 +7,7 @@ export const aiFeatures = {
   email: ["Email assistance", "Rewrite, summarize, translate, and prepare replies."],
   automation: ["AI automations", "Background AI replies and AI preparation of follow-up tasks."],
   webSearch: ["Web research", "Send customer identity and research questions to the research provider."],
-  images: ["Image inputs", "Send user-attached images to the AI provider."],
+  images: ["AI images", "Generate images from prompts and send attached images to the AI provider."],
   pageContext: ["Visible page context", "Include visible page text and unsaved workflow edits. Automatically withheld when any data access is off."],
 } as const;
 export const aiDataAccess = {
@@ -33,7 +33,7 @@ export const aiActionAccess = {
   sending: ["Send customer messages", "Send email, invoice PDFs, Messenger replies, or requests for customer information."],
   flows: ["Manage workflows", "Create, update, activate, or pause workflows and conversation auto-replies."],
   administration: ["Change workspace settings & access", "Change profiles, preferences, members, mailboxes, invoice defaults, or payment methods."],
-  exports: ["Export & download", "Export customer lists or download saved invoice and catalog documents."],
+  exports: ["Export & download", "Download AI reply files, export customer lists, or download saved invoice and catalog documents."],
   destructive: ["Delete records & financial actions", "Delete records, issue or void invoices, and record payments. Existing mandatory reviews still apply."],
 } as const;
 export type AiFeature = keyof typeof aiFeatures;

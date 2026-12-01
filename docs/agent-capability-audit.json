@@ -391,10 +391,22 @@
       "explanation": "Agent/history infrastructure, inbound integration, customer-only identity or background worker; not an employee feature to invoke arbitrarily."
     },
     {
+      "surface": "app/api/ai/history/[id]/cancel/route.ts#POST",
+      "mode": "internal",
+      "tools": [],
+      "explanation": "The Stop control checks ownership and workspace access before releasing an exact saved AI request. Completion and cancellation share a database lock. The endpoint cannot execute agent proposals."
+    },
+    {
       "surface": "app/api/ai/history/route.ts#POST",
       "mode": "internal",
       "tools": [],
       "explanation": "Agent/history infrastructure, inbound integration, customer-only identity or background worker; not an employee feature to invoke arbitrarily."
+    },
+    {
+      "surface": "app/api/ai/image/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Use Create image in the composer to submit a prompt and review the result. The server checks workspace AI access and reserves credits before requesting an image. Generation starts only from the image dialog."
     },
     {
       "surface": "app/api/ai/leads/profile/route.ts#POST",
@@ -1186,6 +1198,12 @@
         "update_profile"
       ],
       "explanation": "Typed proposals use the same validated business service; role/policy and review still apply."
+    },
+    {
+      "surface": "app/settings/ai-availability-actions.ts#checkAiAvailability",
+      "mode": "read",
+      "tools": [],
+      "explanation": "Workspace administrators can check AI settings, Gateway credits and request admission from /settings/ai. The action authenticates the administrator and uses read-only Gateway endpoints. It does not generate content or change settings."
     },
     {
       "surface": "app/settings/ai-settings-actions.ts#updateAiSettings",

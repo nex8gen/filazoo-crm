@@ -8,13 +8,15 @@ export class HistoryHttpError extends Error {
 /** Retry reads once, or an explicitly confirmed failure before any work began.
  * Never replay an unknown save, rename, deletion or AI execution outcome. */
 export async function requestHistoryJson(url: string, init?: RequestInit, fetcher: typeof fetch = fetch) {
-  const usage = url.split("?")[0] === "/api/ai/usage";
+  const path = url.split("?")[0];
+  const usage = path === "/api/ai/usage";
   const unavailable = usage ? "AI usage is temporarily unavailable. Retry loading it." : "Saved conversations are temporarily unavailable. Retry loading them.";
   const timedOut = usage ? "AI usage took too long to respond. Retry loading it." : "History took too long to respond. Retry loading it or start a new conversation.";
   const read = !init?.method || init.method.toUpperCase() === "GET";
-  // Bound the whole operation, including its one read retry. A stalled network
-  // must not leave the composer or history controls disabled indefinitely.
-  const deadline = AbortSignal.timeout(15_000);
+  const historyRead = read && (path === "/api/ai/history" || path.startsWith("/api/ai/history/"));
+  // A fresh workspace-session check can use a 32s server-side retry budget
+  // before the route can read history. Allow time for that read too.
+  const deadline = AbortSignal.timeout(historyRead ? 35_000 : 15_000);
   const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
   for (let attempt = 0; ; attempt++) {
     init?.signal?.throwIfAborted();

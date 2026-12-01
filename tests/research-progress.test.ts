@@ -1,10 +1,60 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readResearchResponse, researchStreamType, withResearchProgress, type ResearchProgress, type AssistantActivity } from "../lib/ai/research-progress.ts";
+import { backgroundTurnRequestHeader, readResearchResponse, ResearchResponseError, researchStreamType, withResearchProgress, type ResearchProgress, type AssistantActivity } from "../lib/ai/research-progress.ts";
 
 const source = { id: "W1", label: "Official site", url: "https://3dnearyou.com/", recordedAt: "2026-11-06T08:00:00Z" };
 const progress: ResearchProgress = { phase: "reading", sources: [source], queries: ['"3D Near You"'], visitedUrls: [] };
 const req = () => new Request("https://crm.test/api/ai/assistant", { headers: { Accept: researchStreamType } });
+
+test("an accepted saved turn finishes after the browser cancels its progress stream", async () => {
+  const connection = new AbortController();
+  const request = new Request(req(), { signal: connection.signal, headers: { Accept: researchStreamType, [backgroundTurnRequestHeader]: "1" } });
+  const finish = Promise.withResolvers<void>();
+  let saved = false;
+  let waiting: (() => Promise<void>) | undefined;
+  const response = await withResearchProgress(request, async (_report, _track, _activity, accept) => {
+    assert.equal(accept(), true);
+    await finish.promise;
+    saved = true;
+    return Response.json({ output: "Saved while disconnected" });
+  }, job => { waiting = job; });
+  assert.ok(waiting);
+  const after = waiting();
+  const reader = response.body!.getReader();
+  const { value } = await reader.read();
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(value)), { type: "accepted" });
+  connection.abort();
+  await reader.cancel();
+  assert.equal(saved, false);
+  finish.resolve();
+  await after;
+  assert.equal(saved, true);
+});
+
+test("the accepted callback is delivered with progress while an opted-in client stays connected", async () => {
+  const request = new Request(req(), { headers: { Accept: researchStreamType, [backgroundTurnRequestHeader]: "1" } });
+  const response = await withResearchProgress(request, async (report, _track, _activity, accept) => {
+    assert.equal(accept(), true);
+    report(progress);
+    return Response.json({ output: "Saved" });
+  }, () => {});
+  const updates: Array<string | ResearchProgress> = [];
+  assert.deepEqual(await readResearchResponse(response, value => updates.push(value), undefined, () => updates.push("accepted")), { output: "Saved" });
+  assert.deepEqual(updates, ["accepted", progress]);
+});
+
+test("an old client or a closed connection cannot register a background turn", async () => {
+  const connection = new AbortController();
+  connection.abort();
+  const requests = [req(), new Request(req(), { signal: connection.signal, headers: { Accept: researchStreamType, [backgroundTurnRequestHeader]: "1" } })];
+  for (const request of requests) {
+    const response = await withResearchProgress(request, async (_report, _track, _activity, accept) => {
+      assert.equal(accept(), false);
+      return Response.json({ output: "Old request" });
+    }, () => assert.fail("The background request was not accepted"));
+    assert.deepEqual(await response.json(), { output: "Old request" });
+  }
+});
 
 test("source progress reaches the client before final answer generation completes", async () => {
   let finish: () => void = () => {};
@@ -34,8 +84,15 @@ test("authentication errors and old JSON clients retain their original HTTP stat
 });
 
 test("stream errors and unfinished answers cannot masquerade as successful replies", async () => {
-  const response = await withResearchProgress(req(), async report => { report(progress); return Response.json({ error: "Provider unavailable" }, { status: 502 }); });
-  await assert.rejects(readResearchResponse(response, () => {}), /Provider unavailable/);
+  const body = { error: "Provider unavailable", diagnostic: { code: "provider_unavailable", reference: "ref-123" } };
+  const response = await withResearchProgress(req(), async report => { report(progress); return Response.json(body, { status: 502 }); });
+  await assert.rejects(readResearchResponse(response, () => {}), error => {
+    assert.ok(error instanceof ResearchResponseError);
+    assert.equal(error.message, "Provider unavailable");
+    assert.equal(error.status, 502);
+    assert.deepEqual(error.body, body);
+    return true;
+  });
   const truncated = new Response(JSON.stringify({ type: "progress", progress }) + "\n", { headers: { "Content-Type": researchStreamType } });
   await assert.rejects(readResearchResponse(truncated, () => {}), /before the answer was complete/);
 });

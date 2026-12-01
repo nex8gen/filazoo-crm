@@ -1,4 +1,6 @@
 import { getWorkspaceViewer } from "@/lib/auth";
+import { aiFailureResponse } from "@/lib/ai/failure-server";
+import { AiPolicyError } from "@/lib/ai-policy";
 import { LeadError, prepareLeadProfile } from "@/lib/data/ai-leads";
 
 export const maxDuration = 60;
@@ -10,10 +12,13 @@ export async function POST(request: Request) {
   try {
     const raw = await request.text();
     if (raw.length > 10000) throw new LeadError("Product description is too long.");
-    const body = JSON.parse(raw);
+    let body: unknown;
+    try { body = JSON.parse(raw); }
+    catch { return Response.json({ error: "Choose valid product information." }, { status: 400, headers }); }
     return Response.json({ profile: await prepareLeadProfile(viewer, body) }, { headers });
   } catch (error) {
-    if (error instanceof SyntaxError) return Response.json({ error: "Choose valid product information." }, { status: 400, headers });
-    return Response.json({ error: error instanceof LeadError ? error.message : "Buyer targeting could not be prepared. Check workspace AI access and try again." }, { status: error instanceof LeadError ? error.status : 503, headers });
+    if (error instanceof LeadError) return Response.json({ error: error.message }, { status: error.status, headers });
+    if (error instanceof AiPolicyError) return Response.json({ error: error.message }, { status: 403, headers });
+    return aiFailureResponse(error, "AI buyer profile", { status: 503, headers });
   }
 }

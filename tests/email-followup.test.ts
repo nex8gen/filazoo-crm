@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import * as failures from "../lib/ai/failure-server.ts";
 import { z } from "zod";
 import * as followups from "../lib/email-followup.ts";
 import type { InboxEmailItem } from "../lib/email-inbox.ts";
@@ -69,7 +70,7 @@ function route(previewError?: Error) {
   let role = "admin";
   const calls: string[] = [];
   const dependencies: Record<string, unknown> = {
-    zod: { z }, "@/lib/email-followup": followups,
+    zod: { z }, "@/lib/email-followup": followups, "@/lib/ai/failure-server": failures,
     "@/lib/data/email-followup-status": { readFollowupStatus: async () => { calls.push("read"); return null; }, listFollowupActions: async () => { calls.push("list"); return []; } },
     "@/lib/auth": { getWorkspaceViewer: async () => { if (role === "unavailable") throw new Error("Workspace lookup timeout"); return role === "signed-out" ? null : { id, role }; } },
     "@/lib/workspace-context": { withWorkspaceViewer: (_viewer: unknown, work: () => unknown) => work() },
@@ -98,6 +99,18 @@ test("failed follow-up previews report the error without saving or sending", asy
   assert.equal(response.status, 409);
   const result = await response.json();
   assert.match(result.error, /Load the complete conversation/);
+  assert.deepEqual(app.calls, ["preview"]);
+});
+test("a Gateway budget rejection includes a shareable diagnostic and keeps the follow-up unscheduled", async () => {
+  const rejection = new Response(null, { status: 402 });
+  const providerError = new failures.ProviderAiError(rejection, { error: { code: "quota_for_entity_exceeded", message: "private provider details" } });
+  const app = route(providerError);
+  const response = await app.post({ action: "preview", mailboxId: "box", messageId: "<parent@example.com>" });
+  const result = await response.json();
+  assert.equal(response.status, 409);
+  assert.equal(result.diagnostic.code, "gateway_budget");
+  assert.match(result.diagnostic.reference, /^[0-9a-f-]{36}$/);
+  assert.doesNotMatch(JSON.stringify(result), /private provider details/);
   assert.deepEqual(app.calls, ["preview"]);
 });
 test("mailbox filter metadata is read-only and requires a mailbox identity", async () => {

@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { marketingAssetInputSchema, newMarketingAsset } from "../lib/marketing-assets.ts";
+import * as failures from "../lib/ai/failure-server.ts";
 
 function load(options: { anonymous?: boolean; viewer?: boolean; deny?: boolean; productsAllowed?: boolean; fail?: boolean; starter?: boolean } = {}) {
   let generated = 0, catalogReads = 0;
@@ -23,6 +24,7 @@ function load(options: { anonymous?: boolean; viewer?: boolean; deny?: boolean; 
     "@/lib/ai/provider-credentials": { resolveGatewayTokenAsync: async () => "server-only-token" },
     "@/lib/ai/budget-server": { budgetedAiFetch: () => fetch },
     "@/lib/ai/gateway": { generateGatewayText: async (input: { prompt: string }) => { generated++; prompt = input.prompt; if (options.fail) throw new Error("Private provider credentials"); return "Subject: Partner offer\nRequest a quote."; } },
+    "@/lib/ai/failure-server": failures,
     "@/lib/supabase/admin": { createSupabaseAdmin: () => ({ from: () => { catalogReads++; return { select: () => ({ in: () => ({ eq: async () => ({ data: [{ sku: "PLA", name: "Verified catalog product", material: "PLA" }], error: null }) }) }) }; } }) },
     "@/lib/workspace-context": { withWorkspaceViewer: async (viewer: { workspaceId: string }, work: () => Promise<Response>) => { assert.equal(viewer.workspaceId, "trusted-workspace"); return work(); } },
   };

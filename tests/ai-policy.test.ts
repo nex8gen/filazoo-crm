@@ -31,8 +31,10 @@ function load<T>(file: string, dependencies: Record<string, unknown>, extra = {}
     if (name === "@/lib/ai/provider-credentials") return credentials;
     if (name === "@/lib/workspace-context") return policyTestDependency(name);
     if (name === "@/lib/ai/research-progress") return policyTestDependency(name);
+    if (name === "@/lib/ai/failure-server") return policyTestDependency(name);
     if (name === "@/lib/ai/sales-review") return policyTestDependency(name);
     if (name === "@/lib/ai/record-presentation") return policyTestDependency(name);
+    if (name === "@/lib/ai/reply-files" || name === "@/lib/ai/response-presentation") return policyTestDependency(name);
     if (name === "@/lib/workspace-session-response") return policyTestDependency(name);
     if (name in dependencies) return dependencies[name];
     if (name.replace(/\.ts$/, "") in dependencies) return dependencies[name.replace(/\.ts$/, "")];
@@ -135,6 +137,7 @@ function assistantFixture(policy: rules.AiPolicy, modelAnswer = "Answer") {
   const calls: string[] = [];
   let sessionCalls = 0;
   const route = load<Post>("../app/api/ai/assistant/route.ts", {
+    "next/server": { after: () => assert.fail("An unsaved turn cannot start background work") },
     "@/lib/ai/research-request": researchRequest,
     "@/lib/ai/request-context": requestContext,
     "@/lib/data/ai-settings": gates(policy), "@/lib/ai-policy": rules,

@@ -22,19 +22,20 @@ for (const turnOff of [false, true]) test(`Analytics composer sends explicit com
       if (!(index in slots)) slots[index] = initial && typeof initial === "object" && "pathname" in initial ? { pathname: "/analytics", context: {} } : initial;
       return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
-    useMemo: (read: () => unknown) => read(), useEffect: () => {}, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
+    useMemo: (read: () => unknown) => read(), useEffect: () => {}, useLayoutEffect: (callback: () => void) => callback(), useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
   };
   function Toggle() {}
   const ui = new Proxy({}, { get: () => () => null });
   let sent: Record<string, unknown> | undefined, finish: () => void = () => {};
   const completed = new Promise<void>(resolve => { finish = resolve; });
-  const controller = { scope: history.conversationScope({ mode: "chat", pathname: "/analytics", pageContext: {} }), conversation: null, loading: false, ensure: async () => undefined, accept: () => finish() };
+  const controller = { scope: history.conversationScope({ mode: "chat", pathname: "/analytics", pageContext: {} }), conversation: null, loading: false, ensure: async () => undefined, accept: () => finish(), finish() {} };
   const dependencies: Record<string, unknown> = {
     "@/lib/home-prompts": { homePrompts },
     react, "next/navigation": { usePathname: () => "/analytics", useRouter: () => ({}) }, "motion/react": { motion: ui },
     "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
     "@/components/use-ai-conversation": { useAiConversation: () => controller },
     "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => ({ images: [], files: [], setFiles() {}, processing: false, clear: () => {} }) },
+    "@/components/ui/ai-image-generation": { useAiImageGeneration: () => ({ busy: false }) },
     "@/components/ui/customer-research": { WebSearchOption: Toggle, CustomerResearchSources: () => null },
     "@/lib/ai/chat-history": history, "@/lib/ai/research-request": researchRequest,
     "@/lib/ai/research-progress": researchProgress,

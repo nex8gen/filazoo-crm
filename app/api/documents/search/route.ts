@@ -2,6 +2,8 @@ import { getWorkspaceViewer } from "@/lib/auth";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 import { librarySearchInput } from "@/lib/ai/library-search";
 import { searchLibraryWithAi } from "@/lib/data/library-ai-search";
+import { aiFailureResponse } from "@/lib/ai/failure-server";
+import { AiPolicyError } from "@/lib/ai-policy";
 
 export const maxDuration = 90;
 export async function POST(request: Request) {
@@ -15,5 +17,8 @@ export async function POST(request: Request) {
   const input = librarySearchInput.safeParse(await request.json().catch(() => null));
   if (!input.success) return Response.json({ error: "Describe the files or templates you need." }, { status: 400, headers });
   try { return Response.json(await withWorkspaceViewer(viewer, () => searchLibraryWithAi(viewer, input.data.query, input.data.kind)), { headers }); }
-  catch (cause) { return Response.json({ error: cause instanceof Error ? cause.message : "Unable to search the library. Please retry." }, { status: 409, headers }); }
+  catch (cause) {
+    if (cause instanceof AiPolicyError) return Response.json({ error: cause.message }, { status: 409, headers });
+    return aiFailureResponse(cause, "Library search", { status: 409, headers });
+  }
 }

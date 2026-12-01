@@ -9,12 +9,31 @@ export type ResearchProgress = {
 
 export type AssistantActivity = { id: string; label: string; detail?: string; status: "active" | "complete" | "failed"; durationMs?: number };
 export type TrackActivity = <T>(label: string, run: () => Promise<T>, detail?: string) => Promise<T>;
-type ResearchEvent = { type: "progress"; progress: ResearchProgress } | { type: "activity"; activity: AssistantActivity[] } | { type: "result"; status: number; data: unknown };
+export type AcceptBackgroundTurn = () => boolean;
+type ResearchEvent = { type: "accepted" } | { type: "progress"; progress: ResearchProgress } | { type: "activity"; activity: AssistantActivity[] } | { type: "result"; status: number; data: unknown };
 export const researchStreamType = "application/x-ndjson";
+export const backgroundTurnRequestHeader = "X-AI-Background-Turn";
+
+export class ResearchResponseError extends Error {
+  readonly status: number;
+  readonly body: unknown;
+
+  constructor(status: number, body: unknown) {
+    const error = body && typeof body === "object" && "error" in body ? body.error : undefined;
+    super(typeof error === "string" && error ? error : "Unable to complete research. Please retry.");
+    this.name = "ResearchResponseError";
+    this.status = status;
+    this.body = body;
+  }
+}
 
 /** Opt-in progress streaming; ordinary callers and early HTTP errors keep JSON. */
-export async function withResearchProgress(request: Request, run: (report: (progress: ResearchProgress) => void, track: TrackActivity, activity: readonly AssistantActivity[]) => Promise<Response>): Promise<Response> {
-  if (!request.headers.get("accept")?.includes(researchStreamType)) return run(() => {}, (_label, work) => work(), []);
+export async function withResearchProgress(
+  request: Request,
+  run: (report: (progress: ResearchProgress) => void, track: TrackActivity, activity: readonly AssistantActivity[], acceptBackground: AcceptBackgroundTurn) => Promise<Response>,
+  after?: (work: () => Promise<void>) => void,
+): Promise<Response> {
+  if (!request.headers.get("accept")?.includes(researchStreamType)) return run(() => {}, (_label, work) => work(), [], () => false);
   let controller: ReadableStreamDefaultController<Uint8Array>;
   let closed = false, started = false;
   const encoder = new TextEncoder();
@@ -61,7 +80,18 @@ export async function withResearchProgress(request: Request, run: (report: (prog
     update();
     emit({ type: "progress", progress });
   };
-  void run(report, track, activity).then(async result => {
+  const lifetime = after && request.headers.get(backgroundTurnRequestHeader) === "1" ? Promise.withResolvers<void>() : undefined;
+  let accepted = false;
+  const acceptBackground = () => {
+    if (!lifetime || !after || request.signal.aborted) return false;
+    if (accepted) return true;
+    // Pin the already running promise until completion, even if the stream is cancelled.
+    after(() => lifetime.promise);
+    accepted = true;
+    emit({ type: "accepted" });
+    return true;
+  };
+  void run(report, track, activity, acceptBackground).then(async result => {
     for (const step of activity) if (step.status === "active") step.status = result.ok ? "complete" : "failed";
     if (activity.length) update();
     if (!started) resolveResponse(result);
@@ -70,12 +100,12 @@ export async function withResearchProgress(request: Request, run: (report: (prog
   }).catch(error => {
     if (!started) rejectResponse(error);
     else if (!closed) { closed = true; controller.error(new Error("The research connection ended. Please retry.")); }
-  });
+  }).finally(() => { lifetime?.resolve(); });
   return response;
 }
 
 /** Decode real source updates while retaining compatibility with saved JSON replies. */
-export async function readResearchResponse<T>(response: Response, onProgress: (progress: ResearchProgress) => void, onActivity?: (activity: AssistantActivity[]) => void): Promise<T> {
+export async function readResearchResponse<T>(response: Response, onProgress: (progress: ResearchProgress) => void, onActivity?: (activity: AssistantActivity[]) => void, onAccepted?: () => void): Promise<T> {
   if (!response.headers.get("content-type")?.includes(researchStreamType)) return response.json() as Promise<T>;
   if (!response.body) throw new Error("The research connection ended. Please retry.");
   const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -83,10 +113,11 @@ export async function readResearchResponse<T>(response: Response, onProgress: (p
   const consume = (line: string) => {
     if (!line.trim()) return;
     const event = JSON.parse(line) as ResearchEvent;
+    if (event.type === "accepted") onAccepted?.();
     if (event.type === "progress") onProgress(event.progress);
     if (event.type === "activity") onActivity?.(event.activity);
     if (event.type === "result") {
-      if (event.status >= 400) throw new Error((event.data as { error?: string })?.error || "Unable to complete research. Please retry.");
+      if (event.status >= 400) throw new ResearchResponseError(event.status, event.data);
       result = event.data as T; completed = true;
     }
   };

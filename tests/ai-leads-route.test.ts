@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import * as failures from "../lib/ai/failure-server.ts";
+import { AiPolicyError } from "../lib/ai-policy.ts";
 
 function load(options:{unauthorized?:boolean;denied?:boolean;failure?:boolean;created?:boolean;profile?:boolean}={}){
   const calls:string[]=[],jobs:Array<()=>Promise<void>>=[];
   class LeadError extends Error { status:number;constructor(message:string,status=400){super(message);this.status=status;} }
   const service=async(name:string)=>{calls.push(name);if(options.denied)throw new LeadError("Your role cannot write",403);if(options.failure)throw new Error("Private database credentials");};
   const deps:Record<string,unknown>={
+    "@/lib/ai/failure-server": failures,
+    "@/lib/ai-policy": { AiPolicyError },
     "next/server":{after:(job:()=>Promise<void>)=>jobs.push(job)},
     "next/cache":{revalidatePath:(path:string)=>calls.push(path)},
     "@/lib/auth":{getWorkspaceViewer:async()=>options.unauthorized?null:{id:"real-user",workspaceId:"real-workspace",role:"operator"}},

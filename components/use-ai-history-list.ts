@@ -11,6 +11,7 @@ export function useAiHistoryList(input: HistoryListQuery, enabled: boolean, supp
   const query = useMemo(() => ({ scope, all, page, search, archived }), [scope, all, page, search, archived]);
   const read = useCallback(() => cache.read(query), [cache, query]);
   const snapshot = useSyncExternalStore(useCallback(listener => cache.subscribe(query, listener), [cache, query]), read, read);
+  const pending = snapshot.items.some(item => item.pending);
   useEffect(() => { if (conversation) cache.remember(conversation); }, [cache, conversation]);
   useEffect(() => {
     if (!enabled) return;
@@ -19,9 +20,9 @@ export function useAiHistoryList(input: HistoryListQuery, enabled: boolean, supp
   }, [cache, query, enabled, search]);
   useEffect(() => {
     if (!enabled) return;
-    const timer = setInterval(() => { void cache.load(query, true); }, 60_000);
+    const timer = setInterval(() => { void cache.load(query, pending); }, pending ? 5_000 : 60_000);
     return () => clearInterval(timer);
-  }, [cache, query, enabled]);
+  }, [cache, query, enabled, pending]);
   useEffect(() => () => own.dispose(), [own]);
   return { ...snapshot, refresh: () => { void cache.load(query, true); }, loadMore: () => cache.load(query, false, true), change: cache.change };
 }

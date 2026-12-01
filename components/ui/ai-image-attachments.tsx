@@ -4,13 +4,14 @@ import { NotificationToast } from "@/components/ui/notification-toast";
 
 import { useId, useRef, useState, type ClipboardEvent } from "react";
 import dynamic from "next/dynamic";
-import { FileText, FolderOpen, Paperclip, X } from "lucide-react";
+import { AppWindow, FileText, Folder, FolderOpen, Globe, ImagePlus, Paperclip, Plus, X } from "lucide-react";
 import { MAX_CHAT_ATTACHMENTS, chatImageLimitError, type ChatImage, type ChatFile } from "@/lib/ai/image-input";
 import { prepareChatAttachments } from "@/lib/ai/image-input-client";
 import { readChatLibraryFiles, type ChatLibraryFile } from "@/lib/ai/file-input-library-client";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
-const AiLibraryPicker = dynamic(() => import("@/components/ui/ai-library-picker"));
+const AiLibraryPickerPanel = dynamic(() => import("@/components/ui/ai-library-picker").then(module => module.AiLibraryPickerPanel));
+const AiBrowserTabPanel = dynamic(() => import("@/components/ui/ai-browser-tab-attachment").then(module => module.AiBrowserTabPanel));
 
 export function useAiImageAttachments() {
   const [images, setImages] = useState<ChatImage[]>([]);
@@ -69,22 +70,84 @@ export function useAiImageAttachments() {
 }
 
 export type AiImageAttachments = ReturnType<typeof useAiImageAttachments>;
+export type AiAttachmentTool = "library" | "browser-tab";
 
-export function AiImagePicker({ attachments, disabled = false }: { attachments: AiImageAttachments; disabled?: boolean }) {
+export function AiAttachmentToolPanel({ tool, attachments, onClose }: { tool: AiAttachmentTool; attachments: AiImageAttachments; onClose: () => void }) {
+  const remaining = MAX_CHAT_ATTACHMENTS - attachments.images.length - attachments.files.length;
+  return <div className="mt-2 rounded-2xl border border-border bg-card p-3">
+    {tool === "library" ? <AiLibraryPickerPanel remaining={remaining} onClose={onClose} onAdd={attachments.addLibrary} /> : <AiBrowserTabPanel onClose={onClose} onAdd={attachments.add} />}
+  </div>;
+}
+
+export function AiImageModeChip({ onRemove, disabled = false, descriptionTooLong = false, hasAttachments = false }: { onRemove: () => void; disabled?: boolean; descriptionTooLong?: boolean; hasAttachments?: boolean }) {
+  return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-1 text-xs text-muted-foreground">
+    <button type="button" onClick={onRemove} disabled={disabled} aria-label="Remove image mode" className="inline-flex min-h-7 items-center gap-1.5 rounded-full bg-ai-soft px-2.5 font-medium text-ai-foreground hover:bg-ai-accent/15 disabled:opacity-50">
+      <ImagePlus aria-hidden="true" className="size-3.5" /><span data-no-translate>@image</span><X aria-hidden="true" className="size-3" />
+    </button>
+    <span>Uses workspace AI credits.</span>
+    {descriptionTooLong ? <span className="basis-full text-destructive">Image descriptions can be up to 1,000 characters.</span> : null}
+    {hasAttachments ? <span className="basis-full">Image generation uses your prompt. Attachments stay in your draft.</span> : null}
+  </div>;
+}
+
+type AiImagePickerProps = {
+  attachments: AiImageAttachments;
+  disabled?: boolean;
+  menuAnchor?: () => HTMLElement | null;
+  webSearch?: { enabled: boolean; onChange: (enabled: boolean) => void };
+  onOpenAttachmentTool?: (tool: AiAttachmentTool) => void;
+  onCreateImage: () => void;
+  onOpenProjects?: () => void;
+};
+
+function AttachmentToolLabel({ label, description }: { label: string; description?: string }) {
+  return <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+    <span>{label}</span>
+    {description ? <span aria-hidden="true" className="text-xs text-muted-foreground">{description}</span> : null}
+  </span>;
+}
+
+export function AiImagePicker({ attachments, disabled = false, menuAnchor, webSearch, onOpenAttachmentTool, onCreateImage, onOpenProjects }: AiImagePickerProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const [libraryOpen, setLibraryOpen] = useState(false);
   const remaining = MAX_CHAT_ATTACHMENTS - attachments.images.length - attachments.files.length;
+  const canAttach = !disabled && !attachments.processing && remaining > 0;
+  const TriggerIcon = menuAnchor ? Plus : Paperclip;
+  const composerAnchor = onOpenAttachmentTool ? menuAnchor : undefined;
+  const itemClassName = "min-h-10 gap-3";
+  const iconClassName = composerAnchor ? "text-ai-foreground" : "text-muted-foreground";
+
   return <>
-    <input ref={input} id={id} type="file" multiple disabled={disabled || attachments.processing} className="hidden" tabIndex={-1} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void attachments.add(files); }} />
+    <input ref={input} id={id} type="file" multiple disabled={!canAttach} className="hidden" tabIndex={-1} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void attachments.add(files); }} />
     <DropdownMenu>
-      <DropdownMenuTrigger disabled={disabled || attachments.processing || remaining <= 0} aria-label="Attach files and images" title="Add files" className="ai-composer-action inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"><Paperclip aria-hidden="true" className="size-3.5 shrink-0" /><span className="ai-composer-action-label">{attachments.processing ? "Reading files…" : "Add files"}</span></DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" sideOffset={10} positionerClassName="z-[70]" className="w-[min(25rem,calc(100vw-2rem))] rounded-2xl p-2 shadow-lg">
-        <DropdownMenuItem onClick={() => input.current?.click()} className="min-h-10 gap-3"><Paperclip className="text-muted-foreground" /><span>Add photos &amp; files</span><span className="truncate text-xs text-muted-foreground">Upload from computer</span></DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setLibraryOpen(true)} className="min-h-10 gap-3"><FolderOpen className="text-muted-foreground" /><span>Add from library</span><span className="truncate text-xs text-muted-foreground">Browse and search your files</span></DropdownMenuItem>
+      <DropdownMenuTrigger disabled={disabled} aria-label="Add files and tools" title="Add files and tools" className="ai-composer-action inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"><TriggerIcon aria-hidden="true" className="size-4 shrink-0" /><span className="ai-composer-action-label">{attachments.processing ? "Reading files…" : "Add files"}</span></DropdownMenuTrigger>
+      <DropdownMenuContent anchor={composerAnchor} side={composerAnchor ? "bottom" : "top"} align="start" sideOffset={composerAnchor ? 6 : 10} positionerClassName="z-[70]" className={`rounded-2xl p-2 shadow-lg${composerAnchor ? " workspace-ai-tools-menu" : ""}`}>
+        <DropdownMenuItem label="Add photos & files" disabled={!canAttach} onClick={() => input.current?.click()} className={itemClassName}>
+          <Paperclip aria-hidden="true" className={iconClassName} />
+          <AttachmentToolLabel label="Add photos & files" description={composerAnchor ? "Upload from computer" : undefined} />
+        </DropdownMenuItem>
+        {onOpenAttachmentTool ? <DropdownMenuItem label="Add from library" disabled={!canAttach} onClick={() => onOpenAttachmentTool("library")} className={itemClassName}>
+          <FolderOpen aria-hidden="true" className={iconClassName} />
+          <AttachmentToolLabel label="Add from library" description={composerAnchor ? "Browse your workspace library" : undefined} />
+        </DropdownMenuItem> : null}
+        <DropdownMenuItem label="Create image" onClick={onCreateImage} className={itemClassName}>
+          <ImagePlus aria-hidden="true" className={iconClassName} />
+          <AttachmentToolLabel label="Create image" description={composerAnchor ? "Generate an image from a prompt" : undefined} />
+        </DropdownMenuItem>
+        {onOpenAttachmentTool ? <DropdownMenuItem label="Add browser tabs" disabled={!canAttach} onClick={() => onOpenAttachmentTool("browser-tab")} className={itemClassName}>
+          <AppWindow aria-hidden="true" className={iconClassName} />
+          <AttachmentToolLabel label="Add browser tabs" description={composerAnchor ? "Attach a snapshot of an open tab" : undefined} />
+        </DropdownMenuItem> : null}
+        {webSearch ? <DropdownMenuCheckboxItem label="Web search" checked={webSearch.enabled} onCheckedChange={webSearch.onChange} title="Search Google and visit company websites for customer research" className={itemClassName}>
+          <Globe aria-hidden="true" className={iconClassName} />
+          <AttachmentToolLabel label="Web search" description={composerAnchor ? "Research companies online" : undefined} />
+        </DropdownMenuCheckboxItem> : null}
+        {onOpenProjects ? <DropdownMenuItem label="Work in a project" onClick={onOpenProjects} className={itemClassName}>
+          <Folder aria-hidden="true" className={iconClassName} />
+          <AttachmentToolLabel label="Work in a project" description={composerAnchor ? "Keep related chats together" : undefined} />
+        </DropdownMenuItem> : null}
       </DropdownMenuContent>
     </DropdownMenu>
-    {libraryOpen ? <AiLibraryPicker remaining={remaining} onClose={() => setLibraryOpen(false)} onAdd={attachments.addLibrary} /> : null}
   </>;
 }
 

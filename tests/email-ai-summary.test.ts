@@ -8,6 +8,8 @@ import { JSDOM } from "jsdom";
 import ts from "typescript";
 import type { EmailSummary } from "../lib/ai/email-summary.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
+import * as failures from "../lib/ai/failure.ts";
+import { ResearchResponseError } from "../lib/ai/research-progress.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "https://crm.test" });
 for (const key of ["window", "document", "navigator", "HTMLElement", "Event", "MouseEvent"] as const) {
@@ -28,6 +30,9 @@ async function mount(autoAnalyze: boolean, ready = true, failFirst = false) {
     if (name === "@/components/language-provider") return { useLanguage: () => ({ language: "en" }) };
     if (name === "@/components/ai-icon") return { AiIcon: () => null };
     if (name === "@/components/ui/notification-toast") return notificationToastModule;
+    if (name === "@/components/ui/ai-failure") return { AiFailure: () => null };
+    if (name === "@/lib/ai/failure") return failures;
+    if (name === "@/lib/ai/research-progress") return { ResearchResponseError };
     if (name === "@/lib/email-summary-client") return { requestEmailSummary: async (body: string) => {
       requests.push(body);
       if (failFirst && requests.length === 1) throw new Error("Temporary failure");

@@ -29,7 +29,7 @@ test("sidebar history stays enabled across close and reopen while drafts remain 
       slots[index] ??= initial && typeof initial === "object" && "pathname" in initial ? { pathname: "/email", context: {} } : initial;
       return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
-    useMemo: (read: () => unknown) => read(), useEffect: () => {}, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
+    useMemo: (read: () => unknown) => read(), useEffect: () => {}, useLayoutEffect: (callback: () => unknown) => callback(), useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
   };
   function Composer() {}
   const ui = new Proxy({}, { get: () => () => null });
@@ -50,13 +50,14 @@ test("sidebar history stays enabled across close and reopen while drafts remain 
     "@/components/use-ai-conversation": { useAiConversation: (input: { mode: string }, callback: typeof restore, enabled: boolean, _browseAll: boolean, autoResume: boolean) => { assert.equal(autoResume, false, "messages must not load until a history title is selected"); if (input.mode === "chat") restore = callback; preparedModes.push(input.mode); enabledValues.push(enabled); return controller; } },
     "@/components/ui/ai-mascot-input": { AiMascotInput: Composer },
     "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => ({ images: [], files: [], setFiles() {}, processing: false, clear: () => { clears++; } }) },
+    "@/components/ui/ai-image-generation": { useAiImageGeneration: () => ({ busy: false }) },
     "@/lib/ai/chat-history": history, "@/lib/ai/assistant-intent": intent, "@/lib/ai/research-request": researchRequest,
     "@/lib/ai/agent-progress": { pageWorkArea: () => "email" },
   };
   const code = ts.transpileModule(readFileSync(new URL("../components/workspace-ai-assistant.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exports: Record<string, (props: unknown) => unknown> = {};
   vm.runInNewContext(code, { exports, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : ((name: string) => name === "react/jsx-runtime" ? require(name) : dependencies[name] ?? ui)(name) });
-  type Element = { type?: unknown; props?: { children?: unknown; busy?: boolean; loadingHistory?: boolean; value?: string; onChange?: (value: string) => void; onSend?: () => void } };
+  type Element = { type?: unknown; props?: { children?: unknown; busy?: boolean; canSend?: boolean; value?: string; onChange?: (value: string) => void; onSend?: () => void } };
   function findComposer(value: unknown): Element | undefined {
     if (!value || typeof value !== "object") return;
     if (Array.isArray(value)) return value.map(findComposer).find(Boolean);
@@ -68,13 +69,13 @@ test("sidebar history stays enabled across close and reopen while drafts remain 
   assert.deepEqual(preparedModes, ["chat", "agent"], "both modes prepare before the sidebar is opened");
   const composer = findComposer(render())!;
   assert.equal(composer.props!.busy, false, "history loading must not simulate a working agent or disable typing");
-  assert.equal(composer.props!.loadingHistory, true, "sending still waits for saved history");
+  assert.equal(composer.props!.canSend, false, "sending still waits for saved history");
   composer.props!.onChange!("My draft while history loads");
   findComposer(render())!.props!.onSend!();
   render(false);
   assert.equal(findComposer(render())!.props!.value, "My draft while history loads");
   assert.ok(enabledValues.every(Boolean), "closing the sidebar must not disable and restart history");
-  const detail = { messages: [], actionResults: {} };
+  const detail = { conversation: { id: "saved-thread" }, messages: [], actionResults: {} };
   restore(detail, false, true);
   assert.equal(findComposer(render())!.props!.value, "My draft while history loads");
   assert.equal(clears, 0, "automatic history restore must preserve attachments too");
@@ -103,7 +104,7 @@ for (const savedMode of ["agent", "customer"] as const) test(`Home continues sav
       slots[index] ??= initial && typeof initial === "object" && "pathname" in initial ? { pathname: "/", context: {} } : initial;
       return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
-    useMemo: (read: () => unknown) => read(), useEffect: () => {}, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
+    useMemo: (read: () => unknown) => read(), useEffect: () => {}, useLayoutEffect: (callback: () => unknown) => callback(), useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
   };
   function Composer() {}
   function HistoryMenu() {}
@@ -133,7 +134,7 @@ for (const savedMode of ["agent", "customer"] as const) test(`Home continues sav
       return true;
     },
     ensure: async () => ({ conversationId, requestId: "e5555555-5555-4555-8555-555555555555", version: 3 }),
-    accept: () => finish(),
+    accept: () => finish(), finish() {},
   };
   const dependencies: Record<string, unknown> = {
     ...sessionDependencies,
@@ -148,6 +149,7 @@ for (const savedMode of ["agent", "customer"] as const) test(`Home continues sav
     "@/components/ui/ai-mascot-input": { AiMascotInput: Composer },
     "@/components/home-ai-composer": { HomeAiInput: Composer },
     "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => ({ images: [], files: [], setFiles() {}, processing: false, clear: () => {} }) },
+    "@/components/ui/ai-image-generation": { useAiImageGeneration: () => ({ busy: false }) },
     "@/lib/ai/chat-history": history, "@/lib/ai/research-request": researchRequest, "@/lib/ai/research-progress": researchProgress,
     "@/lib/ai/image-input": { chatImageLimitError: () => null },
     "@/lib/ai/agent-progress": { requestedWorkProgress: () => undefined, pageWorkArea: () => "email" },
@@ -188,23 +190,29 @@ for (const savedMode of ["agent", "customer"] as const) test(`Home continues sav
 
   const restored = render();
   assert.equal(findToggle(restored, "Conversation history")?.props?.["aria-expanded"], false);
-  const filesProps = findFileList(restored)?.props as Parameters<typeof fileComponents.AiConversationFiles>[0];
-  assert.deepEqual(Array.from(filesProps.files, file => file.name), ["quote.pdf", "pricing.csv"], "restored files include earlier pages without duplicates");
-  findToggle(restored, "Conversation files")!.props!.onClick!();
-  assert.equal(findToggle(render(), "Conversation files")?.props?.["aria-expanded"], true);
-  const quoteButton = find(fileComponents.AiConversationFiles(filesProps), element => element.type === "button" && Boolean(find(element.props?.children, child => child.props?.title === "quote.pdf")));
-  assert.ok(quoteButton);
-  quoteButton.props!.onClick!();
-  await new Promise(resolve => setImmediate(resolve));
-  const jumped = render();
-  assert.equal(findToggle(jumped, "Conversation files")?.props?.["aria-expanded"], false);
-  assert.ok(find(jumped, element => element.props?.["data-ai-file-message"] === "older-message"), "file selection loads the message that attached it");
+  if (savedMode === "agent") {
+    const filesProps = findFileList(restored)?.props as Parameters<typeof fileComponents.AiConversationFiles>[0];
+    assert.deepEqual(Array.from(filesProps.files, file => file.name), ["quote.pdf", "pricing.csv"], "restored Agent files include earlier pages without duplicates");
+    findToggle(restored, "Conversation files")!.props!.onClick!();
+    assert.equal(findToggle(render(), "Conversation files")?.props?.["aria-expanded"], true);
+    const quoteButton = find(fileComponents.AiConversationFiles(filesProps), element => element.type === "button" && Boolean(find(element.props?.children, child => child.props?.title === "quote.pdf")));
+    assert.ok(quoteButton);
+    quoteButton.props!.onClick!();
+    await new Promise(resolve => setImmediate(resolve));
+    const jumped = render();
+    assert.equal(findToggle(jumped, "Conversation files")?.props?.["aria-expanded"], false);
+    assert.ok(find(jumped, element => element.props?.["data-ai-file-message"] === "older-message"), "file selection loads the message that attached it");
+  } else {
+    assert.equal(findFileList(restored), undefined, "Chat keeps attachments out of the side panel");
+    assert.equal(findToggle(restored, "Conversation files"), undefined);
+    assert.match(JSON.stringify(restored), /Attached:.*pricing\.csv/, "Chat still shows the saved attachment beside its message");
+  }
   openingId = "another-conversation";
   assert.equal(findFileList(render()), undefined, "files from the old conversation are hidden while another loads");
   openingId = undefined;
 
   const composer = findComposer(render());
-  assert.ok(composer, "restored Agent mode selects the agent composer");
+  assert.equal(composer?.props?.mode, savedMode === "agent" ? "agent" : "chat");
   composer.props!.onChange!("Continue the saved analysis");
   findComposer(render())!.props!.onSend!();
   await completed;
@@ -239,19 +247,19 @@ for (const kind of ["invoice", "customer", "blocked customer"] as const) test(`C
         if (initial && typeof initial === "object" && "pathname" in initial) slots[index] = { pathname, context: {} };
         else if (initial && typeof initial === "object" && Object.keys(initial).length === 0 && !initializedChat) {
           initializedChat = true;
-          slots[index] = { [`${pathname}::chat`]: [{ id: "user", role: "user", content: text, images }, { id: "reply", role: "assistant", content: "Switch to Agent to continue this request.", agentHandoffBlocked: blocked }] };
+          slots[index] = { [`draft:${pathname}::chat:0`]: [{ id: "user", role: "user", content: text, images }, { id: "reply", role: "assistant", content: "Switch to Agent to continue this request.", agentHandoffBlocked: blocked }] };
         } else if (initial === "ask" && customer) {
           slots[index] = "auto";
         } else slots[index] = initial;
       }
       return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
-    useMemo: (read: () => unknown) => read(), useEffect: (callback: () => unknown) => { effects.push(callback); }, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
+    useMemo: (read: () => unknown) => read(), useEffect: (callback: () => unknown) => { effects.push(callback); }, useLayoutEffect: (callback: () => unknown) => { effects.unshift(callback); }, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
   };
   function Composer() {}
   const ui = new Proxy({}, { get: () => () => null });
   const reference = { conversationId: "fresh-agent-thread", requestId: "new-request", version: 0 };
-  const controller = { scope: history.conversationScope({ mode: "agent", pathname, pageContext: {} }), conversation: null, loading: false, newConversation: (target: unknown) => { freshScope = target; }, ensure: async () => reference, accept() {} };
+  const controller = { scope: history.conversationScope({ mode: "agent", pathname, pageContext: {} }), conversation: null, loading: false, newConversation: (target: unknown) => { freshScope = target; }, ensure: async () => reference, accept() {}, finish() {} };
   const chatController = { ...controller, scope: history.conversationScope({ mode: "chat", pathname, pageContext: {} }), newConversation: () => { throw new Error("The handoff must reset the Agent controller, not the Chat controller"); } };
   const dependencies: Record<string, unknown> = {
     "@/lib/home-prompts": { homePrompts },
@@ -263,6 +271,7 @@ for (const kind of ["invoice", "customer", "blocked customer"] as const) test(`C
     "@/components/ui/ai-mascot-input": { AiMascotInput: Composer },
     "@/components/ai-conversation-files": fileComponents,
     "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => ({ images: attached, files: [], setFiles() {}, processing: false, setImages: (value: unknown) => { attached = value; }, clear() { attached = []; } }) },
+    "@/components/ui/ai-image-generation": { useAiImageGeneration: () => ({ busy: false }) },
     "@/lib/ai/chat-history": history, "@/lib/ai/assistant-intent": intent, "@/lib/ai/research-request": researchRequest,
     "@/lib/ai/research-progress": researchProgress,
     "@/lib/ai/agent-progress": { pageWorkArea: () => "email", requestedWorkProgress: () => undefined },

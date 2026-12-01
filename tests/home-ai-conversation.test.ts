@@ -11,6 +11,9 @@ import * as researchProgress from "../lib/ai/research-progress.ts";
 import * as responsePresentation from "../lib/ai/response-presentation.ts";
 import * as sessionRecovery from "../lib/ai/session-recovery-fetch.ts";
 import * as sessionResponse from "../lib/workspace-session-response.ts";
+import * as failures from "../lib/ai/failure.ts";
+import { MAX_CHAT_ATTACHMENTS } from "../lib/ai/image-input.ts";
+import { MAX_IMAGE_PROMPT_LENGTH } from "../lib/ai/image-generation.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
 
 const require = createRequire(import.meta.url);
@@ -23,9 +26,12 @@ function findMatching(value: unknown, match: (element: Element) => boolean): Ele
 }
 const find = (value: unknown, type: unknown) => findMatching(value, element => element.type === type);
 
-for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect"] as const) {
+for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect", "parallel", "image"] as const) {
+  const parallel = outcome === "parallel";
+  const image = outcome === "image";
+  if ((parallel || image) && (surface !== "home" || mode !== "chat")) continue;
   const fail = outcome === "failure";
-  test(`${surface} ${mode} sends once after context is ready and ${fail ? "preserves a failed prompt" : outcome === "reconnect" ? "recovers a temporary session interruption" : "keeps the reply on the page"}`, async () => {
+  test(image ? "Home keeps shortcuts in Agent and sends image descriptions from Chat" : parallel ? "two saved chats finish independently across history switches and a closed NewAI view" : `${surface} ${mode} sends once after context is ready and ${fail ? "preserves a failed prompt" : outcome === "reconnect" ? "recovers a temporary session interruption" : "keeps the reply on the page"}`, async () => {
     const originalPathname = surface === "home" ? "/" : "/workflow/analytics";
     let pathname = originalPathname;
     const slots: unknown[] = [];
@@ -38,7 +44,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
         if (!(index in slots)) slots[index] = initial;
         return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
       },
-      useMemo: (read: () => unknown) => read(), useEffect: (callback: () => unknown) => { effects.push(callback); },
+      useMemo: (read: () => unknown) => read(), useEffect: (callback: () => unknown) => { effects.push(callback); }, useLayoutEffect: (callback: () => unknown) => { effects.unshift(callback); },
       useEffectEvent: (callback: unknown) => callback, useId: () => "home-conversation",
     };
     function Composer() {}
@@ -47,24 +53,49 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     function StreamingText() {}
     function ThinkingState() {}
     function HistoryMenu() {}
+    function Failure() {}
+    function ImagePicker() {}
+    function ImageModeChip() {}
+    function AttachmentPanel() {}
+    function ProjectPicker() {}
     const ui = new Proxy({}, { get: () => () => null });
     const requests: Record<string, unknown>[] = [];
+    const imagePrompts: string[] = [];
+    const running: Array<{ signal: AbortSignal; complete: (reply: string) => void }> = [];
     let creates = 0;
     let sessionInterruptions = 0;
+    let selected: history.Conversation | null = null;
+    const saved = new Map<string, history.HistoryDetail>();
+    let restore: (detail: history.HistoryDetail) => void = () => {};
     const controller = {
-      scope: history.conversationScope({ pathname: originalPathname, mode }), conversation: null,
+      scope: history.conversationScope({ pathname: originalPathname, mode }),
+      get conversation() { return selected; },
       get loading() { return !ready; },
-      ensure: async () => { creates++; return { conversationId: "home-history", requestId: "home-request", version: 0 }; },
-      accept() {},
+      ensure: async (requestId: string, options?: { onConversation?: (conversation: history.Conversation) => void }) => {
+        creates++;
+        if (!parallel) return { conversationId: "home-history", requestId: "home-request", version: 0 };
+        const conversation: history.Conversation = { id: `conversation-${creates}`, pathname: "/", mode: "chat", version: 0, title: "New conversation", summary: "", pinned: false, archived: false, updated_at: new Date().toISOString(), pending: true };
+        options?.onConversation?.(conversation);
+        selected = conversation;
+        saved.set(conversation.id, { conversation, actionResults: {}, messages: [], hasMore: false });
+        return { conversationId: conversation.id, requestId, version: 0 };
+      },
+      accept(result?: { conversationId: string }) {
+        if (result && selected?.id === result.conversationId) selected = saved.get(result.conversationId)!.conversation;
+      },
+      finish() {},
+      newConversation() { selected = null; },
+      open(id: string) { const detail = saved.get(id)!; selected = detail.conversation; restore(detail); },
     };
     const dependencies: Record<string, unknown> = {
       "@/lib/home-prompts": { homePrompts },
       react, "next/navigation": { usePathname: () => pathname, useRouter: () => ({}) }, "motion/react": { motion: ui },
       "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
-      "@/components/use-ai-conversation": { useAiConversation: (_input: unknown, _restore: unknown, _enabled: boolean, all: boolean, resume: boolean, page: boolean) => {
+      "@/components/use-ai-conversation": { useAiConversation: (input: history.ConversationInput, onRestore: typeof restore, _enabled: boolean, all: boolean, resume: boolean, page: boolean) => {
         assert.equal(all, pathname === "/" && currentPresentation === "page", "only Home's full-page AI combines all history");
         assert.equal(page, true);
         assert.equal(resume, false);
+        if (input.mode === "chat") restore = onRestore;
         return controller;
       } },
       "@/components/home-ai-composer": { HomeAiInput: Composer },
@@ -73,25 +104,46 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       "@/components/ai-history-menu": { AiHistoryMenu: HistoryMenu },
       "@/components/ai-conversation-files": { conversationFiles: () => [] },
       "@/components/ui/ai-agent-response": { StreamingText, ThinkingState },
-      "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => ({ images: [], files: [], setFiles() {}, processing: false, clear() {}, setImages() {} }) },
+      "@/components/ui/ai-failure": { AiFailure: Failure },
+      "@/components/ui/ai-image-generation": { useAiImageGeneration: () => ({ busy: false, generate: async (prompt: string) => { imagePrompts.push(prompt); return true; } }) },
+      "@/components/ui/ai-image-attachments": { AiImagePicker: ImagePicker, AiImageModeChip: ImageModeChip, AiAttachmentToolPanel: AttachmentPanel, useAiImageAttachments: () => ({ images: [], files: [], setFiles() {}, processing: false, clear() {}, setImages() {} }) },
+      "@/components/ui/ai-project-picker": { AiProjectPicker: ProjectPicker },
       "@/lib/ai/chat-history": history, "@/lib/ai/research-request": researchRequest, "@/lib/ai/research-progress": researchProgress,
       "@/lib/ai/response-presentation": responsePresentation,
+      "@/lib/ai/failure": failures,
       "@/lib/ai/session-recovery-fetch": { ...sessionRecovery, fetchWithSessionRecovery: (url: string, init: RequestInit, options: Parameters<typeof sessionRecovery.fetchWithSessionRecovery>[2]) => sessionRecovery.fetchWithSessionRecovery(url, init, { ...options, wait: async () => {} }) }, "@/lib/workspace-session-response": sessionResponse,
       "@/lib/ai/page-context": { readAssistantPageContext: () => ({}), assistantRecordScope: () => "" },
-      "@/lib/ai/image-input": { chatImageLimitError: () => null },
+      "@/lib/ai/image-input": { MAX_CHAT_ATTACHMENTS, chatImageLimitError: () => null },
+      "@/lib/ai/image-generation": { MAX_IMAGE_PROMPT_LENGTH },
       "@/lib/ai/agent-progress": { requestedWorkProgress: () => undefined, pageWorkArea: () => "home" },
     };
     const code = ts.transpileModule(readFileSync(new URL("../components/workspace-ai-assistant.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
     const exports: Record<string, (props: unknown) => Element> = {};
     vm.runInNewContext(code, {
       exports, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : ((name: string) => name === "react/jsx-runtime" ? require(name) : dependencies[name] ?? ui)(name),
-      AbortController, performance, crypto,
+      AbortController, performance, crypto, requestAnimationFrame: (callback: () => void) => callback(),
       document: { querySelector: () => ({ innerText: "Home sales overview" }) },
       MutationObserver: class { observe() {} disconnect() {} },
       fetch: async (url: string, init: RequestInit) => {
         assert.equal(url, "/api/ai/assistant", "opening Home must never execute an agent action");
         if (outcome === "reconnect" && sessionInterruptions === 0) { sessionInterruptions++; return sessionResponse.workspaceSessionUnavailableResponse(); }
-        requests.push(JSON.parse(init.body as string));
+        const payload = JSON.parse(init.body as string);
+        requests.push(payload);
+        if (parallel) {
+          const completion = Promise.withResolvers<string>();
+          running.push({ signal: init.signal!, complete: completion.resolve });
+          const request = new Request("https://crm.test/api/ai/assistant", { headers: init.headers });
+          return researchProgress.withResearchProgress(request, async (_report, track, activity, accept) => {
+            assert.ok(accept(), "saved replies request server-side continuation");
+            const output = await track("Preparing your answer", () => completion.promise);
+            const conversation = { ...saved.get(payload.history.conversationId)!.conversation, version: 1, title: payload.messages[0].content, pending: false };
+            saved.set(conversation.id, { conversation, actionResults: {}, messages: [
+              { id: payload.history.requestId, role: "user", content: payload.messages[0].content },
+              { id: `${conversation.id}-answer`, role: "assistant", content: output },
+            ], hasMore: false });
+            return Response.json({ output, activity, history: { conversationId: conversation.id, title: conversation.title, version: 1 } });
+          }, waitUntil => { void waitUntil(); });
+        }
         if (fail) return Response.json({ error: "Temporarily unavailable" }, { status: 503 });
         return researchProgress.withResearchProgress(new Request("https://crm.test", { headers: { Accept: researchProgress.researchStreamType } }), async (_report, track, activity) => {
           await track("Loading workspace context", async () => {});
@@ -100,7 +152,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
         });
       },
     });
-    let launchRequest = { id: 1, mode, prompt: surface === "home" ? "Summarize my sales" : "Review workflow performance", submit: true, ...(surface === "analytics" ? { pathname: originalPathname } : {}) };
+    let launchRequest = { id: 1, mode, prompt: image ? undefined : surface === "home" ? "Summarize my sales" : "Review workflow performance", submit: !image, ...(surface === "analytics" ? { pathname: originalPathname } : {}) };
     let closes = 0;
     let currentPresentation: "page" | "sidebar";
     function render(open = true, presentation: "page" | "sidebar" = surface === "home" ? "page" : "sidebar") {
@@ -111,10 +163,71 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       return tree;
     }
     const initial = render();
+    if (image) {
+      const composerExports: Record<string, (props: unknown) => Element> = {};
+      const source = readFileSync(new URL("../components/home-ai-composer.tsx", import.meta.url), "utf8");
+      const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } });
+      vm.runInNewContext(outputText, { exports: composerExports, require: (name: string) => name === "react/jsx-runtime" ? require(name) : dependencies[name] ?? ui });
+      const props = () => find(render(), Composer)!.props!;
+      const form = () => composerExports.HomeAiInput(props());
+      const typePrompt = (value: string) => (find(form(), "textarea")!.props?.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
+      ready = true;
+      const switchMode = (label: "Agent" | "Chat") => {
+        const controls = findMatching(render(), element => element.props?.["aria-label"] === "AI assistant mode");
+        const button = findMatching(controls, element => element.type === "button" && Array.isArray(element.props?.children) && element.props.children.at(-1) === label);
+        assert.ok(button);
+        (button.props?.onClick as () => void)();
+      };
+      const shortcut = (label: string) => findMatching(render(), element => element.type === "button" && Array.isArray(element.props?.children) && element.props.children.includes(label));
+      assert.equal(shortcut("Choose project"), undefined);
+      assert.equal(props().welcome, false);
+      switchMode("Agent");
+      assert.equal(props().welcome, true);
+      for (const [label, tool] of [["Choose project", "projects"], ["Files", "library"], ["Browser tabs", "browser-tab"]]) {
+        const trigger = shortcut(label)!;
+        assert.equal(trigger.props?.disabled, false);
+        (trigger.props?.onClick as () => void)();
+        const panel = find(render(), tool === "projects" ? ProjectPicker : AttachmentPanel);
+        assert.ok(panel, `${label} opens its panel`);
+        if (tool !== "projects") assert.equal(panel.props?.tool, tool);
+        assert.equal(shortcut(label)?.props?.["aria-expanded"], true);
+        (shortcut(label)?.props?.onClick as () => void)();
+        assert.equal(shortcut(label)?.props?.["aria-expanded"], false);
+      }
+      switchMode("Chat");
+      assert.equal(shortcut("Files"), undefined);
+      assert.equal(props().welcome, false);
+      const picker = find(props().leadingTools, ImagePicker)!;
+      assert.equal(picker.props?.onOpenAttachmentTool, undefined);
+      assert.equal(picker.props?.onOpenProjects, undefined);
+      assert.equal(picker.props?.webSearch, undefined);
+      (picker.props?.onCreateImage as () => void)();
+      const prompt = "A neutral studio photo of a green sample box";
+      typePrompt(prompt);
+      const textarea = find(form(), "textarea")!;
+      assert.equal(textarea.props?.value, prompt);
+      assert.equal(textarea.props?.maxLength, MAX_IMAGE_PROMPT_LENGTH);
+      (textarea.props?.onKeyDown as (event: unknown) => void)({ key: "Enter", nativeEvent: { isComposing: false }, preventDefault() {} });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(imagePrompts, [prompt]);
+      assert.equal(requests.length, 0, "image prompts never reach the assistant endpoint");
+      assert.equal(creates, 0, "image prompts do not create a text chat turn");
+
+      (find(form(), ImageModeChip)?.props?.onRemove as () => void)();
+      typePrompt("Summarize my sales");
+      assert.equal(find(form(), "textarea")?.props?.maxLength, 6_000);
+      (form().props?.onSubmit as (event: unknown) => void)({ preventDefault() {} });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(requests.length, 1);
+      assert.equal((requests[0].messages as { content: string }[])[0].content, "Summarize my sales");
+      assert.deepEqual(imagePrompts, [prompt]);
+      return;
+    }
     const page = surface === "home" ? find(initial, "main") : initial;
     assert.ok(page);
     if (surface === "home") {
       assert.equal(page.props?.id, "workspace-ai-content");
+      assert.equal(Boolean(page.props?.["data-ai-agent-welcome"]), mode === "agent");
       assert.equal(find(page, ResizeHandle), undefined, "the full page does not use the floating sidebar resize handle");
       const rail = findMatching(page, element => element.type === "aside" && element.props?.["aria-label"] === "Conversation history");
       assert.equal(find(rail, HistoryMenu)?.props?.presentation, "rail");
@@ -146,18 +259,60 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     assert.equal(requests[0].mode, mode === "agent" ? "work" : "analyze");
     assert.equal(requests[0].approvalMode, "ask");
     assert.equal((requests[0].messages as { content: string }[])[0].content, launchRequest.prompt);
+    if (parallel) {
+      const pendingChat = render();
+      assert.ok(findMatching(pendingChat, element => element.props?.role === "status"), "Chat announces its pending reply");
+      assert.equal(find(pendingChat, ThinkingState), undefined, "Chat keeps detailed activity out of pending replies");
+      const rail = find(pendingChat, HistoryMenu)!;
+      assert.equal(rail.props?.disabled, false, "New Chat and saved history remain usable during a reply");
+      (rail.props?.onNew as () => void)();
+      const composer = find(render(), Composer)!;
+      assert.equal(composer.props?.busy, false);
+      (composer.props?.onChange as (prompt: string) => void)("A second request");
+      (find(render(), Composer)!.props?.onSend as (prompt: string) => void)("A second request");
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(running.length, 2);
+      assert.notDeepEqual(requests[0].history, requests[1].history);
+      controller.open("conversation-1");
+      assert.match(JSON.stringify(render()), /Summarize my sales/, "opening a running chat keeps its optimistic prompt");
+      pathname = "/email";
+      render(false, "sidebar");
+      running[1].complete("Second chat reply");
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(running[0].signal.aborted, false);
+      assert.equal(running[1].signal.aborted, false);
+      pathname = "/";
+      assert.doesNotMatch(JSON.stringify(render()), /Second chat reply/);
+      running[0].complete("First chat reply");
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(find(render(), StreamingText)?.props?.text, "First chat reply");
+      controller.open("conversation-2");
+      assert.equal(find(render(), StreamingText)?.props?.text, "Second chat reply");
+      assert.doesNotMatch(JSON.stringify(render()), /First chat reply/);
+      return;
+    }
     const result = render();
-    if (fail) assert.equal(find(result, surface === "home" ? Composer : mode === "agent" ? MascotComposer : "textarea")?.props?.value, launchRequest.prompt, "failed sends remain editable for retry");
-    else {
+    if (fail) {
+      assert.equal(find(result, surface === "home" ? Composer : mode === "agent" ? MascotComposer : "textarea")?.props?.value, launchRequest.prompt, "failed sends remain editable for retry");
+      const diagnostic = find(result, Failure)?.props?.diagnostic as failures.AiFailureDiagnostic | undefined;
+      assert.equal(diagnostic?.code, "provider_unavailable");
+      assert.notEqual(diagnostic?.message, "Temporarily unavailable");
+    } else {
       assert.equal(find(result, StreamingText)?.props?.text, "Here is your sales summary.");
-      const activity = find(result, ThinkingState)?.props?.steps as researchProgress.AssistantActivity[];
-      assert.deepEqual(activity.map(step => step.label), ["Loading workspace context", "Preparing your answer"]);
-      assert.ok(activity.every(step => step.status === "complete"));
+      const detail = find(result, ThinkingState);
+      if (surface === "home" && mode === "chat") {
+        assert.equal(detail, undefined, "Chat replies omit the activity disclosure");
+      } else {
+        const activity = detail?.props?.steps as researchProgress.AssistantActivity[];
+        assert.deepEqual(activity.map(step => step.label), ["Loading workspace context", "Preparing your answer"]);
+        assert.ok(activity.every(step => step.status === "complete"));
+      }
     }
     if (surface === "home") {
       assert.ok(findMatching(result, element => element.props?.role === "log"), "the conversation takes the place of the welcome layout");
       assert.equal(findMatching(result, element => element.props?.["data-ai-empty"] === true), undefined);
       assert.equal(find(result, Composer)?.props?.compact, true);
+      assert.equal(find(result, Composer)?.props?.welcome, false);
       const backButton = findMatching(result, element => element.props?.["aria-label"] === "Back to overview");
       assert.ok(backButton);
       (backButton.props?.onClick as () => void)();

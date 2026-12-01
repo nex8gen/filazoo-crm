@@ -31,14 +31,15 @@ begin
   exception when others then if sqlerrm like 'FAIL:%' then raise; end if; end;
   if exists(select 1 from public.ai_chat_messages where conversation_id=chat) then raise exception 'Partial transcript survived failed completion'; end if;
 
-  response := jsonb_build_object('output','Synthetic remembered answer','actions',jsonb_build_array(jsonb_build_object('id',test_action)),'history',jsonb_build_object('conversationId',chat,'version',1));
+  response := jsonb_build_object('output','Synthetic remembered answer','actions',jsonb_build_array(jsonb_build_object('id',test_action)),'history',jsonb_build_object('conversationId',chat,'version',1,'title','Filament Pricing'));
   perform public.finish_ai_chat_turn(actor,chat,test_request,'{"content":"Synthetic question about filaments","attachmentNames":["sample.png"]}',response,'Earlier user excerpt');
   perform public.finish_ai_chat_turn(actor,chat,test_request,'{"content":"must not replace"}',response,'must not replace');
   if (select count(*) from public.ai_chat_messages where conversation_id=chat) <> 2 then raise exception 'Repeated completion duplicated messages'; end if;
   if not exists(select 1 from public.workspace_agent_actions where id=test_action and conversation_id=chat and status='pending') then raise exception 'Action link missing or history executed a proposal'; end if;
   replay := public.begin_ai_chat_turn(actor,chat,test_request,0);
   if replay->'response'->>'output' <> 'Synthetic remembered answer' then raise exception 'Completed request did not replay'; end if;
-  if not exists(select 1 from public.ai_conversations where id=chat and version=1 and active_request is null and summary='Earlier user excerpt') then raise exception 'Conversation version, summary or lock is incorrect'; end if;
+  if replay#>>'{response,history,title}' is distinct from 'Filament Pricing' then raise exception 'Replay lost the short title'; end if;
+  if not exists(select 1 from public.ai_conversations where id=chat and version=1 and active_request is null and summary='Earlier user excerpt' and title='Filament Pricing') then raise exception 'Conversation version, summary, title or lock is incorrect'; end if;
 
   begin
     perform public.begin_ai_chat_turn(actor,chat,gen_random_uuid(),0);
@@ -51,6 +52,7 @@ begin
   if exists(select 1 from public.ai_conversations where id=chat and active_request is not null) then raise exception 'Failed request did not release its lock'; end if;
 
   if (select count(*) from public.search_ai_conversations(actor,'admin','test-access','test-scope',false,'filaments',0)) <> 1 then raise exception 'Message search failed'; end if;
+  if (select count(*) from public.search_ai_conversations(actor,'admin','test-access','test-scope',false,'pricing',0)) <> 1 then raise exception 'Short title search failed'; end if;
   if exists(select 1 from public.search_ai_conversations(stranger,'admin','test-access','test-scope',false,'',0)) then raise exception 'Search leaked another user'; end if;
   if exists(select 1 from public.search_ai_conversations(actor,'viewer','test-access','test-scope',false,'',0)) then raise exception 'Search leaked a previous role transcript'; end if;
   if exists(select 1 from public.search_ai_conversations(actor,'admin','revoked','test-scope',false,'',0)) then raise exception 'Search ignored changed mailbox access'; end if;
@@ -60,11 +62,14 @@ begin
 
   -- Inbox-wide browsing finds saved chats from other pages and AI modes while
   -- excluding empty attempts and retaining all account/access restrictions.
-  insert into public.ai_conversations(id,user_id,owner_role,access_key,mode,pathname,scope)
-    values(other_chat,actor,'admin','test-access','chat','/email','another-record-scope');
+  insert into public.ai_conversations(id,user_id,owner_role,access_key,mode,pathname,scope,title)
+    values(other_chat,actor,'admin','test-access','chat','/email','another-record-scope','My Customer Notes');
   if exists(select 1 from public.search_workspace_ai_conversations(actor,'admin','test-access',false,'',0)) then raise exception 'Empty attempts clutter workspace history'; end if;
   perform public.begin_ai_chat_turn(actor,other_chat,other_request,0);
-  perform public.finish_ai_chat_turn(actor,other_chat,other_request,'{"content":"Question from another email"}','{"output":"Remembered across pages"}','');
+  perform public.finish_ai_chat_turn(actor,other_chat,other_request,'{"content":"Question from another email"}','{"output":"Remembered across pages","history":{"title":"Generated Title"}}','');
+  if (select title from public.ai_conversations where id=other_chat) is distinct from 'My Customer Notes' then raise exception 'Automatic naming overwrote a manual title'; end if;
+  replay := public.begin_ai_chat_turn(actor,other_chat,other_request,0);
+  if replay#>>'{response,history,title}' is distinct from 'My Customer Notes' then raise exception 'Replay overwrote a manual title'; end if;
   if (select count(*) from public.search_workspace_ai_conversations(actor,'admin','test-access',false,'',0)) <> 1 then raise exception 'Inbox-wide history missed another record'; end if;
   if (select count(*) from public.search_workspace_ai_conversations(actor,'admin','test-access',false,'remembered',0)) <> 1 then raise exception 'Inbox-wide message search failed'; end if;
   if (select count(*) from public.search_workspace_ai_conversations(actor,'admin','test-access',true,'renamed',0)) <> 1 then raise exception 'Inbox-wide archive history failed'; end if;

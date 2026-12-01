@@ -9,6 +9,7 @@ import * as budgetFetch from "../lib/ai/budget-fetch.ts";
 import * as providerFetch from "../lib/ai/provider-fetch.ts";
 import * as routing from "../lib/ai/model-routing.ts";
 import * as usage from "../lib/ai/usage.ts";
+import * as failures from "../lib/ai/failure-server.ts";
 import { generateGatewayText } from "../lib/ai/gateway.ts";
 import { nativeGatewayModels, generateCrmPlan } from "../lib/ai/native-agent.ts";
 import { researchWithGateway } from "../lib/ai/google-web-research.ts";
@@ -44,7 +45,7 @@ test("an injected history transport still reserves and settles credits for each 
     const provider = load("../lib/ai/provider-fetch.ts", { "./budget.ts": budget, "./budget-fetch.ts": budgetFetch,
       "./budget-server.ts": { budgetedAiFetch: (owner: string, transport: typeof fetch) => budgetFetch.createBudgetedAiFetch(owner, w.store, async () => rate, transport) },
     });
-    const gateway = load("../lib/ai/gateway.ts", { "./provider-fetch.ts": provider, "./model-routing.ts": routing, "./usage.ts": usage });
+    const gateway = load("../lib/ai/gateway.ts", { "./provider-fetch.ts": provider, "./model-routing.ts": routing, "./usage.ts": usage, "./failure-server.ts": failures });
     const generate = gateway.generateGatewayText as typeof generateGatewayText;
     assert.equal(await generate({ token: "synthetic", task, usageUserId: actor, fetcher: w.transport, systemInstruction: "Test", prompt: "Hello" }), "Done");
     assert.equal(w.calls, 1); assert.equal(w.reservations.length, 1); assert.deepEqual(w.settlements, [275]);

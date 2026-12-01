@@ -39,7 +39,7 @@ async function validateCustomerEmailSource(action: { companyId: string; sourceEm
   }
 }
 
-export async function prepareAgentActions(actions: WorkspaceAction[], viewer: WorkspaceViewer, approvalMode: "ask" | "auto", context?: AgentPlanningContext, options: { persist?: boolean } = {}) {
+export async function prepareAgentActions(actions: WorkspaceAction[], viewer: WorkspaceViewer, approvalMode: "ask" | "auto", context?: AgentPlanningContext, options: { persist?: boolean; beforePersist?: () => Promise<void> } = {}) {
   assertDocumentIntent(actions, context);
   if (options.persist !== false) assertWorkflowCoverage(actions, context);
   if (viewer.role === "viewer" && actions.some((action) => action.type !== "crm_action" || !crmViewerOperationAllowed(action.operation))) throw new Error("Your workspace role is read-only outside your private products, quotations and personal settings.");
@@ -113,6 +113,7 @@ export async function prepareAgentActions(actions: WorkspaceAction[], viewer: Wo
     proposals.push({ id: crypto.randomUUID(), action: prepared, approvalMode: action.type === "crm_action" && crmManualApproval(action.operation) ? "ask" : policyApproval, expiresAt: new Date(Date.now() + 30 * 60_000).toISOString() });
   }
   if (proposals.length && options.persist !== false) {
+    await options.beforePersist?.();
     const { error } = await createSupabaseAdmin().from("workspace_agent_actions").insert(proposals.map((proposal) => ({
       id: proposal.id, user_id: viewer.id, action: proposal.action, approval_mode: proposal.approvalMode, expires_at: proposal.expiresAt,
     })));

@@ -1,5 +1,6 @@
 "use client";
 import { NotificationToast } from "@/components/ui/notification-toast";
+import { AiFailure } from "@/components/ui/ai-failure";
 
 
 import { useLanguage } from "@/components/language-provider";
@@ -10,6 +11,8 @@ import { useEffect, useEffectEvent, useState } from "react";
 import Link from "next/link";
 import { Package2 } from "lucide-react";
 import type { EmailSummary } from "@/lib/ai/email-summary";
+import { createAiFailureDiagnostic, readAiFailureDiagnostic, type AiFailureDiagnostic } from "@/lib/ai/failure";
+import { ResearchResponseError } from "@/lib/ai/research-progress";
 import { requestEmailSummary } from "@/lib/email-summary-client";
 
 function SummarySources({ ids, summary }: { ids: string[]; summary: EmailSummary }) {
@@ -21,6 +24,7 @@ function SummarySources({ ids, summary }: { ids: string[]; summary: EmailSummary
 }
 
 function SummaryCompanyResearch({ summary, language }: { summary: EmailSummary; language: string }) {
+  const { t } = useLanguage();
   if (!summary.research) return null;
   const zh = language === "zh-CN";
   const messages = {
@@ -34,6 +38,8 @@ function SummaryCompanyResearch({ summary, language }: { summary: EmailSummary; 
     <p className="text-xs font-semibold text-ai-foreground dark:text-ai-foreground">{zh ? "公司信息" : "Company research"}</p>
     {summary.companyFindings?.length ? <ul className="mt-2 list-disc space-y-2 pl-4 text-xs leading-5">{summary.companyFindings.map((finding, index) => <li key={index}>{finding.text}<SummarySources ids={finding.sourceIds} summary={summary} /></li>)}</ul>
       : <p className="mt-1 text-xs leading-5 text-muted-foreground">{messages[summary.research.status]}</p>}
+    {summary.research.warning ? <p role="status" className="mt-1 text-xs leading-5 text-muted-foreground">{t(summary.research.warning)}</p> : null}
+    {summary.research.diagnostic ? <AiFailure diagnostic={summary.research.diagnostic} className="mt-2" /> : null}
   </div>;
 }
 
@@ -92,7 +98,7 @@ export function EmailAiSummary({ context, configured, ready, autoAnalyze, curren
 }) {
   const { language } = useLanguage();
   const [summary, setSummary] = useState<EmailSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | AiFailureDiagnostic | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -118,9 +124,14 @@ export function EmailAiSummary({ context, configured, ready, autoAnalyze, curren
           }
         }
       } catch (error) {
-        if (active) setError(error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
-          ? "AI analysis timed out. Please try again."
-          : error instanceof Error ? error.message : "Unable to analyze this conversation. Please try again.");
+        if (active) {
+          const body = error instanceof ResearchResponseError ? error.body : null;
+          const diagnostic = body && typeof body === "object" && "diagnostic" in body ? readAiFailureDiagnostic(body.diagnostic) : undefined;
+          setError(diagnostic ?? (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
+            ? createAiFailureDiagnostic("timeout")
+            : error instanceof TypeError ? createAiFailureDiagnostic("network")
+            : error instanceof Error ? error.message : "Unable to analyze this conversation. Please try again."));
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -148,7 +159,7 @@ export function EmailAiSummary({ context, configured, ready, autoAnalyze, curren
     </div>
     <div className="rounded-xl border border-border/70 bg-background p-4">
       <div aria-live="polite" aria-busy={loading}>
-        {!configured ? <p className="text-xs leading-5 text-muted-foreground">Connect an AI provider in Settings to generate conversation summaries.</p>
+        {!configured ? <AiFailure diagnostic={createAiFailureDiagnostic("configuration")} />
           : !autoAnalyze && attempt === 0 ? <div className="space-y-3">
             <p className="text-xs leading-5 text-muted-foreground">This sender is not linked to a company in your Companies list. Analyze this conversation when needed.</p>
             <button type="button" disabled={!ready} onClick={() => setAttempt(value => value + 1)} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold text-ai-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"><AiIcon aria-hidden="true" />Analyze with AI</button>
@@ -156,10 +167,12 @@ export function EmailAiSummary({ context, configured, ready, autoAnalyze, curren
           </div>
           : !ready ? <p className="text-xs leading-5 text-muted-foreground">Waiting for the message to load before analysis.</p>
           : loading && !summary ? <p className="flex items-center gap-2 text-xs text-ai-foreground dark:text-ai-foreground"><AiIcon state="thinking" />Researching company and checking product fit…</p>
-          : error && !summary ? <NotificationToast tone="error"><p className="text-xs leading-5 text-muted-foreground">{error}</p><button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-2 text-xs font-semibold text-ai-foreground hover:underline">Try again</button></NotificationToast>
+          : error && !summary ? typeof error === "string" ? <NotificationToast tone="error"><p className="text-xs leading-5 text-muted-foreground">{error}</p><button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-2 text-xs font-semibold text-ai-foreground hover:underline">Try again</button></NotificationToast>
+            : <AiFailure diagnostic={error} onRetry={() => setAttempt(value => value + 1)} />
           : summary ? <><h4 className="flex items-start gap-2 text-sm font-semibold"><AiIcon className="mt-0.5 size-4 shrink-0" />{summary.title}</h4><p className="mt-3 text-xs leading-5">{summary.summary}</p>{summary.keyPoints?.length ? <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs leading-5">{summary.keyPoints.map((point, index) => <li key={index}>{point}</li>)}</ul> : null}<SummaryCompanyResearch summary={summary} language={language} /><SummaryProducts summary={summary} language={language} /><div className="mt-4 border-t border-ai-border pt-3 dark:border-ai-border"><p className="text-xs font-semibold text-ai-foreground dark:text-ai-foreground">Suggested next step</p><p className="mt-1 text-xs leading-5">{summary.nextStep}</p></div></> : null}
       </div>
-      {summary && error ? <NotificationToast>{error}<button type="button" onClick={() => setAttempt(value => value + 1)} className="ml-2 font-semibold text-ai-foreground hover:underline">Retry next step</button></NotificationToast> : null}
+      {summary && error ? typeof error === "string" ? <NotificationToast>{error}<button type="button" onClick={() => setAttempt(value => value + 1)} className="ml-2 font-semibold text-ai-foreground hover:underline">Retry next step</button></NotificationToast>
+        : <AiFailure diagnostic={error} className="mt-2" onRetry={() => setAttempt(value => value + 1)} /> : null}
       {saveError ? <NotificationToast tone="error"><p className="text-xs leading-5 text-destructive">The summary is ready, but the follow-up could not be saved: {saveError}</p><button type="button" disabled={loading} onClick={() => void retrySaving()} className="mt-2 text-xs font-semibold text-ai-foreground hover:underline disabled:opacity-40">Retry saving follow-up</button></NotificationToast> : null}
       {loading && summary ? <p role="status" className="mt-3 text-xs text-muted-foreground">Updating suggested next step…</p> : null}
       {scheduleFollowUp && (autoAnalyze || attempt > 0) ? <p className="mt-4 text-xs leading-4 text-muted-foreground">Follow-up scheduled automatically when needed</p> : null}
