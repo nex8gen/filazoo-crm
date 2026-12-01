@@ -1,0 +1,104 @@
+@font-face {
+  font-family: "Reply PDF Inter";
+  src: url("/fonts/inter-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.reply-pdf-document-editor {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.reply-pdf-document-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  background: color-mix(in oklab, var(--muted) 65%, var(--background));
+  scrollbar-gutter: stable;
+}
+
+.reply-pdf-document-paper {
+  width: 210mm;
+  min-height: 297mm;
+  margin-inline: auto;
+  padding: 34pt 48pt 58pt;
+  background: #fff;
+  box-shadow: 0 1px 4px #0002;
+  color-scheme: light;
+}
+
+.reply-pdf-document-paper .ProseMirror {
+  overflow-wrap: anywhere;
+  color: #17232d;
+  font-family: "Reply PDF Inter", Arial, sans-serif;
+  font-size: 11pt;
+  line-height: 1.21;
+  outline: none;
+}
+
+.reply-pdf-document-paper .ProseMirror :is(p, blockquote, ul, ol, pre) { margin: 0 0 9pt; }
+.reply-pdf-document-paper .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  margin: 7pt 0 5pt;
+  font-size: 13pt;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.reply-pdf-document-paper .ProseMirror > h1:first-child { margin: 0 0 18pt; font-size: 24pt; }
+.reply-pdf-document-paper .ProseMirror :is(b, strong) { font-weight: 700; }
+.reply-pdf-document-paper .ProseMirror ul { list-style: disc outside; padding-inline-start: 1.2em; }
+.reply-pdf-document-paper .ProseMirror ol { list-style: decimal outside; padding-inline-start: 1.4em; }
+.reply-pdf-document-paper .ProseMirror li > p { margin-bottom: 4pt; }
+.reply-pdf-document-paper .ProseMirror blockquote { padding-inline-start: 10pt; border-inline-start: 2px solid #e1e5e8; }
+.reply-pdf-document-paper .ProseMirror pre { padding: 3pt 7pt; color: #425467; background: #f4f6f8; font-size: 10pt; white-space: pre-wrap; }
+.reply-pdf-document-paper .ProseMirror img { display: block; max-width: 100%; height: auto; margin: 0 0 9pt; }
+.reply-pdf-document-paper .ProseMirror .ProseMirror-selectednode { outline: 2px solid #4472c4; }
+
+.reply-pdf-document-wordmark {
+  margin-bottom: 17pt;
+  padding-bottom: 9pt;
+  border-bottom: 1px solid #e1e5e8;
+  color: #a53d2f;
+  font: 600 10pt/1.3 "Reply PDF Inter", Arial, sans-serif;
+}
+
+.reply-pdf-document-format {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 12px;
+  box-shadow: 0 4px 14px #0002;
+}
+
+.reply-pdf-document-format[hidden] { display: none; }
+
+.reply-pdf-document-format-row { display: flex; align-items: center; gap: 3px; }
+.reply-pdf-document-format-row + .reply-pdf-document-format-row { border-top: 1px solid var(--border); padding-top: 3px; }
+.reply-pdf-document-format-row > :is(select, input, button) {
+  height: 28px;
+  padding-inline: 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+}
+.reply-pdf-document-format-row > select:first-child { width: 102px; }
+.reply-pdf-document-format-row > select:nth-child(2) { width: 48px; }
+.reply-pdf-document-format-row > input { width: 26px; padding: 3px; }
+.reply-pdf-document-format-row > button { display: grid; width: 28px; place-items: center; padding: 0; }
+.reply-pdf-document-format-row > button[aria-pressed="true"],
+.reply-pdf-document-format-row > :is(select, input, button):hover { background: var(--muted); }
+.reply-pdf-document-format-row > button svg { width: 14px; height: 14px; }

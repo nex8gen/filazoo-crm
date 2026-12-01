@@ -26,10 +26,6 @@
   padding: 0;
 }
 
-.card[data-compact] {
-  border-radius: 28px;
-}
-
 .header {
   display: flex;
   flex-wrap: wrap;

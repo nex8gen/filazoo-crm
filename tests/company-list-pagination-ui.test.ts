@@ -58,6 +58,7 @@ test("register fetches a new page on Next, renders server rows and retains newer
     vm.runInNewContext(source, { exports, require: (id: string) => deps[id] ?? require(id), Set, Map, Intl, Date, URLSearchParams, AbortController, fetch: fetchMock, window: dom.window, setTimeout, clearTimeout });
     return exports;
   }
+  deps["@/components/company-country"] = load("../components/company-country.tsx");
   deps["@/components/use-cached-page"] = load("../components/use-cached-page.ts");
   deps["@/components/ui/table-pagination"] = load("../components/ui/table-pagination.tsx");
   const Table = load("../components/companies-table.tsx").CompaniesTable;

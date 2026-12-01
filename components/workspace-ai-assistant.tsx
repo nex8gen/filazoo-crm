@@ -10,7 +10,7 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, use
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
-import { AppWindow, ArrowLeft, ArrowUp, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, FolderOpen, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, RotateCcw, Search, Settings2, Square, TriangleAlert, Users } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowUp, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, FolderOpen, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, Pencil, RotateCcw, Search, Settings2, Square, TriangleAlert, Users } from "lucide-react";
 import { AiIcon } from "@/components/ai-icon";
 import { AgentIcon } from "@/components/agent-icon";
 import { ColumnResizeHandle } from "@/components/column-resize-handle";
@@ -20,6 +20,8 @@ import { StreamingText, ThinkingState } from "@/components/ui/ai-agent-response"
 import { AiFailure } from "@/components/ui/ai-failure";
 import { AiReplyFiles, getReplyPdfPreview, type InlineReplyFiles } from "@/components/ui/ai-reply-files";
 import { AiReplyPdfPane, type ReplyPdfTab } from "@/components/ui/ai-reply-pdf-pane";
+import { FileEditorButton } from "@/components/ui/file-editor";
+import { editableFileFormat } from "@/lib/file-editor";
 import { AiResponsePresentation } from "@/components/ui/ai-response-presentation";
 import { parseReplyFiles, type ReplyFiles } from "@/lib/ai/reply-files";
 import { parseResponsePresentation, type ResponsePresentation } from "@/lib/ai/response-presentation";
@@ -57,6 +59,12 @@ import { createAiFailureDiagnostic, readAiFailureDiagnostic, type AiFailureDiagn
 
 type Mode = "chat" | "agent";
 type PdfPreviewState = { chatKey: string; scope: string; tabs: ReplyPdfTab[]; activeTabId: string; trigger?: HTMLButtonElement };
+
+function attachedPdfTab(messageId: string, file: ChatFile, index: number): ReplyPdfTab | undefined {
+  if (editableFileFormat(file.name, file.mediaType) !== "pdf") return;
+  const inlineFile = file.dataUrl.slice(file.dataUrl.indexOf(",") + 1);
+  if (inlineFile) return { id: `${messageId}-attachment-${index}`, pdf: { title: file.name.replace(/\.pdf$/i, ""), name: file.name, inlineFile } };
+}
 export type WorkspaceAiLaunchRequest = { id: number; mode: Mode; prompt?: string; submit?: boolean; pathname?: string };
 type QueuedAiRequest = Pick<WorkspaceAiLaunchRequest, "mode" | "prompt" | "pathname">;
 type Message = { id: string; role: "user" | "assistant"; content: string; images?: ChatImage[]; files?: ChatFile[]; attachmentNames?: string[]; actions?: AgentProposal[]; durationMs?: number; activity?: AssistantActivity[]; work?: AgentWorkProgress; research?: ResearchResult; presentation?: ResponsePresentation; replyFiles?: ReplyFiles; inlineReplyFiles?: InlineReplyFiles; clarification?: HistoryMessage["clarification"]; agentHandoffBlocked?: HistoryMessage["agentHandoffBlocked"] };
@@ -183,6 +191,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const router = useRouter();
   const fullPage = presentation === "page";
   const [pagePanel, setPagePanel] = useState<"history" | "files" | null>(null);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  const hideHistoryButton = useRef<HTMLButtonElement>(null);
   const [pdfPreview, setPdfPreview] = useState<PdfPreviewState | null>(null);
   const [composerPanel, setComposerPanel] = useState<{ chatKey: string; tool: AiAttachmentTool | "projects" } | null>(null);
   const [imageModeKey, setImageModeKey] = useState<string | null>(null);
@@ -301,6 +311,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const activePdfPreview = pdfPreviewClosed ? null : pdfPreview;
   const pdfPaneOpen = Boolean(activePdfPreview);
   const availablePdfFiles = useMemo(() => pdfPaneOpen ? messages.flatMap(message => {
+    if (message.role === "user") return (message.files ?? []).flatMap((file, index) => attachedPdfTab(message.id, file, index) ?? []);
     const files = message.role === "assistant" && message.replyFiles ? parseReplyFiles(message.replyFiles) : undefined;
     const pdf = files && getReplyPdfPreview(files, conversationId, message.inlineReplyFiles);
     return pdf ? [{ id: message.id, pdf }] : [];
@@ -473,7 +484,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           pageContext,
           pathname: requestPathname,
           pageLabel: requestPageLabel,
-          pageText: restoredElsewhere ? "" : visiblePageText(),
+          pageText: restoredElsewhere || requestPathname === "/lead-channel/ai-leads" ? "" : visiblePageText(),
           messages: [{ role: "user", content, images: sentImages, files: sentFiles }],
         }),
         signal,
@@ -694,6 +705,17 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     onOpenChange(false);
   }
 
+  function hideHistory() {
+    setHistoryCollapsed(true);
+    setPagePanel(current => current === "history" ? null : current);
+    pageToolbar.current?.focus();
+  }
+
+  function showHistory() {
+    setHistoryCollapsed(false);
+    requestAnimationFrame(() => hideHistoryButton.current?.focus());
+  }
+
   function selectProject(project: AiProject | null) {
     closeComposerPanel();
     if (project?.id === activeProject?.id) return;
@@ -858,22 +880,21 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         <ColumnResizeHandle label="AI sidebar width" variable="--workspace-ai-preferred-width" container="[data-workspace-shell]" panel="[data-ai-workspace]" min={320} max={720} reverse className="ai-sidebar-resize" />
         <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} onNew={newChat} onRetry={() => setError(null)} onClose={() => onOpenChange(false)} onSettings={() => router.push("/settings/ai")} />
       </> : null}
-      <div className={fullPage ? "workspace-ai-page-layout" : "workspace-ai-sidebar-layout flex min-h-0 flex-1 flex-col"} data-ai-page-panel={fullPage ? visiblePagePanel ?? undefined : undefined} data-ai-has-files={fullPage && files.length && !pdfPaneOpen ? true : undefined} data-ai-has-pdf={pdfPaneOpen || undefined}>
+      <div className={fullPage ? "workspace-ai-page-layout" : "workspace-ai-sidebar-layout flex min-h-0 flex-1 flex-col"} data-ai-page-panel={fullPage ? visiblePagePanel ?? undefined : undefined} data-ai-history-collapsed={fullPage && historyCollapsed || undefined} data-ai-has-files={fullPage && files.length && !pdfPaneOpen ? true : undefined} data-ai-has-pdf={pdfPaneOpen || undefined}>
         {fullPage ? <RecheckPageConversation recheckAccess={history.recheckAccess} /> : null}
         {fullPage ? <aside id={`${composerId}-history`} aria-label="Conversation history" className="workspace-ai-history min-h-0 min-w-0 overflow-hidden">
-          <header className="workspace-ai-rail-header">
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to overview" title="Back to overview" onClick={closePage}><ArrowLeft aria-hidden="true" /></Button>
-            <div className="flex min-w-0 flex-1 items-center gap-2"><AiIcon aria-hidden="true" className="size-5 shrink-0" /><span className="truncate text-[15px] font-semibold tracking-tight" data-no-translate>NewAI</span></div>
-            <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="AI settings" title="AI settings" onClick={() => router.push("/settings/ai")}><Settings2 aria-hidden="true" /></Button>
-          </header>
-          <div className="min-h-0 flex-1">
-            <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} presentation="rail" onNew={newChat} onRetry={() => setError(null)} onSelect={() => { setPagePanel(null); setComposerPanel(null); pageToolbar.current?.focus(); }} />
-          </div>
+          <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} presentation="rail" onNew={newChat} onRetry={() => setError(null)} onSelect={() => { setPagePanel(null); setComposerPanel(null); pageToolbar.current?.focus(); }}
+            onClose={closePage} closeLabel="Back to overview" onSettings={() => router.push("/settings/ai")}
+            railHeader={{
+              brand: <><AiIcon className="size-5" /><span className="truncate" data-no-translate>NewAI</span></>,
+              trailingAction: <Button ref={hideHistoryButton} type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-foreground/5" aria-label="Hide conversation history" aria-controls={`${composerId}-history`} aria-expanded={true} title="Hide conversation history" onClick={hideHistory}><PanelLeft aria-hidden="true" /></Button>,
+            }} />
         </aside> : null}
         {fullPage ? <header ref={pageToolbar} tabIndex={-1} className="workspace-ai-page-header" aria-label={pageName || "AI conversation controls"}>
           <div className="flex min-w-0 items-center gap-1">
             <Button type="button" variant="ghost" size="icon-sm" className="workspace-ai-mobile-control" aria-label="Back to overview" title="Back to overview" onClick={closePage}><ArrowLeft aria-hidden="true" /></Button>
             <Button type="button" variant={visiblePagePanel === "history" ? "secondary" : "ghost"} size="icon-sm" className="workspace-ai-mobile-control" aria-label="Conversation history" aria-controls={`${composerId}-history`} aria-expanded={visiblePagePanel === "history"} title="Conversation history" onClick={() => setPagePanel(current => current === "history" ? null : "history")}><PanelLeft aria-hidden="true" /></Button>
+            <Button type="button" variant="ghost" size="icon-sm" className="workspace-ai-history-reopen text-muted-foreground" aria-label="Show conversation history" aria-controls={`${composerId}-history`} aria-expanded={false} title="Show conversation history" onClick={showHistory}><PanelLeft aria-hidden="true" /></Button>
             {pageName ? <h1 className="workspace-ai-thread-title truncate text-sm font-medium" title={pageName} data-no-translate>{pageName}</h1> : null}
           </div>
           <div className="workspace-ai-page-modes" role="group" aria-label="AI assistant mode">
@@ -927,12 +948,21 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
             const openInvoice = canOpenInAgent && !prepareCustomer && isInvoiceCreationRequest(request.content);
             const downloads = !historyAccessLost && !openingHistory && message.replyFiles ? parseReplyFiles(message.replyFiles) : undefined;
             return <div key={message.id} data-ai-file-message={fullPage && message.role === "user" ? message.id : undefined} tabIndex={fullPage && message.role === "user" ? -1 : undefined} className={message.role === "user" ? "ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-muted px-4 py-3" : "group max-w-full"}>
-            {message.role === "user" ? <><AiImagePreviews images={message.images} files={message.files} />{message.attachmentNames?.length ? <p className="mb-2 text-xs text-muted-foreground">Attached: {message.attachmentNames.join(", ")}. Files are not retained; reattach to inspect them again.</p> : null}<p data-no-translate className="whitespace-pre-wrap text-sm leading-6">{message.content}</p></> : <>
+            {message.role === "user" ? <><AiImagePreviews images={message.images} files={message.files} renderFileAction={(file, index) => {
+              const pdf = attachedPdfTab(message.id, file, index);
+              if (pdf) return <Button type="button" variant="ghost" size="icon-xs" aria-label={`Open PDF ${file.name}`} title="Open PDF"
+                onClick={event => showPdfPreview(pdf, event.currentTarget)}><Pencil aria-hidden="true" /></Button>;
+              const format = editableFileFormat(file.name, file.mediaType);
+              const inlineFile = file.dataUrl.slice(file.dataUrl.indexOf(",") + 1);
+              return format && format !== "pdf" && inlineFile ? <FileEditorButton iconOnly source={{ kind: "inline", name: file.name, format, inlineFile }} /> : null;
+            }} />{message.attachmentNames?.length ? <p className="mb-2 text-xs text-muted-foreground">Attached: {message.attachmentNames.join(", ")}. Files are not retained; reattach to inspect them again.</p> : null}<p data-no-translate className="whitespace-pre-wrap text-sm leading-6">{message.content}</p></> : <>
               {showAdvancedControls ? <ThinkingState working={false} writing={animation?.id === message.id} durationMs={message.durationMs} scope={t(pageLabel)} steps={message.activity} activity={message.work} className="mb-2" /> : null}
               {message.clarification ? <AiClarification question={message.clarification.question} disabled={busy || loadingHistory} onAnswer={index === messages.length - 1 ? value => void send(value, message.id) : undefined} /> : <StreamingText key={`${message.id}-${animation?.id === message.id ? animation.run : 0}`} text={message.content} onFollowUp={value => void send(value)} followUpsDisabled={busy || loadingHistory || attachments.processing} sources={message.research?.sources} animate={animation?.id === message.id} onProgress={() => { const viewport = log.current; if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120) viewport.scrollTop = viewport.scrollHeight; }} onComplete={() => setAnimation((current) => current?.id === message.id ? null : current)} />}
               <CustomerResearchSources research={message.research} />
               <AiResponsePresentation presentation={message.presentation} legacyText={message.content} />
-              {downloads ? <AiReplyFiles files={downloads} conversationId={conversationId} inlineFiles={message.inlineReplyFiles} onAccessLost={history.recheckAccess} onPreviewPdf={(pdf, trigger) => showPdfPreview({ id: message.id, pdf }, trigger)} /> : null}
+              {downloads ? <AiReplyFiles files={downloads} conversationId={conversationId} inlineFiles={message.inlineReplyFiles} onAccessLost={history.recheckAccess}
+                onPreviewPdf={(pdf, trigger) => showPdfPreview({ id: message.id, pdf }, trigger)}
+                renderCsvEditor={source => <FileEditorButton source={source} iconOnly onAccessLost={history.recheckAccess} />} /> : null}
               {prepareCustomer || openInvoice ? <Button type="button" variant="outline" size="sm" className="mt-3" disabled={busy || loadingHistory} onClick={() => openInAgent(request, prepareCustomer)}><AgentIcon className="size-5" />{prepareCustomer ? t("Prepare in Agent") : language === "zh-CN" ? "转到 Agent" : "Open in Agent"}</Button> : null}
               {animation?.id === message.id ? <Button type="button" variant="ghost" size="xs" className="mt-2" onClick={() => setAnimation(null)}>Show full reply</Button> : <>
               <div className="mt-2 flex gap-1">{!message.clarification ? <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" disabled={busy} onClick={() => setAnimation({ id: message.id, run: performance.now() })}><RotateCcw />Replay</Button> : null}<Button type="button" variant="ghost" size="xs" className="text-muted-foreground" onClick={() => void copy(message)}><Copy />{copiedId === message.id ? "Copied" : "Copy"}</Button></div>

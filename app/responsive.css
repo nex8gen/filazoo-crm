@@ -47,6 +47,12 @@
   transition: margin-left var(--workspace-sidebar-duration) var(--workspace-sidebar-ease), transform 300ms ease-out;
 }
 
+.ai-leads-content {
+  --ai-leads-inset: 0.5rem;
+  padding-block-start: var(--ai-leads-inset);
+  padding-inline: var(--ai-leads-inset);
+}
+
 [data-workspace-shell] > [data-ai-presentation="page"] {
   transition: left var(--workspace-sidebar-duration) var(--workspace-sidebar-ease);
 }

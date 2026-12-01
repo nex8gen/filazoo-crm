@@ -3,17 +3,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type SortingState, flexRender } from "@tanstack/react-table";
 import { type LegacyColumnDef as ColumnDef, getCoreRowModel, useLegacyTable as useReactTable } from "@tanstack/react-table/legacy";
-import { Building2, ChevronsUpDown, Globe2, Mail, Trash2 } from "lucide-react";
+import { Building2, ChevronsUpDown, Mail, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { bulkUpdateCompanies } from "@/app/crm-actions";
 import { AssignedOwner } from "@/components/assigned-owner";
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog";
 import { EmptyState } from "@/components/data-state";
 import { CompanyAvatar } from "@/components/company-avatar";
+import { CountryFlag } from "@/components/company-country";
 import { CompanyOrderBadge } from "@/components/company-order-badge";
 import { CustomerTagBadge } from "@/components/customer-tag-badges";
 import { CompanyListTags } from "@/components/company-list-tags";
@@ -32,7 +32,6 @@ import { TableFilters, TableFilter } from "@/components/ui/table-filters";
 import { TablePagination } from "@/components/ui/table-pagination";
 import type { Company } from "@/lib/types";
 import { companyListHref, type CompanyListPage, type CompanyListRequest } from "@/lib/company-list";
-import { countryFlagCode } from "@/lib/country-flags";
 import { customerTagValues } from "@/lib/customer-tags";
 import { useCachedPage } from "@/components/use-cached-page";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -72,15 +71,6 @@ function CompanyIdentity({ company }: { company: Company }) {
       </div>
     </div>
   );
-}
-
-function CountryFlag({ country }: { country: string }) {
-  const code = countryFlagCode(country);
-  const label = country.trim() || "Unknown country";
-  return <span className="inline-flex h-6 items-center gap-2" title={label}>
-    {code ? <Image src={`/flags/${code}.svg`} alt="" width={24} height={18} className="h-[18px] w-6 rounded-sm object-cover ring-1 ring-border/50" /> : <Globe2 aria-hidden className="size-5 text-muted-foreground" />}
-    <span>{label}</span>
-  </span>;
 }
 
 export function CompaniesTable({ result: initialResult, request: initialRequest, canDelete, analyticsAsOf }: { result: CompanyListPage; request: CompanyListRequest; canDelete: boolean; analyticsAsOf: string }) {

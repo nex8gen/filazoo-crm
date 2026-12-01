@@ -131,7 +131,7 @@ export function AnalyticsChartCard({
   );
 
   return (
-    <section className={`${surfaces.surface} ${styles.card}`} data-compact={compact} aria-labelledby={titleId}>
+    <section className={`${surfaces.chartSurface} ${styles.card}`} data-compact={compact} aria-labelledby={titleId}>
       <header className={styles.header}>
         <div className={styles.heading}>
           <h2 id={titleId} className={tabs ? "sr-only" : undefined}>{title}</h2>

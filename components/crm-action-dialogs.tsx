@@ -5,7 +5,7 @@ import { NotificationToast } from "@/components/ui/notification-toast";
 import { EmptyState } from "@/components/data-state";
 import { PackageSearch } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useActionState, useState } from "react";
+import { useActionState, useState, type ComponentProps } from "react";
 import { Building2, Download, FileText, MailPlus, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { createCatalog, createEmailDraft, type CrmActionState } from "@/app/crm-actions";
@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { type Company, type ContactOption, type Product } from "@/lib/types";
 import { companyExportCsv } from "@/lib/company-export";
+import type { CompanyFormInitialDetails } from "@/components/add-company-form";
 import "./company-profile-sheet.css";
 import "./company-create-sheet.css";
 
@@ -50,24 +51,33 @@ function useActionDialog(actionHandler: (state: CrmActionState, formData: FormDa
   return { open, setOpen, state, action, pending };
 }
 
-export function AddCompanyButton({ canWrite, compact = false, existingSegments, label, onCreated }: { canWrite: boolean; compact?: boolean; existingSegments?: string[]; label?: string; onCreated?: (id: string) => void }) {
+export function AddCompanyButton({ canWrite, compact = false, existingSegments, initialCompany, label, ariaLabel, variant, onCreated }: {
+  canWrite: boolean;
+  compact?: boolean;
+  existingSegments?: string[];
+  initialCompany?: CompanyFormInitialDetails;
+  label?: string;
+  ariaLabel?: string;
+  variant?: ComponentProps<typeof Button>["variant"];
+  onCreated?: (id: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const customer = Boolean(label?.toLowerCase().includes("customer"));
   const title = customer ? "Add customer" : "Add company";
   return (
     <Sheet open={open} onOpenChange={next => { if (!pending) setOpen(next); }}>
-      <SheetTrigger disabled={!canWrite} render={<Button size="sm" title={canWrite ? title : "Viewer access is read-only"} />}><Plus />{label ?? (compact ? "Add" : title)}</SheetTrigger>
+      <SheetTrigger disabled={!canWrite} render={<Button size="sm" variant={variant} aria-label={ariaLabel} title={canWrite ? title : "Viewer access is read-only"} />}><Plus />{label ?? (compact ? "Add" : title)}</SheetTrigger>
       <SheetContent side="right" className="company-profile-sheet company-create-sheet" overlayClassName="company-profile-overlay company-create-overlay" showCloseButton={false}>
         <header className="company-create-header">
           <span className="company-create-icon" aria-hidden="true"><Building2 /></span>
           <div className="min-w-0 flex-1">
             <SheetTitle>{title}</SheetTitle>
-            <SheetDescription>Add company details and a primary contact to get started.</SheetDescription>
+            <SheetDescription>{initialCompany ? "Review the company details and enter a business email." : "Add company details and a primary contact to get started."}</SheetDescription>
           </div>
           <SheetClose disabled={pending} render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Close form" />}><X /></SheetClose>
         </header>
-        <AddCompanyForm existingSegments={existingSegments} submitLabel={title} onCreated={onCreated} onPendingChange={setPending} onClose={() => { setOpen(false); setPending(false); }} />
+        <AddCompanyForm existingSegments={existingSegments} initialCompany={initialCompany} submitLabel={title} onCreated={onCreated} onPendingChange={setPending} onClose={() => { setOpen(false); setPending(false); }} />
       </SheetContent>
     </Sheet>
   );

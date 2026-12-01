@@ -17,13 +17,14 @@
 .reports { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .primary { grid-column: span 2; display: grid; min-width: 0; }
 
-.surface, .card, .kpi, .chartPlaceholder {
+.surface, .card, .kpi, .chartPlaceholder, .chartSurface {
   --analytics-surface: color-mix(in srgb, var(--muted) 72%, var(--card));
   min-width: 0;
   border-radius: 17px;
   background-color: var(--analytics-surface);
   color: var(--card-foreground);
 }
+.chartSurface { border-radius: 28px; }
 .card { display: flex; flex-direction: column; padding: 16px; }
 .kpi {
   display: flex;

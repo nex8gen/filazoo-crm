@@ -1,7 +1,7 @@
 "use client";
 import { NotificationToast } from "@/components/ui/notification-toast";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Archive, ArchiveRestore, ArrowLeft, History, LoaderCircle, MoreHorizontal, Pin, PinOff, Pencil, RefreshCw, Search, Settings2, SquarePen, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,9 +33,10 @@ type AiHistoryMenuProps = {
   cache?: HistoryListCache;
   closeLabel?: string;
   presentation?: "menu" | "rail";
+  railHeader?: { brand: ReactNode; trailingAction: ReactNode };
 };
 
-export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSettings, onSelect, cache, closeLabel = "Close AI workspace", presentation = "menu" }: AiHistoryMenuProps) {
+export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSettings, onSelect, cache, closeLabel = "Close AI workspace", presentation = "menu", railHeader }: AiHistoryMenuProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [archived, setArchived] = useState(false);
@@ -60,6 +61,7 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
   const groups = rail && !archived && !searching
     ? [{ label: "Pinned", items: items.filter(item => item.pinned) }, { label: "Recent", items: items.filter(item => !item.pinned) }].filter(group => group.items.length)
     : [{ label: rail ? historyLabel : "", items }];
+  const firstRailLabel = groups[0]?.label || "Recent";
 
   function closeSearch() {
     setSearchOpen(false);
@@ -87,22 +89,19 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
   }
 
   return <div className={rail ? "flex h-full min-h-0 min-w-0 flex-col px-2.5 pb-2" : "shrink-0 border-b px-2 py-1.5"}>
-    {rail ? <header className="flex shrink-0 items-center gap-0.5 pb-2">
-      <Button type="button" variant="ghost" size="sm" disabled={mutationBlocked} className="h-8 min-w-0 flex-1 justify-start gap-2 px-2 text-[13px]" onClick={onNew}>
+    {rail ? <>
+      <header className="flex min-h-11 shrink-0 items-center gap-1 ps-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold tracking-tight">{railHeader?.brand}</div>
+        <Button type="button" id="workspace-ai-history-search-toggle" variant="ghost" size="icon-sm" aria-label="Search conversations" title="Search conversations" aria-expanded={searchOpen} aria-controls="workspace-ai-history-search" className="text-muted-foreground hover:bg-foreground/5 aria-expanded:bg-foreground/5" onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true); }}>
+          <Search aria-hidden="true" />
+        </Button>
+        {railHeader?.trailingAction}
+      </header>
+      <Button type="button" variant="ghost" size="sm" disabled={mutationBlocked} className="mb-2 h-9 justify-start gap-2 px-2 text-[13px] hover:bg-foreground/5" onClick={onNew}>
         <SquarePen className="text-ai-foreground" aria-hidden="true" />
         New chat
       </Button>
-      <Button type="button" id="workspace-ai-history-search-toggle" variant={searchOpen ? "secondary" : "ghost"} size="icon-xs" aria-label="Search conversations" title="Search conversations" aria-expanded={searchOpen} aria-controls="workspace-ai-history-search" className="text-muted-foreground" onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true); }}>
-        <Search aria-hidden="true" />
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="History options" title="History options" />}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger>
-        <DropdownMenuContent align="end" positionerClassName="z-[80]">
-          <DropdownMenuItem onClick={() => setArchived(!archived)}>{archived ? <History /> : <Archive />}{archived ? "Recent conversations" : "Archived conversations"}</DropdownMenuItem>
-          <DropdownMenuItem disabled={loading} onClick={() => { setMutationError(null); list.refresh(); }}><RefreshCw />Refresh history</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </header> : <header className="flex min-h-8 min-w-0 items-center gap-1">
+    </> : <header className="flex min-h-8 min-w-0 items-center gap-1">
       {onClose ? <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={open ? "Back to conversation" : closeLabel} title={open ? "Back to conversation" : closeLabel} onClick={() => { if (open) setOpen(false); else onClose(); }}><ArrowLeft aria-hidden="true" /></Button> : null}
       <h2 className="min-w-0 flex-1 truncate px-1 text-xs font-medium" title={history.conversation?.title || "New conversation"}>{history.loading ? "Loading history…" : history.conversation ? <span data-no-translate>{history.conversation.title}</span> : "New conversation"}</h2>
       <div role="group" aria-label="Conversation actions" className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
@@ -133,6 +132,18 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
           </> : null}
         </div>
         {archived ? <Button type="button" size="xs" variant="ghost" className="self-start px-2 text-muted-foreground" onClick={() => setArchived(false)}><ArrowLeft aria-hidden="true" />Recent conversations</Button> : null}
+        <div className="flex shrink-0 items-center justify-between gap-2 ps-2">
+          <h2 className="text-xs font-semibold text-muted-foreground">{firstRailLabel}</h2>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground hover:bg-foreground/5" aria-label="History options" title="History options" />}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" positionerClassName="z-[80]">
+              <DropdownMenuItem onClick={() => setArchived(!archived)}>{archived ? <History /> : <Archive />}{archived ? "Recent conversations" : "Archived conversations"}</DropdownMenuItem>
+              <DropdownMenuItem disabled={loading} onClick={() => { setMutationError(null); list.refresh(); }}><RefreshCw />Refresh history</DropdownMenuItem>
+              {onSettings ? <DropdownMenuItem onClick={onSettings}><Settings2 />AI settings</DropdownMenuItem> : null}
+              {onClose ? <DropdownMenuItem onClick={onClose}><ArrowLeft />{closeLabel}</DropdownMenuItem> : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </> : <div className="space-y-3">
         <p className="text-xs text-muted-foreground"><span>{all ? "History from all pages" : "History for this page"}</span>{" · "}<span>Automatically deleted after 7 days, including pinned and archived conversations.</span></p>
         <label className="block"><span className="sr-only">Search saved conversations</span><Input value={search} maxLength={160} onChange={(e) => setSearch(e.target.value)} placeholder="Search titles and messages…" /></label>
@@ -146,7 +157,7 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
         {unavailable ? <p className="text-xs text-muted-foreground">Some conversations are unavailable because their records or access have changed.</p> : null}
         {loading && !items.length ? <p role="status" className={rail ? "px-2 py-1 text-xs text-muted-foreground" : "text-xs text-muted-foreground"}>Loading conversations…</p> : !error && list.loaded && !items.length ? <p className={rail ? "px-2 py-1 text-xs text-muted-foreground" : "py-3 text-xs text-muted-foreground"}>{searching ? "No matching conversations." : archived ? "No archived conversations." : "Your saved conversations will appear here."}</p> : null}
         {groups.map(group => <div key={group.label}>
-          {group.label && group.items.length ? <h2 className="mb-1 px-2 text-xs font-semibold text-muted-foreground">{group.label}</h2> : null}
+          {group.label && group.label !== firstRailLabel && group.items.length ? <h2 className="mb-1 px-2 text-xs font-semibold text-muted-foreground">{group.label}</h2> : null}
           <ul className={rail ? "space-y-px" : "space-y-2"}>
           {group.items.map((item) => {
             const current = history.conversation?.id === item.id;

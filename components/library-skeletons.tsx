@@ -1,4 +1,4 @@
-import { HeaderSkeleton, LoadingRegion } from "@/components/page-skeletons";
+import { LoadingRegion } from "@/components/page-skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export function DocumentsSkeleton() {
@@ -31,14 +31,5 @@ export function PortalLibrarySkeleton() {
     <div className="ptl-live-section"><div className="ptl-performance"><div className="ptl-performance-period"><Skeleton className="h-4 w-20" /></div><dl>{[0, 1, 2, 3].map(index => <div key={index} className="ptl-performance-metric"><dt><Skeleton className="h-3 w-20 max-w-full" /></dt><dd><Skeleton className="h-4 w-24 max-w-full" /></dd></div>)}</dl></div><div className="ptl-live-card"><Skeleton className="absolute inset-0 h-full w-full rounded-none" /><div className="ptl-live-info"><div className="ptl-live-details space-y-2"><Skeleton className="h-6 w-40" /><Skeleton className="h-3 w-56 max-w-full" /></div><div className="ptl-live-actions"><Skeleton className="h-8 w-20 rounded-full" /><Skeleton className="h-8 w-24 rounded-full" /></div></div></div></div>
     <div className="ptl-library"><Skeleton className="mb-3 h-6 w-36" /><div className="ptl-draft-row rounded-xl border"><Skeleton className="ptl-draft-thumb" /><Skeleton className="h-5 min-w-0 flex-1" /><Skeleton className="h-8 w-24" /></div></div>
     <div className="ptl-templates"><Skeleton className="mb-3 h-6 w-28" /><div className="ptl-template-grid">{[0, 1, 2].map(index => <Skeleton key={index} className="aspect-[1.5] w-full rounded-xl" />)}</div></div>
-  </LoadingRegion>;
-}
-
-export function AiLeadsSkeleton() {
-  return <LoadingRegion label="Loading AI Leads" className="min-w-0 space-y-6"><HeaderSkeleton />
-    <div className="flex flex-wrap justify-between gap-3"><Skeleton className="h-9 w-72 max-w-full" /><Skeleton className="h-9 w-36" /></div>
-    <div className="grid gap-4 border-b pb-5 sm:grid-cols-3">{[0, 1, 2].map(index => <div key={index} className="space-y-2"><Skeleton className="h-3 w-24" /><Skeleton className="h-5 w-full" /></div>)}</div>
-    <div className="flex flex-wrap gap-3">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-10 min-w-28 flex-1" />)}</div>
-    <div className="divide-y rounded-xl border">{Array.from({ length: 6 }, (_, index) => <div key={index} className="flex items-center gap-4 px-4 py-4"><Skeleton className="size-8 shrink-0 rounded-full" /><Skeleton className="h-4 min-w-0 flex-1" /><Skeleton className="h-4 min-w-0 flex-1" /><Skeleton className="hidden h-5 w-24 sm:block" /></div>)}</div>
   </LoadingRegion>;
 }

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, FileSpreadsheet, FileText, LoaderCircle } from "lucide-react";
 import { useLanguage } from "@/components/language-provider";
 import { Button } from "@/components/ui/button";
 import { replyFileName, type ReplyFileFormat, type ReplyFiles } from "@/lib/ai/reply-files";
+import type { FileEditorSource } from "@/lib/file-editor";
 
 export type InlineReplyFiles = Partial<Record<ReplyFileFormat, string>>;
 export type ReplyPdfPreview = { title: string; name: string; path?: string; inlineFile?: string };
@@ -36,12 +37,13 @@ function saveDownload(file: Blob, name: string) {
   }
 }
 
-export function AiReplyFiles({ files, conversationId, inlineFiles, onAccessLost, onPreviewPdf }: {
+export function AiReplyFiles({ files, conversationId, inlineFiles, onAccessLost, onPreviewPdf, renderCsvEditor }: {
   files: ReplyFiles;
   conversationId?: string;
   inlineFiles?: InlineReplyFiles;
   onAccessLost?: () => void;
   onPreviewPdf?: (pdf: ReplyPdfPreview, trigger: HTMLButtonElement) => void;
+  renderCsvEditor?: (source: FileEditorSource & { format: "csv" }) => ReactNode;
 }) {
   const { t } = useLanguage();
   const requestId = files.requestId;
@@ -51,27 +53,29 @@ export function AiReplyFiles({ files, conversationId, inlineFiles, onAccessLost,
   return <div role="group" aria-label={t("Generated files")} className="mt-3 flex flex-wrap gap-2">
     {available.map(format => <ReplyFileCard key={format} title={files.title} format={format} inlineFile={requestId ? undefined : inlineFiles?.[format]}
       path={replyFilePath(format, requestId, conversationId)}
-      onAccessLost={onAccessLost} onPreviewPdf={onPreviewPdf} />)}
+      onAccessLost={onAccessLost} onPreviewPdf={onPreviewPdf} renderCsvEditor={renderCsvEditor} />)}
   </div>;
 }
 
 export function ReplyPdfDownloadButton({ pdf, onAccessLost }: { pdf: ReplyPdfPreview; onAccessLost?: () => void }) {
-  return <ReplyFileCard title={pdf.title} format="pdf" inlineFile={pdf.inlineFile} path={pdf.path} onAccessLost={onAccessLost} iconOnly />;
+  return <ReplyFileCard title={pdf.title} format="pdf" filename={pdf.name} inlineFile={pdf.inlineFile} path={pdf.path} onAccessLost={onAccessLost} iconOnly />;
 }
 
-function ReplyFileCard({ title, format, inlineFile, path, onAccessLost, onPreviewPdf, iconOnly = false }: {
+function ReplyFileCard({ title, format, filename, inlineFile, path, onAccessLost, onPreviewPdf, renderCsvEditor, iconOnly = false }: {
   title: string;
   format: ReplyFileFormat;
+  filename?: string;
   inlineFile?: string;
   path?: string;
   onAccessLost?: () => void;
   onPreviewPdf?: (pdf: ReplyPdfPreview, trigger: HTMLButtonElement) => void;
+  renderCsvEditor?: (source: FileEditorSource & { format: "csv" }) => ReactNode;
   iconOnly?: boolean;
 }) {
   const { t } = useLanguage();
   const [status, setStatus] = useState<"idle" | "loading" | "started" | "expired" | "forbidden" | "missing" | "error">("idle");
   const download = useRef<AbortController | null>(null);
-  const name = replyFileName(title, format);
+  const name = filename ?? replyFileName(title, format);
   const Icon = format === "pdf" ? FileText : FileSpreadsheet;
   useEffect(() => () => download.current?.abort(), []);
 
@@ -120,6 +124,8 @@ function ReplyFileCard({ title, format, inlineFile, path, onAccessLost, onPrevie
     : status === "forbidden" || status === "missing" ? "This file is no longer available."
       : status === "error" ? "Could not download this file. Try again." : undefined;
   const downloadLabel = `${t("Download")} ${name}`;
+  const csvSource = format === "csv" && !inaccessible ? path ? { kind: "reply", name, format, path } as const
+    : typeof inlineFile === "string" ? { kind: "inline", name, format, inlineFile } as const : undefined : undefined;
   const cardContent = <>
     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><Icon aria-hidden="true" /></span>
     <span className="grid min-w-0"><span className="truncate text-sm" data-no-translate>{name}</span><span className="text-xs font-normal text-muted-foreground">{format.toUpperCase()}</span></span>
@@ -141,11 +147,14 @@ function ReplyFileCard({ title, format, inlineFile, path, onAccessLost, onPrevie
         {cardContent}
       </Button>
       {downloadButton}
-    </div> : <Button type="button" variant="outline" className="h-auto min-h-12 max-w-full justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left"
+    </div> : <div className="flex items-center gap-1">
+      <Button type="button" variant="outline" className="h-auto min-h-12 min-w-0 max-w-full justify-start gap-2.5 rounded-xl px-2.5 py-2 text-left"
       disabled={loading || inaccessible} aria-label={downloadLabel} title={name} onClick={() => void downloadFile()}>
       {cardContent}
       <span className="ml-2 flex">{downloadIcon}</span>
-    </Button>}
+      </Button>
+      {csvSource ? renderCsvEditor?.(csvSource) : null}
+    </div>}
     <p role="status" className="sr-only">{loading ? t("Preparing file download…") : status === "started" ? t("Download started.") : ""}</p>
     {error ? <p role="alert" className={iconOnly
       ? "absolute end-0 top-full z-10 mt-1 w-max max-w-56 rounded-lg border border-border bg-background px-3 py-2 text-xs text-destructive shadow-sm"

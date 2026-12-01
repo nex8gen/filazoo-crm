@@ -1,0 +1,212 @@
+.lead-country-picker-trigger {
+  cursor: pointer;
+  text-align: start;
+}
+
+.lead-country-picker-trigger:disabled {
+  cursor: default;
+  opacity: .55;
+}
+
+.lead-country-picker-trigger-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.lead-country-picker-trigger-copy > span {
+  overflow: hidden;
+  color: var(--foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.lead-country-picker-trigger-copy > .lead-country-picker-field-label {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 16px;
+}
+
+.lead-country-picker-trigger[data-popup-open] .lead-catalog-field-chevron {
+  rotate: 180deg;
+}
+
+.lead-country-picker-positioner {
+  z-index: 70;
+}
+
+.lead-country-picker-popup {
+  display: flex;
+  width: min(var(--anchor-width, 45rem), 45rem, calc(100vw - 24px));
+  max-height: min(24rem, var(--available-height, 70vh));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + .5rem);
+  outline: none;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 12px 36px var(--glass-shadow), 0 3px 10px var(--glass-shadow);
+  transform-origin: var(--transform-origin);
+  transition: opacity 150ms ease, scale 150ms ease;
+}
+
+.lead-country-picker-popup[data-starting-style],
+.lead-country-picker-popup[data-ending-style] {
+  opacity: 0;
+  scale: .98;
+}
+
+.lead-country-picker-search {
+  display: flex;
+  min-height: 38px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 12px 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + .25rem);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+}
+
+.lead-country-picker-search:focus-within {
+  border-color: var(--ring);
+}
+
+.lead-country-picker-search > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.lead-country-picker-search > input {
+  min-width: 0;
+  flex: 1;
+  padding-block: 7px;
+  outline: none;
+  background: transparent;
+  color: var(--popover-foreground);
+  font-size: 14px;
+}
+
+.lead-country-picker-search > input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.lead-country-picker-scope {
+  flex: none;
+  padding: 8px 12px 0;
+}
+
+.lead-country-picker-tabs {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.lead-country-picker-regions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: thin;
+}
+
+.lead-country-picker-regions > button {
+  flex: none;
+  padding: 5px 7px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.lead-country-picker-regions > button:hover,
+.lead-country-picker-option:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.lead-country-picker-regions > button[aria-selected="true"],
+.lead-country-picker-option[aria-pressed="true"] {
+  background: var(--brand-soft);
+  color: var(--primary);
+}
+
+.lead-country-picker-regions > button:focus-visible,
+.lead-country-picker-option:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.lead-country-picker-options {
+  min-height: 0;
+  flex: 1 1 13rem;
+  padding: 10px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.lead-country-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr));
+  align-items: stretch;
+  gap: 4px;
+}
+
+.lead-country-picker-option {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  height: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.lead-country-picker-flag {
+  width: 20px;
+  height: 15px;
+  flex: none;
+  border-radius: 2px;
+  object-fit: cover;
+}
+
+.lead-country-picker-selected {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.lead-country-picker-empty {
+  padding: 10px 8px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .lead-country-picker-search > input { font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lead-country-picker-popup { transition: none; }
+}

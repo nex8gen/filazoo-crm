@@ -45,7 +45,7 @@ export const navigation: NavigationGroup[] = [
     icon: Building2,
     items: [
       { label: "Companies", href: "/companies", icon: Building2, description: "Accounts and prospects" },
-      { label: "AI Leads", href: "/lead-channel/ai-leads", icon: Sparkles, badge: "Beta", description: "Find business buyers and public contact details for your products" },
+      { label: "AI Leads", href: "/lead-channel/ai-leads", icon: Sparkles, badge: "Beta", description: "Find companies by country and product" },
       { label: "Segments", href: "/segments", icon: Tags, description: "Companies grouped by business segment" },
     ],
   },

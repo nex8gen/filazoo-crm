@@ -89,7 +89,7 @@ async function assistantResponse(request: Request, report: (progress: ResearchPr
     parsed.data.completedActionIds = [];
     parsed.data.pageLabel = "CRM workspace";
   }
-  if (!policy.features.pageContext || restricted || viewer.role !== "admin") {
+  if (!policy.features.pageContext || restricted || viewer.role !== "admin" || parsed.data.pathname === "/lead-channel/ai-leads") {
     parsed.data.pageText = "";
     if (parsed.data.pageContext) { delete parsed.data.pageContext.flowDraft; delete parsed.data.pageContext.flowUnsaved; delete parsed.data.pageContext.flowAnalytics; }
   }

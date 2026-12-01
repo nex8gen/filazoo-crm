@@ -9,7 +9,7 @@ export const agentDomains = ["customers", "quotations", "invoices", "orders", "p
 export type AgentDomain = (typeof agentDomains)[number];
 export const guidedAgentFeatures = [
   { domain: "email", name: "Create, review and schedule an email campaign", href: "/email/campaigns", reason: "Use Campaigns to set the name and date, choose included and excluded audiences, select a connected sender and saved template, then review recipients and content before confirming sending or scheduling." },
-  { domain: "customers", name: "Find new business leads and review public contacts", href: "/lead-channel/ai-leads", reason: "Choose workspace products, target locations and a bounded research search on AI Leads; review evidence and select which prospects to save." },
+  { domain: "customers", name: "Find companies by country and product", href: "/lead-channel/ai-leads", reason: "Choose a country and describe a product on AI Leads to identify relevant company categories and browse matches in the directory." },
   { domain: "settings", name: "Connect mailboxes, OAuth or ERP", href: "/settings/apps", reason: "Credentials and account authorization stay in the connection form." },
   { domain: "settings", name: "Password, sessions, avatar, workspace membership and ownership", href: "/settings", reason: "Use the account/team security controls for identity or ownership changes and binary uploads." },
   { domain: "products", name: "Upload product images", href: "/products", reason: "Select the actual image file in the product editor." },

@@ -120,10 +120,10 @@ const prompts = {
     ["Draft segment outreach", "Prepare a relevant outreach draft for the selected customer segment using its saved criteria and product facts. Ask which segment and campaign goal to use if unclear."],
   ]),
   leads: promptSet("AI Leads", [
-    ["Review lead fit", "Review the leads shown on this page for relevant business and product fit. Separate verified company facts from estimates and explain which leads deserve attention."],
-    ["Check lead completeness", "Review the saved leads on this page for missing company, source, and contact details. Distinguish verified public contact information from unavailable details."],
-    ["Draft a lead introduction", "Prepare a personalized introduction for a selected lead using verified public business facts and our saved products. Ask which lead and contact to use if unclear."],
-    ["Plan lead follow-ups", "Propose a follow-up plan for selected saved leads using their business fit, prior contact, and saved requests. Ask which leads to include if none are selected."],
+    ["Explain a product match", "Explain how the product shown in the directory search relates to the matched categories. Ask for the product and categories if they are missing."],
+    ["Compare matched categories", "Compare the visible directory categories for the product. Identify which categories are most directly relevant and explain why."],
+    ["Review directory results", "Summarize the visible company directory results by country and category using only the fields shown on this page."],
+    ["Refine a product search", "Suggest a more specific product name or short description for the company directory search. Use the product and target country provided."],
   ]),
   pipeline: promptSet("Pipeline", [
     ["Review pipeline health", "Review the accessible customer pipeline for stage distribution, inactive opportunities, and missing next steps. Use saved activity and do not assume historical stage dates are available."],

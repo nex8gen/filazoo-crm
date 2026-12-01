@@ -1,20 +1,14 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import dynamic from "next/dynamic";
-import { FileText, LoaderCircle, Plus, X } from "lucide-react";
+import { FileText, Plus, X } from "lucide-react";
 import type { DocumentPdfView } from "@/components/document-pdf-preview";
 import { useLanguage } from "@/components/language-provider";
 import { ReplyPdfDownloadButton, type ReplyPdfPreview } from "@/components/ui/ai-reply-files";
 import { Button } from "@/components/ui/button";
+import { PdfEditorPreview, type ReplyPdfDraft } from "@/components/ui/pdf-editor-preview";
+import type { ReplyPdfDocument } from "@/lib/ai/reply-pdf-document";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-
-const DocumentPdfPreview = dynamic(() => import("@/components/document-pdf-preview").then(module => module.DocumentPdfPreview), {
-  ssr: false,
-  loading: () => <div role="status" className="flex min-h-0 flex-1 items-center justify-center gap-2 bg-muted text-sm text-muted-foreground">
-    <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />Loading PDF viewer…
-  </div>,
-});
 
 export type ReplyPdfTab = { id: string; pdf: ReplyPdfPreview };
 
@@ -37,6 +31,10 @@ export function AiReplyPdfPane({ tabs, activeTabId, availableFiles, id, onSelect
   const { t } = useLanguage();
   const tabButtons = useRef(new Map<string, HTMLButtonElement>());
   const [views, setViews] = useState(() => new Map<string, DocumentPdfView>());
+  const [editingTabs, setEditingTabs] = useState(() => new Set<string>());
+  const [editedFiles, setEditedFiles] = useState(() => new Map<string, Uint8Array>());
+  const [replyDrafts, setReplyDrafts] = useState(() => new Map<string, ReplyPdfDraft>());
+  const [editorActions, setEditorActions] = useState<HTMLDivElement | null>(null);
   const menuSelection = useRef<string | null>(null);
   useLayoutEffect(() => { focusTab(tabButtons.current.get(activeTabId)); }, [activeTabId]);
 
@@ -45,12 +43,37 @@ export function AiReplyPdfPane({ tabs, activeTabId, availableFiles, id, onSelect
   const pdf = activeTab.pdf;
   const otherFiles = availableFiles.filter(file => file.id !== activeTabId);
   const source = pdf.path ? { url: pdf.path } : { inlineFile: pdf.inlineFile ?? "" };
+  const editorFile = pdf.path ? { kind: "reply", name: pdf.name, format: "pdf", path: pdf.path } as const
+    : { kind: "inline", name: pdf.name, format: "pdf", inlineFile: pdf.inlineFile ?? "" } as const;
+  const editing = editingTabs.has(activeTabId);
+
+  function setEditing(tabId: string, value: boolean) {
+    setEditingTabs(previous => {
+      const next = new Set(previous);
+      if (value) next.add(tabId);
+      else next.delete(tabId);
+      return next;
+    });
+  }
 
   function closeTab(index: number) {
     const tabId = tabs[index].id;
     const focusId = tabId === activeTabId ? (tabs[index + 1] ?? tabs[index - 1])?.id : activeTabId;
     if (focusId) focusTab(tabButtons.current.get(focusId));
     setViews(current => {
+      if (!current.has(tabId)) return current;
+      const next = new Map(current);
+      next.delete(tabId);
+      return next;
+    });
+    setEditing(tabId, false);
+    setEditedFiles(current => {
+      if (!current.has(tabId)) return current;
+      const next = new Map(current);
+      next.delete(tabId);
+      return next;
+    });
+    setReplyDrafts(current => {
       if (!current.has(tabId)) return current;
       const next = new Map(current);
       next.delete(tabId);
@@ -63,6 +86,14 @@ export function AiReplyPdfPane({ tabs, activeTabId, availableFiles, id, onSelect
     setViews(current => {
       const saved = current.get(tabId);
       return saved?.pageNumber === view.pageNumber && saved.zoom === view.zoom ? current : new Map(current).set(tabId, view);
+    });
+  }
+
+  function rememberReplyDraft(tabId: string, document: ReplyPdfDocument, exported: boolean) {
+    setReplyDrafts(current => {
+      const previous = current.get(tabId);
+      const next = exported ? { document: previous?.document ?? document, exported: document } : { document, exported: previous?.exported };
+      return new Map(current).set(tabId, next);
     });
   }
 
@@ -84,9 +115,10 @@ export function AiReplyPdfPane({ tabs, activeTabId, availableFiles, id, onSelect
     if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
-    onClose();
+    if (editing) setEditing(activeTabId, false);
+    else onClose();
   }}>
-    <header className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-1.5">
+    <header className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-1.5">
       <div role="tablist" aria-label={t("PDF tabs")} className="workspace-ai-pdf-tab-list flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:thin]">
         {tabs.map((tab, index) => {
           const selected = tab.id === activeTabId;
@@ -117,6 +149,7 @@ export function AiReplyPdfPane({ tabs, activeTabId, availableFiles, id, onSelect
           </DropdownMenuItem>)}
         </DropdownMenuContent>
       </DropdownMenu> : null}
+      <div ref={setEditorActions} className="shrink-0" />
       <ReplyPdfDownloadButton key={activeTabId} pdf={pdf} onAccessLost={onAccessLost} />
       <Button type="button" variant="ghost" size="icon-sm" aria-label={t("Close preview")} title={t("Close preview")} onClick={onClose}>
         <X aria-hidden="true" />
@@ -125,7 +158,11 @@ export function AiReplyPdfPane({ tabs, activeTabId, availableFiles, id, onSelect
     {tabs.map(tab => {
       const selected = tab.id === activeTabId;
       return <div key={tab.id} id={`${id}-panel-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`} hidden={!selected} tabIndex={selected ? 0 : -1} className={selected ? "flex min-h-0 flex-1 flex-col" : undefined}>
-        {selected ? <DocumentPdfPreview {...source} name={pdf.name} initialView={views.get(tab.id)} onViewChange={view => rememberView(tab.id, view)} onAccessLost={onAccessLost} /> : null}
+        {selected ? <PdfEditorPreview original={source} file={editorFile} layout="pane" initialView={views.get(tab.id)}
+          onViewChange={view => rememberView(tab.id, view)} onAccessLost={onAccessLost} editing={editing} editedBytes={editedFiles.get(tab.id)}
+          replyDraft={replyDrafts.get(tab.id)} onReplyDraft={(document, exported) => rememberReplyDraft(tab.id, document, exported)}
+          actionsHost={editorActions} onStart={() => setEditing(tab.id, true)}
+          onEdit={bytes => setEditedFiles(current => new Map(current).set(tab.id, bytes))} onDone={() => setEditing(tab.id, false)} /> : null}
       </div>;
     })}
   </aside>;

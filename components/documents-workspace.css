@@ -92,7 +92,7 @@
 .library-preview-heading{position:sticky;top:0;z-index:2;background:var(--background);font-size:12px;padding:10px 20px}
 .library-preview-body{padding:20px}.library-preview-file-heading{gap:12px;margin-bottom:20px}.library-preview-file-heading h3{ font-size: var(--ui-text-heading); font-weight: 500; line-height: var(--ui-leading-prose); }
 .library-preview-actions>button:first-child{width:auto;flex:1;min-width:0}
-.library-preview-desktop{overflow-x:hidden}
+.library-preview-desktop{overflow-x:hidden;scrollbar-gutter:stable}
 .library-detail-section h4{font-size:12px;font-weight:600;color:var(--muted-foreground);margin-bottom:10px}.library-detail-section{margin-top:20px;padding-top:18px}
 .library-detail-section>p.text-sm{font-size:13px}.library-tags>span{font-size:12px;background:color-mix(in srgb,var(--muted) 45%,var(--background));border-radius:5px}
 .library-form label{font-size:13px}.library-form select{font-size:13px}.library-form input,.library-form textarea{font-size:13px}

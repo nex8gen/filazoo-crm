@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { companySegmentOptions, contactRoleOptions, normalizeOption, type CountryOption } from "@/lib/company-form-options";
+import { countryFlagCode } from "@/lib/country-flags";
 
 type LocationData = { countries?: CountryOption[]; cities?: string[] };
 const locationCache = new Map<string, LocationData>();
@@ -74,18 +75,22 @@ function SearchableField({ id, name, label, value, onChange, options, placeholde
   </div>;
 }
 
-export function CompanyLocationFields({ disabled }: { disabled: boolean }) {
-  const [country, setCountry] = useState("");
-  const [city, setCity] = useState("");
+export function CompanyLocationFields({ disabled, initialCountry = "", initialCity = "" }: { disabled: boolean; initialCountry?: string; initialCity?: string }) {
+  const [country, setCountry] = useState(initialCountry);
+  const [city, setCity] = useState(initialCity);
   const countries = useLocations("/api/locations");
   const countryOptions = countries.data?.countries ?? [];
-  const selectedCountry = countryOptions.find((option) => option.name === country);
+  const knownCountries = countryOptions.map(option => option.name);
+  // Keep the directory's saved market selectable when its label differs from the location API.
+  if (initialCountry && !knownCountries.includes(initialCountry)) knownCountries.unshift(initialCountry);
+  const initialCountryCode = country === initialCountry && initialCountry ? countryFlagCode(initialCountry)?.toUpperCase() : undefined;
+  const selectedCountry = countryOptions.find(option => option.name === country || option.code === initialCountryCode);
   const cities = useLocations(selectedCountry ? `/api/locations?country=${selectedCountry.code}` : null);
   return <>
     <div className="space-y-2">
       <SearchableField id="company-country" name="country" label="Country" value={country} onChange={setCountry}
-        options={countryOptions.map((option) => option.name)} keywords={(name) => { const code = countryOptions.find((option) => option.name === name)?.code; return `${code ?? ""} ${code === "US" ? "USA America" : code === "GB" ? "UK Britain" : code === "AE" ? "UAE" : ""}`; }}
-        placeholder={countries.loading ? "Loading countries…" : "Search or choose a country"} disabled={disabled || countries.loading || Boolean(countries.error)} loading={countries.loading} />
+        options={knownCountries} keywords={(name) => { const code = countryOptions.find((option) => option.name === name)?.code; return `${code ?? ""} ${code === "US" ? "USA America" : code === "GB" ? "UK Britain" : code === "AE" ? "UAE" : ""}`; }}
+        placeholder={countries.loading ? "Loading countries…" : "Search or choose a country"} disabled={disabled || (!initialCountry && (countries.loading || Boolean(countries.error)))} loading={countries.loading} />
       {countries.error ? <NotificationToast>Unable to load countries. <Button type="button" variant="link" size="sm" onClick={countries.retry}>Retry</Button></NotificationToast> : null}
     </div>
     <div className="space-y-2">

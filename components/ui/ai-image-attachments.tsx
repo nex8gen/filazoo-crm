@@ -2,7 +2,7 @@
 import { NotificationToast } from "@/components/ui/notification-toast";
 
 
-import { useId, useRef, useState, type ClipboardEvent } from "react";
+import { useId, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { AppWindow, FileText, Folder, FolderOpen, Globe, ImagePlus, Paperclip, Plus, X } from "lucide-react";
 import { MAX_CHAT_ATTACHMENTS, chatImageLimitError, type ChatImage, type ChatFile } from "@/lib/ai/image-input";
@@ -151,7 +151,10 @@ export function AiImagePicker({ attachments, disabled = false, menuAnchor, webSe
   </>;
 }
 
-export function AiImagePreviews({ images, files, onRemove, disabled = false }: { images?: ChatImage[]; files?: ChatFile[]; onRemove?: (index: number) => void; disabled?: boolean }) {
+export function AiImagePreviews({ images, files, onRemove, disabled = false, renderFileAction }: {
+  images?: ChatImage[]; files?: ChatFile[]; onRemove?: (index: number) => void; disabled?: boolean;
+  renderFileAction?: (file: ChatFile, index: number) => ReactNode;
+}) {
   if (!images?.length && !files?.length) return null;
   return <div className="my-2 flex flex-wrap gap-2">{images?.map((image, index) => <div key={`${index}-${image.name}`} className="relative w-20 overflow-hidden rounded-lg border bg-background">
     {/* Local data URLs are already sized for previews and never need image optimization. */}
@@ -159,9 +162,10 @@ export function AiImagePreviews({ images, files, onRemove, disabled = false }: {
     <img src={image.dataUrl} alt={image.name} className="h-16 w-full object-contain" />
     <p data-no-translate title={image.name} className="truncate px-1.5 py-1 text-[10px] text-muted-foreground">{image.name}</p>
     {onRemove ? <button type="button" disabled={disabled} onClick={() => onRemove(index)} aria-label={`Remove ${image.name}`} className="absolute right-0.5 top-0.5 grid size-5 place-items-center rounded-full border bg-background/95 disabled:opacity-50"><X aria-hidden="true" className="size-3" /></button> : null}
-  </div>)}{files?.map((file, index) => <div key={`file-${index}-${file.name}`} className="relative flex w-36 items-center gap-2 rounded-lg border bg-background px-2 py-3 pr-6">
+  </div>)}{files?.map((file, index) => <div key={`file-${index}-${file.name}`} className={`relative flex w-36 items-center gap-2 rounded-lg border bg-background px-2 ${renderFileAction ? "min-h-12 py-1" : "py-3 pr-6"}`}>
     <FileText aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-    <span data-no-translate title={file.name} className="min-w-0 truncate text-xs">{file.name}</span>
+    <span data-no-translate title={file.name} className="min-w-0 flex-1 truncate text-xs">{file.name}</span>
+    {renderFileAction?.(file, index)}
     {onRemove ? <button type="button" disabled={disabled} onClick={() => onRemove((images?.length ?? 0) + index)} aria-label={`Remove ${file.name}`} className="absolute right-0.5 top-0.5 grid size-5 place-items-center rounded-full border bg-background/95 disabled:opacity-50"><X aria-hidden="true" className="size-3" /></button> : null}
   </div>)}</div>;
 }

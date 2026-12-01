@@ -21,7 +21,7 @@
 }
 
 /* Scope AI controls so the rest of the workspace keeps its own palette. */
-.ai-surface, .ai-composer, [data-ai-workspace], .workspace-ai-launcher, .lead-discovery, .lead-search-dialog {
+.ai-surface, .ai-composer, [data-ai-workspace], .workspace-ai-launcher {
   --primary: var(--ai-foreground);
   --primary-foreground: var(--ai-contrast);
   --ring: var(--ai-accent);

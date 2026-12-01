@@ -312,9 +312,9 @@
     },
     {
       "domain": "customers",
-      "name": "Find new business leads and review public contacts",
+      "name": "Find companies by country and product",
       "href": "/lead-channel/ai-leads",
-      "reason": "Choose workspace products, target locations and a bounded research search on AI Leads; review evidence and select which prospects to save."
+      "reason": "Choose a country and describe a product on AI Leads to identify relevant company categories and browse matches in the directory."
     },
     {
       "domain": "settings",
@@ -409,22 +409,10 @@
       "explanation": "Use Create image in the composer to submit a prompt and review the result. The server checks workspace AI access and reserves credits before requesting an image. Generation starts only from the image dialog."
     },
     {
-      "surface": "app/api/ai/leads/profile/route.ts#POST",
+      "surface": "app/api/ai/leads/catalog/route.ts#POST",
       "mode": "guided",
       "tools": [],
-      "explanation": "Use AI Leads to review the product category and buyer profile, select target groups and locations, run bounded research, inspect qualification evidence and save selected prospects. General chat must hand off to this page."
-    },
-    {
-      "surface": "app/api/ai/leads/route.ts#PATCH",
-      "mode": "guided",
-      "tools": [],
-      "explanation": "Use AI Leads to review the product category and buyer profile, select target groups and locations, run bounded research, inspect qualification evidence and save selected prospects. General chat must hand off to this page."
-    },
-    {
-      "surface": "app/api/ai/leads/route.ts#POST",
-      "mode": "guided",
-      "tools": [],
-      "explanation": "Use AI Leads to review the product category and buyer profile, select target groups and locations, run bounded research, inspect qualification evidence and save selected prospects. General chat must hand off to this page."
+      "explanation": "Use AI Leads to choose a country and product and browse matching entries in the shared company directory. Product classification uses a bounded text request under the signed-in workspace's AI settings and allowance. General chat hands off to the page."
     },
     {
       "surface": "app/api/ai/reply-requests/route.ts#PATCH",

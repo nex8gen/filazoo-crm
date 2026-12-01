@@ -42,6 +42,7 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
   // Soft navigation preserves its originating workspace; hard loads use the company list.
   const pathname = companyPopupOpen ? companyListBackground ? "/companies" : `/${backgroundSegments.filter(segment => !segment.startsWith("(")).join("/")}` : currentPathname;
   const isHome = pathname === "/";
+  const isAiLeads = pathname === "/lead-channel/ai-leads";
   const router = useRouter();
   const isPurchaseOrders = pathname === "/purchase-orders" || pathname.startsWith("/purchase-orders/");
   const { expanded: sidebarExpanded, toggle: toggleSidebar, isDesktop } = useWorkspaceSidebar(isPurchaseOrders ? "filazoo:po-sidebar-expanded:v1" : undefined);
@@ -58,6 +59,11 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
   }, [isSettings, toggleSidebar]);
   const isPortalEditor = pathname.startsWith("/customer-portal/themes/");
   const usesViewportCanvas = isMessenger || isFlowBuilder || isEmails || isDocuments || isPortalEditor;
+  const workspaceContentLayout = usesViewportCanvas
+    ? "overflow-hidden p-0"
+    : isSettings
+      ? "overflow-y-auto p-0 lg:overflow-hidden"
+      : `overflow-y-auto overscroll-y-contain pb-6 ${isAiLeads ? "ai-leads-content" : "px-5 pt-4 sm:px-6"}`;
   const [commandOpen, setCommandOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -153,8 +159,8 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
 
       <PageHeaderProvider key={isSettings ? "settings" : "workspace"}>
         <div data-home={isHome || undefined} hidden={pageAiOpen} inert={pageAiOpen || undefined} className={`workspace-page flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background transition-transform duration-300 ease-out lg:ml-[var(--workspace-sidebar-width)] ${sidebarAiOpen ? "max-lg:-translate-x-full lg:mr-[calc(var(--workspace-ai-width)+4px)]" : "translate-x-0 lg:mr-0"}`}>
-          {!isSettings && !isPortalEditor ? <WorkspacePageHeader pathname={pathname} /> : null}
-          <main id="workspace-content" tabIndex={-1} className={`${isHome ? "scrollbar-hidden " : ""}${isEmails || isDocuments || isSettings ? "" : "crm-workspace-content"} min-h-0 w-full flex-1 outline-none ${usesViewportCanvas ? "overflow-hidden p-0" : isSettings ? "overflow-y-auto p-0 lg:overflow-hidden" : "overflow-y-auto overscroll-y-contain px-5 pb-6 pt-4 sm:px-6"}`}><WorkspaceTableHeaders /><CompanyProfileReturnContext value={companyListBackground ? "/companies" : undefined}>{children}</CompanyProfileReturnContext></main>
+          {!isSettings && !isPortalEditor && !isAiLeads ? <WorkspacePageHeader pathname={pathname} /> : null}
+          <main id="workspace-content" tabIndex={-1} className={`${isHome ? "scrollbar-hidden " : ""}${isEmails || isDocuments || isSettings ? "" : "crm-workspace-content"} min-h-0 w-full flex-1 outline-none ${workspaceContentLayout}`}><WorkspaceTableHeaders /><CompanyProfileReturnContext value={companyListBackground ? "/companies" : undefined}>{children}</CompanyProfileReturnContext></main>
         </div>
       </PageHeaderProvider>
 
