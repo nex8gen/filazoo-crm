@@ -35,15 +35,18 @@ export const legacyPlans = [
 ] as const;
 /** Frozen historical pack for existing orders; new recharges use catalog v5. */
 export const creditPacks = [{ id: "credits_3000", name: "3,000 AI credits", credits: 3000, amountFen: 6900, amountCents: 1000 }] as const;
-export function orderProduct(order: Pick<SubscriptionOrder, "plan_id" | "catalog_version" | "kind" | "seats" | "period_months" | "credit_quantity" | "credit_rate_micros">) {
-  if (order.period_months !== undefined && order.period_months !== 1 && order.period_months !== 12) return undefined;
-  if ((order.catalog_version ?? 1) < 3 && (order.period_months ?? 1) !== 1) return undefined;
+export function orderProduct(order: Pick<SubscriptionOrder, "plan_id" | "catalog_version" | "kind" | "seats" | "period_months" | "credit_quantity" | "credit_rate_micros" | "subscription_discount_id">) {
+  const months = order.period_months === undefined ? 1 : order.period_months;
+  const promotionalPeriod = months === 2 && order.catalog_version === 6 && Boolean(order.subscription_discount_id);
+  if (months !== 1 && months !== 12 && !promotionalPeriod) return undefined;
+  if ((order.catalog_version ?? 1) < 3 && months !== 1) return undefined;
   if (order.catalog_version === 5) return rechargeProduct(order);
   if ((order.catalog_version ?? 1) === 1) return legacyPlans.find(plan => plan.id === order.plan_id);
   if (order.catalog_version === 4 || order.catalog_version === 6) {
     const plan = (order.catalog_version === 4 ? packagePlansV4 : plans).find(value => value.id === order.plan_id);
     if (!plan || order.kind !== "subscription" || order.seats !== plan.members) return undefined;
-    return { ...plan, ...planPrice(plan, order.period_months === 12 ? "annual" : "monthly") };
+    const price = planPrice(plan, months === 12 ? "annual" : "monthly");
+    return { ...plan, ...price, amountFen: price.monthlyFen * months, amountCents: price.monthlyCents * months };
   }
   if (order.catalog_version !== 2 && order.catalog_version !== 3) return undefined;
   if (order.catalog_version === 3 && order.kind === "credits") return undefined;

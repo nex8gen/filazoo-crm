@@ -47,26 +47,30 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
   const [selectedPlan, setSelectedPlan] = useState(activePlan || initialPlan || "starter");
   const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>(activePeriod ?? initialPeriod ?? "monthly");
   const [discountCode, setDiscountCode] = useState("");
-  const [appliedCode, setAppliedCode] = useState("");
+  const [appliedDiscount, setAppliedDiscount] = useState<{ code: string; periodMonths?: 2 } | null>(null);
   const [discountError, setDiscountError] = useState("");
   const [checkingDiscount, checkDiscount] = useTransition();
-  const free = appliedCode !== "" && appliedCode === discountCode.trim().toUpperCase();
+  const discount = appliedDiscount?.code === discountCode.trim().toUpperCase() ? appliedDiscount : null;
+  const free = Boolean(discount);
+  const promotionMonths = discount?.periodMonths;
   const [expandedFeatures, setExpandedFeatures] = useState<Record<string, boolean>>({ products: true });
   const allFeaturesExpanded = planFeatureGroups.every(group => expandedFeatures[group.id]);
-  const annual = billingPeriod === "annual";
+  const displayedPeriod = promotionMonths ? "monthly" : billingPeriod;
+  const annual = displayedPeriod === "annual";
   const selected = plans.find(plan => plan.id === selectedPlan) || plans[0];
-  const total = planPrice(selected, billingPeriod);
+  const total = planPrice(selected, displayedPeriod);
+  const originalAmount = total.amountFen * (promotionMonths ?? 1);
   const money = (value: number) => (value / 100).toLocaleString("en-US", { minimumFractionDigits: value % 100 ? 2 : 0, maximumFractionDigits: 2 });
   const maxSavings = Math.max(...plans.map(plan => planPrice(plan, "annual").savingsFen));
 
   function applyDiscount() {
     const code = discountCode.trim().toUpperCase();
-    setAppliedCode("");
+    setAppliedDiscount(null);
     setDiscountError("");
     checkDiscount(async () => {
       try {
         const result = await applySubscriptionDiscount(workspaceId, code);
-        if (result.discountPercent === 100) setAppliedCode(code);
+        if (result.discountPercent === 100) setAppliedDiscount({ code, periodMonths: result.periodMonths });
         else setDiscountError(result.error ?? "Enter a valid discount code.");
       } catch { setDiscountError("Unable to check this code. Please try again."); }
     });
@@ -80,14 +84,14 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
       <legend className="subscription-plan-legend">Choose your plan</legend>
       <div className="subscription-plan-toolbar">
         <p id="subscription-seat-note" className="subscription-plan-caption">One workspace package. Users are included.</p>
-        <fieldset className="subscription-billing-period" aria-label="Billing period" disabled={pending}>
+        {promotionMonths ? <input type="hidden" name="billingPeriod" value="monthly" /> : <fieldset className="subscription-billing-period" aria-label="Billing period" disabled={pending}>
           <label><input type="radio" name="billingPeriod" value="monthly" checked={!annual} onChange={() => setBillingPeriod("monthly")} /><span>Monthly</span></label>
           <label><input type="radio" name="billingPeriod" value="annual" checked={annual} onChange={() => setBillingPeriod("annual")} /><span>Annually <span className="subscription-annual-savings">Save up to {"\u00a5"}{money(maxSavings)}</span></span></label>
-        </fieldset>
+        </fieldset>}
       </div>
       <div className="subscription-plan-grid">{plans.map(plan => {
         const checked = selectedPlan === plan.id;
-        const price = planPrice(plan, billingPeriod);
+        const price = planPrice(plan, displayedPeriod);
         const disabled = Boolean(activePlan && activePlan !== plan.id);
         const features = [
           <><strong>{number(plan.companies)}</strong> customer companies</>,
@@ -106,7 +110,7 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
             <div className="subscription-plan-price"><span className="subscription-yuan-price">¥{money(price.monthlyFen)}</span><span>per workspace<br />per month</span></div>
             <p className="subscription-plan-description">{plan.description}</p><p className="subscription-included-users"><Users aria-hidden="true" size={15} /><strong data-no-translate>{plan.members}</strong><span>{plan.members === 1 ? "user included" : "users included"}</span></p>
             <span className={`${buttonVariants({ variant: checked ? "default" : "outline" })} subscription-plan-choice`}>{checked ? <><Check size={16} />{activePlan ? "Current plan" : "Selected plan"}</> : <>{activePlan ? "Unavailable during renewal" : `Choose ${plan.name}`}<ArrowRight size={16} /></>}</span>
-            <span className="subscription-cny-price">{annual ? `Billed annually: \u00a5${money(price.amountFen)} / workspace / year` : `Alipay checkout · ¥${money(price.amountFen)} / workspace / month`}</span>
+            {!promotionMonths ? <span className="subscription-cny-price">{annual ? `Billed annually: \u00a5${money(price.amountFen)} / workspace / year` : `Alipay checkout · ¥${money(price.amountFen)} / workspace / month`}</span> : null}
           </div>
           <div className="subscription-plan-benefits"><div className="subscription-credit-feature"><span className="subscription-credit-icon" aria-hidden="true"><AiIcon className="size-[18px]" /></span><div><strong>{formatCredits(plan.credits * MICROS_PER_CREDIT)} AI credits</strong><span>shared credits, every month</span></div></div><ul>{features.map((feature, index) => <li key={index}><CircleCheck aria-hidden="true" size={19} /><span>{feature}</span></li>)}</ul></div>
         </Card></label>;
@@ -123,15 +127,15 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
         <Table className="subscription-comparison-table">
           <TableCaption className="sr-only">Starter, Pro and Business workspace packages</TableCaption>
           <TableHeader><TableRow>
-            <TableHead><span className="subscription-comparison-plan-name">Plan</span><div className="subscription-comparison-billing"><Switch id="comparison-annual" checked={annual} onCheckedChange={checked => setBillingPeriod(checked ? "annual" : "monthly")} disabled={pending} /><Label htmlFor="comparison-annual">Annually</Label></div></TableHead>
+            <TableHead><span className="subscription-comparison-plan-name">Plan</span>{!promotionMonths ? <div className="subscription-comparison-billing"><Switch id="comparison-annual" checked={annual} onCheckedChange={checked => setBillingPeriod(checked ? "annual" : "monthly")} disabled={pending} /><Label htmlFor="comparison-annual">Annually</Label></div> : null}</TableHead>
             {plans.map(plan => {
               const checked = selectedPlan === plan.id;
               const disabled = Boolean(activePlan && activePlan !== plan.id);
-              const price = planPrice(plan, billingPeriod);
+              const price = planPrice(plan, displayedPeriod);
               return <TableHead key={plan.id} data-plan={plan.id} data-selected={checked}>
                 <span className="subscription-comparison-plan-name">{plan.name}</span>
                 <span className="subscription-comparison-price">¥{money(price.monthlyFen)} <span>/ workspace / month</span></span>
-                <span className="subscription-comparison-charge">{"\u00a5"}{money(price.amountFen)} / workspace / {annual ? "year" : "month"}</span>
+                {!promotionMonths ? <span className="subscription-comparison-charge">{"\u00a5"}{money(price.amountFen)} / workspace / {annual ? "year" : "month"}</span> : null}
                 <Button type="button" size="sm" variant={checked ? "default" : "outline"} aria-pressed={checked} aria-label={`Select ${plan.name} from comparison`} disabled={pending || disabled} onClick={() => setSelectedPlan(plan.id)}>
                   {checked ? <><Check aria-hidden="true" />{activePlan ? "Current plan" : "Selected plan"}</> : activePlan ? "Unavailable during renewal" : `Choose ${plan.name}`}
                 </Button>
@@ -163,7 +167,7 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
           </Fragment>)}
         </Table>
       </div>
-      <p className="subscription-comparison-note">AI credits refresh monthly on both billing options. Annual plans are billed for 12 months upfront.</p>
+      <p className="subscription-comparison-note">{promotionMonths ? "AI credits refresh monthly." : "AI credits refresh monthly on both billing options. Annual plans are billed for 12 months upfront."}</p>
       <p className="subscription-comparison-note">Workflow emails include customer emails and AI replies sent by live workflows. Drafts, tests, internal alerts and manual inbox emails do not count. Allowances reset monthly, China time; mailbox provider limits still apply.</p>
       <p className="subscription-comparison-note">The owner counts toward the user limit. Feature access follows team roles. External accounts, provider fees and sending limits are separate.</p>
     </section>
@@ -171,11 +175,11 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
       <div className="subscription-checkout-selection"><span className="subscription-checkout-mark" data-plan={selected.id} aria-hidden="true"><AiIcon className="size-[20px]" /></span><div><h2>{selected.name} <span>· {selected.members} {selected.members === 1 ? "user" : "users"}</span></h2><p>{formatCredits(selected.credits * MICROS_PER_CREDIT)} AI credits / month for your team</p></div></div>
       <div className="subscription-discount">
         <Label htmlFor="subscription-discount-code">Discount code</Label>
-        <div className="subscription-discount-input"><Input id="subscription-discount-code" name="discountCode" autoComplete="off" spellCheck={false} maxLength={80} placeholder="Enter discount code" value={discountCode} disabled={pending || checkingDiscount} aria-invalid={Boolean(discountError) || undefined} aria-describedby={discountError || free ? "subscription-discount-status" : undefined} onChange={event => { setDiscountCode(event.target.value); setAppliedCode(""); setDiscountError(""); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (!pending && !checkingDiscount && discountCode.trim() && !free) applyDiscount(); } }} /><Button type="button" variant="outline" disabled={pending || checkingDiscount || !discountCode.trim() || free} onClick={applyDiscount}>{checkingDiscount ? "Checking…" : free ? "Applied" : "Apply"}</Button></div>
-        {discountError || free ? <p id="subscription-discount-status" role={discountError ? "alert" : "status"} className={discountError ? "subscription-error" : "subscription-discount-success"}>{discountError || "100% off this checkout. No payment required."}</p> : null}
+        <div className="subscription-discount-input"><Input id="subscription-discount-code" name="discountCode" autoComplete="off" spellCheck={false} maxLength={80} placeholder="Enter discount code" value={discountCode} disabled={pending || checkingDiscount} aria-invalid={Boolean(discountError) || undefined} aria-describedby={discountError || free ? "subscription-discount-status" : undefined} onChange={event => { setDiscountCode(event.target.value); setAppliedDiscount(null); setDiscountError(""); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (!pending && !checkingDiscount && discountCode.trim() && !free) applyDiscount(); } }} /><Button type="button" variant="outline" disabled={pending || checkingDiscount || !discountCode.trim() || free} onClick={applyDiscount}>{checkingDiscount ? "Checking…" : free ? "Applied" : "Apply"}</Button></div>
+        {discountError || free ? <p id="subscription-discount-status" role={discountError ? "alert" : "status"} className={discountError ? "subscription-error" : "subscription-discount-success"}>{discountError || (promotionMonths ? `100% off your first ${promotionMonths} months. No payment required.` : "100% off this checkout. No payment required.")}</p> : null}
       </div>
     </div><div className="subscription-ticket-payment"><div className="subscription-checkout-row">
-      <div className="subscription-checkout-total" aria-live="polite" aria-atomic="true"><span>{annual ? "Annual total" : "Monthly total"}</span><p>{free ? <><del aria-label={`Original price CNY ${money(total.amountFen)}`}>¥{money(total.amountFen)}</del>{" "}</> : null}¥{free ? "0" : money(total.amountFen)}<span> CNY</span></p></div>
+      <div className="subscription-checkout-total" aria-live="polite" aria-atomic="true"><span>{promotionMonths ? `${promotionMonths}-month total` : annual ? "Annual total" : "Monthly total"}</span><p>{free ? <><del aria-label={`Original price CNY ${money(originalAmount)}`}>¥{money(originalAmount)}</del>{" "}</> : null}¥{free ? "0" : money(originalAmount)}<span> CNY</span></p></div>
       <Button type="submit" disabled={pending || checkingDiscount || (!enabled && !free) || (Boolean(discountCode.trim()) && !free)} className="subscription-checkout-button" data-payment={free ? "discount" : "alipay"}>{free ? <Check size={18} aria-hidden="true" /> : <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" className="subscription-alipay-icon" fill="currentColor"><path d={ALIPAY_ICON_PATH} /></svg>}{pending ? free ? "Activating plan…" : "Preparing checkout…" : free ? "Activate plan for free" : activePlan ? "Renew with Alipay" : "Continue to Alipay"}<ArrowRight size={17} aria-hidden="true" /></Button>
     </div>
       {!enabled && !free ? <p role="status" className="subscription-payment-notice"><LockKeyhole size={15} aria-hidden="true" />Alipay payments are being activated. Please check back shortly.</p> : null}
@@ -184,6 +188,6 @@ export function PlanForm({ workspaceId, activePlan, activePeriod, initialPlan, i
     </Card></section>
     {annual ? <p className="subscription-renewal-note">Save {"\u00a5"}{money(total.savingsFen)} per year for your workspace, compared with monthly billing. AI credits refresh monthly.</p> : null}
     {activePlan ? <p className="subscription-renewal-note">Renew your current package. You can change packages after the current subscription expires.</p> : null}
-    <div className="subscription-fine-print"><p><strong>Simple, manual renewal.</strong> Each payment adds {annual ? "12 months" : "one month"}. No automatic charges. Pay in CNY through Alipay. Card checkout is not available yet.</p><p><strong>More room, shared together.</strong> Included users, credits and capacity apply to your whole workspace. AI credits expire each subscription month; larger tasks use more credits. Extra credits are sold separately. Existing role permissions apply.</p></div>
+    <div className="subscription-fine-print"><p><strong>Simple, manual renewal.</strong> {promotionMonths ? "You can renew with Alipay after the offer ends. No automatic charges." : `Each payment adds ${annual ? "12 months" : "one month"}. No automatic charges. Pay in CNY through Alipay. Card checkout is not available yet.`}</p><p><strong>More room, shared together.</strong> Included users, credits and capacity apply to your whole workspace. AI credits expire each subscription month; larger tasks use more credits. Extra credits are sold separately. Existing role permissions apply.</p></div>
   </form>;
 }

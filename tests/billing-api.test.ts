@@ -105,6 +105,7 @@ test("discount preview hashes the code and never trusts a client user ID", async
 test("subscription discounts preview for the signed-in account before a workspace exists", async () => {
   let calls = 0;
   let failure = false;
+  let publicOffer = false;
   const api = load("../app/subscribe/discount-actions.ts", {
     "node:crypto": { createHash }, "@/lib/auth": { requireViewer: async () => ({ id }) },
     "@/lib/workspaces": { workspaceIdSchema },
@@ -112,16 +113,27 @@ test("subscription discounts preview for the signed-in account before a workspac
       calls++; assert.equal(name, "check_subscription_discount"); assert.equal(args.p_user_id, id);
       assert.equal(args.p_workspace_id, null);
       assert.equal(args.p_code_hash, createHash("sha256").update("FIXTURE-FREE").digest("hex"));
-      return { data: failure ? null : { discountPercent: 100 }, error: failure ? { message: 'private database error' } : null };
+      return { data: failure ? null : { discountPercent: 100, ...(publicOffer ? { periodMonths: 2 } : {}) }, error: failure ? { message: 'private database error' } : null };
     } }) },
   });
-  assert.match(JSON.stringify(await api.applySubscriptionDiscount(undefined, " fixture-free ")), /100/);
+  assert.equal(JSON.stringify(await api.applySubscriptionDiscount(undefined, " fixture-free ")), '{"discountPercent":100}');
+  publicOffer = true;
+  assert.equal(JSON.stringify(await api.applySubscriptionDiscount(undefined, "fixture-free")), '{"discountPercent":100,"periodMonths":2}');
   failure = true;
   const result = JSON.stringify(await api.applySubscriptionDiscount(undefined, "fixture-free"));
   assert.match(result, /invalid, expired, already used/);
   assert.doesNotMatch(result, /private database error/);
   assert.match(JSON.stringify(await api.applySubscriptionDiscount('invalid-workspace', 'fixture-free')), /valid discount code/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
+});
+
+test("a two-month discounted order uses its package name and gross monthly price", () => {
+  const order = { plan_id: "business", catalog_version: 6, kind: "subscription", seats: 5, period_months: 2, subscription_discount_id: id } as const;
+  const product = plans.orderProduct(order);
+  assert.equal(product?.name, "Business");
+  assert.equal(product?.amountFen, 185800);
+  assert.equal(plans.orderProduct({ ...order, subscription_discount_id: undefined }), undefined);
+  assert.equal(plans.orderProduct({ ...order, catalog_version: 4 }), undefined);
 });
 
 test("subscription discount checkout works without Alipay, uses server identity and rejects unconfirmed zero totals", async () => {

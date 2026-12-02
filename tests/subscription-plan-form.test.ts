@@ -29,7 +29,7 @@ function requireComponent(name: string): unknown {
 }
 const source = ts.transpileModule(readFileSync(new URL("../app/subscribe/plan-form.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-async function mount(props: { enabled: boolean; activePlan?: string; activeSeats?: number; workspaceId?: string } = { enabled: true }, discountResult: { discountPercent?: number; error?: string } = { discountPercent: 100 }) {
+async function mount(props: { enabled: boolean; activePlan?: string; activeSeats?: number; workspaceId?: string } = { enabled: true }, discountResult: { discountPercent?: number; periodMonths?: 2; error?: string } = { discountPercent: 100 }) {
   const submissions: Record<string, FormDataEntryValue>[] = [];
   const exports: { PlanForm?: React.ComponentType<typeof props> } = {};
   const dependencies: Record<string, unknown> = { "@/lib/billing/plans": catalog, "@/lib/billing/features": features, "@/lib/payment-icons": paymentIcons, "./discount-actions": { applySubscriptionDiscount: async () => discountResult }, "./actions": { startCheckout: async (_state: unknown, form: FormData) => { submissions.push(Object.fromEntries(form)); return { error: "Checkout test response" }; } } };
@@ -75,6 +75,27 @@ test("a validated subscription discount enables free activation without Alipay a
     assert.equal(button.disabled, true);
     assert.equal(ui.host.querySelector('.subscription-discount-success'), null);
     assert.doesNotMatch(ui.host.querySelector('.subscription-checkout-total')!.textContent!, /¥0/);
+  } finally { await ui.dispose(); }
+});
+
+test("the new workspace offer previews two free months even when annual billing was selected", async () => {
+  const ui = await mount({ enabled: false }, { discountPercent: 100, periodMonths: 2 });
+  try {
+    await ui.click('[name="billingPeriod"][value="annual"]');
+    await enterDiscount(ui.host, "fixture-two-months");
+    await ui.click(".subscription-discount button");
+    assert.match(ui.host.querySelector("#subscription-discount-status")!.textContent!, /100% off your first 2 months/);
+    assert.match(ui.host.querySelector(".subscription-checkout-total")!.textContent!, /2-month total.*¥278.*¥0/);
+    assert.equal(ui.host.querySelector('[name="billingPeriod"][value="annual"]'), null);
+    assert.equal(ui.host.querySelector("#comparison-annual"), null);
+    await ui.click('[name="plan"][value="business"]');
+    assert.match(ui.host.querySelector(".subscription-checkout-total")!.textContent!, /¥1,858.*¥0/);
+    await React.act(async () => ui.host.querySelector("form")!.requestSubmit());
+    assert.equal(ui.submissions[0].billingPeriod, "monthly");
+    assert.equal(ui.submissions[0].discountCode, "fixture-two-months");
+    assert.equal(ui.submissions[0].workspaceId, undefined);
+    await enterDiscount(ui.host, "");
+    assert.match(ui.host.querySelector(".subscription-checkout-total")!.textContent!, /Annual total.*¥9,348/);
   } finally { await ui.dispose(); }
 });
 

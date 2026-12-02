@@ -23,6 +23,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
   const recharge = order.kind === "credits";
   const product = orderProduct(order);
   const users = order.seats ?? 1;
+  const periodMonths = order.period_months ?? 1;
   const backHref = recharge ? "/settings/credits#add-ai-credits" : `/subscribe?workspace=${order.workspace_id}`;
   const title = paid ? recharge ? "Your credits are ready" : "Plan activated" : order.status === "refunded" ? "Payment refunded" : order.status === "closed" ? "Checkout closed" : expired ? "Checkout expired" : "Complete your payment";
   return <OnboardingShell step={recharge ? undefined : 2}>
@@ -40,7 +41,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
           <dl className={styles.details}>
             <div><dt>{recharge ? "Credits" : "Plan"}</dt><dd>{product?.name ?? (recharge ? "AI credits" : "Workspace subscription")}</dd></div>
             {!recharge ? <div><dt>{order.catalog_version === 4 || order.catalog_version === 6 ? "Included users" : "Users"}</dt><dd>{users} {users === 1 ? "user" : "users"}</dd></div> : null}
-            <div><dt>{recharge ? "Valid for" : "Subscription period"}</dt><dd>{recharge ? "1 year" : order.period_months === 12 ? "12 months" : "1 month"}</dd></div>
+            <div><dt>{recharge ? "Valid for" : "Subscription period"}</dt><dd>{recharge ? "1 year" : `${periodMonths} ${periodMonths === 1 ? "month" : "months"}`}</dd></div>
             {discounted ? <div className={styles.discount}><dt>Discount</dt><dd>100%</dd></div> : null}
             <div className={styles.total}><dt>{paid ? "Total paid" : "Total due"}</dt><dd>¥{yuan(order.amount_fen)} <span className="text-xs font-normal">CNY</span></dd></div>
           </dl>
