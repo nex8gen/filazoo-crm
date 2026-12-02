@@ -49,4 +49,9 @@ export const zhCNBilling: Record<string, string> = {
   "Unable to open this workspace. Please retry or contact support.": "无法打开此工作空间，请重试或联系客服。",
   "Choose a plan and enter a valid workspace name.": "请选择套餐并输入有效的工作空间名称。",
   "Unable to start checkout. Please try again.": "无法发起付款，请重试。",
+  "100% off your first 2 months. No payment required.": "前 2 个月免费，无需付款。",
+  "2-month total": "2 个月总额",
+  "2 months": "2 个月",
+  "AI credits refresh monthly.": "AI 积分每月更新。",
+  "You can renew with Alipay after the offer ends. No automatic charges.": "优惠结束后可使用支付宝续费，不会自动扣款。",
 };
