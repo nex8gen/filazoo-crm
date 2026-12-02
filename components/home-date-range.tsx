@@ -26,18 +26,19 @@ type HomeDateRangeProps = {
   range: HomeRange;
   minDate: string;
   asOf: string;
+  timezone?: string;
   onChange: (range: HomeRange) => void;
   disabled?: boolean;
   align?: "start" | "end";
   label?: string;
 };
 
-export function HomeDateRange({ range, minDate, asOf, onChange, disabled = false, align = "start", label = "Sales reporting period" }: HomeDateRangeProps) {
+export function HomeDateRange({ range, minDate, asOf, timezone = "Asia/Shanghai", onChange, disabled = false, align = "start", label = "Sales reporting period" }: HomeDateRangeProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(range);
   const [calendarKey, setCalendarKey] = useState(0);
   const { language, t } = useLanguage();
-  const today = analyticsDay(asOf), locale = language === "zh-CN" ? "zh-CN" : "en-GB";
+  const today = analyticsDay(asOf, timezone), locale = language === "zh-CN" ? "zh-CN" : "en-GB";
   const rangeLabel = t(homeRangeLabel(range, today, locale));
   const presets = [
     { label: "Today", from: today, to: today },
@@ -69,7 +70,7 @@ export function HomeDateRange({ range, minDate, asOf, onChange, disabled = false
         <div className="min-w-0 p-3">
           <div className="mb-3 flex items-end gap-2"><label className="min-w-0 flex-1"><span className="mb-1 block text-xs text-muted-foreground">Start date</span><input type="date" value={draft.from} min="1900-01-01" max={today} onChange={event => setTypedDate("from", event.target.value)} className="home-range-input" /></label><ArrowRight className="mb-2 size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><label className="min-w-0 flex-1"><span className="mb-1 block text-xs text-muted-foreground">End date</span><input type="date" value={draft.to} min={draft.from || "1900-01-01"} max={today} onChange={event => setTypedDate("to", event.target.value)} className="home-range-input" /></label></div>
           {open ? <HomeDateCalendar key={calendarKey} today={localDate(today)!} selected={selected} onSelect={selection => updateRange({ from: selection?.from ? dateValue(selection.from) : "", to: selection?.to ? dateValue(selection.to) : "" })} /> : null}
-          <p className="mt-2 text-[10px] text-muted-foreground">Reporting timezone: UTC+8</p>
+          <p className="mt-2 text-[10px] text-muted-foreground">{language === "zh-CN" ? "统计时区" : "Reporting timezone"} <span data-no-translate>{timezone}</span></p>
           {!valid ? <p role="status" className="mt-2 text-xs text-muted-foreground">Choose a valid start and end date, up to today.</p> : null}
         </div>
       </div>

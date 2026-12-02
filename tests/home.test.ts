@@ -4,7 +4,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { buildHomePeriod, buildHomeReport, homePreviousRange, resolveHomeRange, type HomeInputs } from "../lib/home.ts";
+import { analyticsDay, shiftDay } from "../lib/analytics-dashboard.ts";
+import { buildHomePeriod, buildHomeReport, homePreviousRange, resolveHomeRange, type HomeInputs, type HomeRange } from "../lib/home.ts";
 import { defaultHomeMetrics, homeMetricValue, normalizeHomeMetrics, replaceHomeMetric } from "../lib/home-metrics.ts";
 
 const now = new Date("2026-11-08T16:30:00Z"); // November 9 in the workspace timezone.
@@ -56,7 +57,7 @@ test("performance cards track each member's sales and new customers for the sele
   assert.ok(month.team.every(member => member.orderValues.every(value => value.minor !== 99999)), "orphaned, unassigned, draft and cancelled orders are not credited");
 });
 
-function readerFixture(role: string, failedTable?: string, paginated = false) {
+function readerFixture(role: string, failedTable?: string, paginated = false, ownerId = "another-user") {
   const calls: { table: string; op: string; args: unknown[] }[] = [];
   const tables: Record<string, unknown[]> = {
     companies: [{ id: "a", created_at: "2026-11-09T01:00:00Z", pipeline: { owner_id: "alice", stage: "won" } }],
@@ -75,12 +76,14 @@ function readerFixture(role: string, failedTable?: string, paginated = false) {
     };
     return query;
   } };
-  const exports: Record<string, () => Promise<import("../lib/home.ts").HomeData>> = {};
+  const exports: Record<string, (range?: Partial<HomeRange>) => Promise<import("../lib/home.ts").HomeData>> = {};
   const code = ts.transpileModule(readFileSync(new URL("../lib/data/home.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const deps: Record<string, unknown> = {
     "./workspace-settings.ts": { getWorkspaceSettings: async () => defaultWorkspaceSettings },
-    "server-only": {}, "../auth.ts": { requireWorkspaceMember: async () => ({ id: "alice", role, displayName: "Alice", workspaceName: "Test" }) },
-    "../supabase/admin.ts": { createSupabaseAdmin: () => client }, "../home.ts": { buildHomePeriod, buildHomeReport },
+    "../analytics-dashboard.ts": { analyticsDay, shiftDay },
+    "server-only": {}, "../auth.ts": { requireWorkspaceMember: async () => ({ id: "alice", role, displayName: "Alice", workspaceName: "Test", ownerId }) },
+    "../supabase/admin.ts": { createSupabaseAdmin: () => client }, "../home.ts": { buildHomePeriod, buildHomeReport, resolveHomeRange },
+    "./home-reply-time.ts": { readHomeReplyTime: async () => ({ currentHours: null, previousHours: null, currentCount: 0, previousCount: 0, status: "unavailable" }) },
     "./cached-member-avatars.ts": { resolveMemberAvatars: async (ids: string[]) => {
       calls.push({ table: "avatars", op: "resolve", args: [...ids] });
       return new Map(ids.map(id => [id, `/avatars/${id}.png`]));
@@ -94,12 +97,33 @@ test("non-admin Home queries personal records and never reads or serializes team
   for (const role of ["bd_manager", "operator", "viewer"]) {
     const mock = readerFixture(role), data = await mock.read();
     assert.equal(data.isAdmin, false);
+    assert.equal(data.isWorkspaceOwner, false);
+    assert.equal(data.isBdManager, role === "bd_manager");
     assert.equal(mock.calls.some(call => call.table === "workspace_members"), false);
     assert.equal(mock.calls.some(call => call.table === "avatars"), false);
     for (const table of ["companies", "emails", "purchase_orders"]) assert.ok(mock.calls.some(call => call.table === table && call.op === "eq" && call.args[1] === "alice"));
     assert.ok(Object.values(data.periods).every(period => period.team.length === 0));
     assert.equal(data.report.team.length, 0);
   }
+});
+
+test("Home enables owner shortcuts only for the workspace owner with admin access", async () => {
+  const owner = await readerFixture("admin", undefined, false, "alice").read();
+  const admin = await readerFixture("admin").read();
+  assert.equal(owner.isWorkspaceOwner, true);
+  assert.equal(owner.isBdManager, false);
+  assert.equal(admin.isWorkspaceOwner, false);
+  assert.equal(admin.isBdManager, false);
+  assert.equal((await readerFixture("operator", undefined, false, "alice").read()).isWorkspaceOwner, false);
+});
+
+test("Home defaults to seven workspace days while preserving explicitly selected dates", async () => {
+  const mock = readerFixture("admin");
+  const data = await mock.read();
+  const today = analyticsDay(data.asOf, defaultWorkspaceSettings.timezone);
+  assert.deepEqual(data.report.range, { from: shiftDay(today, -6), to: today });
+  const selected = { from: shiftDay(today, -12), to: shiftDay(today, -10) };
+  assert.deepEqual((await mock.read(selected)).report.range, selected);
 });
 
 test("custom reporting dates validate calendar dates and compare an equal inclusive period", () => {
@@ -163,6 +187,28 @@ test("Sales and average order value use confirmed orders in one currency and pre
   assert.equal(usd.current, 15000);
   assert.equal(eur.current, 20000);
   assert.equal(homeMetricValue(report, "sales", "invalid").current, 15000);
+});
+
+test("yesterday's confirmed sales and daily trend follow the workspace day outside the selected range", () => {
+  const input = fixture();
+  input.orders.push(
+    { companyId: "a", date: "2026-11-08T15:59:00Z", status: "confirmed", currency: "USD", totalMinor: 500 },
+    { companyId: "a", date: "2026-11-08T16:00:00Z", status: "confirmed", currency: "USD", totalMinor: 700 },
+    { companyId: "a", date: "2026-11-02", status: "confirmed", currency: "USD", totalMinor: 200 },
+    { companyId: "a", date: "2026-10-26", status: "confirmed", currency: "USD", totalMinor: 100 },
+    { companyId: "a", date: "2026-11-08", status: "draft", currency: "USD", totalMinor: 1000 },
+    { companyId: "a", date: "2026-11-08", status: "cancelled", currency: "EUR", totalMinor: 1000 },
+    { companyId: "missing", date: "2026-11-08", status: "confirmed", currency: "USD", totalMinor: 1000 },
+  );
+  const { sales } = buildHomeReport(input, { from: "2026-10-01", to: "2026-10-03" }, now, false);
+  assert.equal(sales.yesterdayDate, "2026-11-08");
+  assert.equal(sales.byCurrency.USD.yesterdaySales, 500);
+  assert.equal(sales.byCurrency.EUR.yesterdaySales, 20000);
+  const trend = sales.byCurrency.USD.yesterdaySalesTrend;
+  assert.deepEqual(trend[0], { date: "2026-11-02", previousDate: "2026-10-26", current: 200, previous: 100 });
+  assert.deepEqual(trend.at(-1), { date: "2026-11-08", previousDate: "2026-11-01", current: 500, previous: 0 });
+  assert.deepEqual(trend.map(point => point.current), [200, 0, 0, 0, 0, 0, 500]);
+  assert.equal(sales.byCurrency.EUR.yesterdaySalesTrend[6].current, 20000);
 });
 
 test("conversion counts unique new leads ordering in the period, excluding repeat orders and older accounts", () => {

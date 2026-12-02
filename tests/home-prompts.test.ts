@@ -4,10 +4,12 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
-import { homePrompts } from "../lib/home-prompts.ts";
+import { bdHomePrompts, homePrompts, ownerHomePrompts } from "../lib/home-prompts.ts";
 import { homePromptResponseInstruction } from "../lib/ai/home-prompts.ts";
 import { buildWorkspaceAssistantPrompt, workspaceAssistantSchema } from "../lib/ai/workspace-assistant.ts";
 import { zhCNHome } from "../lib/i18n-home.ts";
+import type { HomeOwnerAnswer } from "../components/use-home-owner-answer.ts";
+import type { OwnerHomeReport } from "../lib/ai/owner-home-report.ts";
 
 const require = createRequire(import.meta.url);
 type Element = { type?: unknown; props?: Record<string, unknown> & { children?: unknown } };
@@ -20,11 +22,9 @@ function elements(value: unknown): Element[] {
 
 test("every visible starter has a translated label and a bounded assistant request in both modes", () => {
   assert.equal(new Set(homePrompts.map(item => item.id)).size, 8);
-  assert.equal(homePrompts.filter(item => item.placement === "card").length, 4);
-  assert.equal(homePrompts.filter(item => item.placement === "chip").length, 4);
   for (const starter of homePrompts) {
     assert.ok(zhCNHome[starter.label], starter.label);
-    if (starter.placement === "card") assert.ok(zhCNHome[starter.description]);
+    assert.ok(zhCNHome[starter.description]);
     for (const mode of ["analyze", "work"] as const) {
       const input = workspaceAssistantSchema.parse({ mode, pathname: "/", pageLabel: "Home", pageText: "", messages: [{ role: "user", content: starter.prompt }] });
       const prompt = buildWorkspaceAssistantPrompt(input);
@@ -33,7 +33,7 @@ test("every visible starter has a translated label and a bounded assistant reque
       assert.match(prompt, /coverage is incomplete/);
       assert.match(prompt, /recommendations do not authorize changes or sending/);
     }
-    assert.equal(homePromptResponseInstruction(`  ${starter.label.toUpperCase()}?  `), homePromptResponseInstruction(starter.prompt), "typing a card title receives the same guidance");
+    assert.equal(homePromptResponseInstruction(`  ${starter.label.toUpperCase()}?  `), homePromptResponseInstruction(starter.prompt), "typing the label receives the same guidance");
   }
 });
 
@@ -46,6 +46,19 @@ test("homepage text, previous requests and partial matches cannot select unrelat
   assert.equal(homePromptResponseInstruction(`${homePrompts[0].prompt} Send it now.`), "", "edits remain the user's own request");
 });
 
+test("BD manager shortcuts match the reference and request read-only assigned customer evidence", () => {
+  assert.deepEqual(bdHomePrompts.map(prompt => zhCNHome[prompt.label]), [
+    "今天先跟进谁？", "谁正在反复查看报价？", "哪些消息必须马上回复？", "哪些沉睡客户回来了？",
+    "哪些交付可能延期？", "下个会议要准备什么？", "怎样提高这单的胜率？", "德国客户在关注什么？",
+  ]);
+  assert.equal(new Set(bdHomePrompts.map(prompt => prompt.id)).size, 8);
+  for (const item of bdHomePrompts) {
+    assert.equal(zhCNHome[item.description], item.descriptionZh);
+    assert.match(item.prompt, /currently assigned customer/);
+    assert.match(item.prompt, /read-only/);
+  }
+});
+
 test("response guidance covers payment, quotation, inventory and drafting edge cases", () => {
   assert.match(homePromptResponseInstruction("Find overdue invoices"), /due today is not overdue/);
   assert.match(homePromptResponseInstruction("Find overdue invoices"), /total_minor minus paid_minor/);
@@ -55,66 +68,241 @@ test("response guidance covers payment, quotation, inventory and drafting edge c
   assert.match(homePromptResponseInstruction("Plan a campaign"), /\/email\/campaigns/);
 });
 
-function composerFixture() {
+const promptClick = { currentTarget: { getBoundingClientRect: () => ({ left: 130, top: 130, width: 180, height: 48 }) } };
+
+function composerFixture({ reducedMotion = true }: { reducedMotion?: boolean } = {}) {
   const slots: unknown[] = [];
   let cursor = 0;
   const launches: unknown[] = [];
+  const reports: unknown[] = [];
+  const ReportText = () => null;
+  const HomeOwnerReport = () => null;
+  let answer: HomeOwnerAnswer | null = null;
   const react = {
+    useContext: () => null,
+    useEffect() {},
+    useId: () => "answer-heading",
     useRef: () => ({ current: null }),
     useState(initial: unknown) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = initial;
-      return [slots[index], (value: unknown) => { slots[index] = value; }];
+      return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
   };
   const ui = new Proxy({}, { get: () => () => null });
   const dependencies: Record<string, unknown> = {
     react, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": ui,
-    "next/image": { default: "img" }, "next/link": { default: "a" },
+    "next/image": { default: "img" }, "next/link": { default: "a" }, "next/dynamic": { default: () => ReportText },
     "@/components/ai-icon": ui, "@/components/agent-icon": ui, "@/components/agent-mascot": ui,
     "@/components/home-prompt-icon": ui,
+    "@/components/home-ai-composer-context": { HomeAiComposerContext: {} },
+    "@/components/home-owner-report": { HomeOwnerReport },
+    "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
+    "@/components/use-home-owner-answer": { useHomeOwnerAnswer: () => ({
+      answer,
+      run(prompt: HomeOwnerAnswer["prompt"], mode: string, language: string) { reports.push({ prompt, mode, language }); answer = { prompt, status: "loading" }; },
+      stop() { if (answer) answer = { prompt: answer.prompt, status: "stopped" }; },
+      clear() { answer = null; },
+    }) },
     "@/components/ui/button": ui, "@/components/ui/popover": ui,
     "@/lib/ai/launch": { launchWorkspaceAi: (detail: unknown) => launches.push(detail) },
-    "@/lib/home-prompts": { homePrompts },
+    "@/lib/home-prompts": { bdHomePrompts, homePrompts, ownerHomePrompts },
+    "./analytics-surface.module.css": { default: { chartSurface: "chart-surface" } },
   };
   const exports: Record<string, (props: Record<string, unknown>) => unknown> = {};
   const code = ts.transpileModule(readFileSync(new URL("../components/home-ai-composer.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  vm.runInNewContext(code, { exports, Intl, Date, require: (name: string) => { if (!(name in dependencies)) throw new Error(name); return dependencies[name]; } });
-  return { launches, exports, render() { cursor = 0; return elements(exports.HomeAiComposer({ name: "Sourav", asOf: "2026-11-13T04:00:00Z" })); } };
+  vm.runInNewContext(code, {
+    exports, Intl, Date, document: { documentElement: { dataset: {} } }, window: { matchMedia: () => ({ matches: reducedMotion }) },
+    require: (name: string) => { if (!(name in dependencies)) throw new Error(name); return dependencies[name]; },
+  });
+  return {
+    launches, reports, ReportText, HomeOwnerReport, exports,
+    complete(output: string, report?: OwnerHomeReport) { if (answer) answer = { prompt: answer.prompt, status: "ready", output, report }; },
+    progress(label: string) { if (answer?.status === "loading") answer = { ...answer, progress: label }; },
+    render(isWorkspaceOwner = false, isBdManager = false) {
+      cursor = 0;
+      const tree = elements(exports.HomeAiComposer({ name: "Sourav", asOf: "2026-11-13T04:00:00Z", isWorkspaceOwner, isBdManager, sales: "Sales overview" }));
+      const stage = tree.find(element => element.props?.className === "home-owner-prompt-stage");
+      Object.assign(stage!.props!.ref as object, { current: { getBoundingClientRect: () => ({ left: 100, top: 100, width: 600, height: 500 }) } });
+      return tree;
+    },
+  };
 }
 
-test("all homepage cards and chips submit the correct prompt once in the selected mode", () => {
-  const fixture = composerFixture();
-  for (const mode of ["chat", "agent"]) {
-    let tree = fixture.render();
-    const input = tree.find(element => element.type === fixture.exports.HomeAiInput)!;
-    (input.props!.onModeChange as (mode: string) => void)(mode);
-    tree = fixture.render();
-    const buttons = tree.filter(element => element.type === "button" && /^home-ai-prompt-(card|chip)$/.test(String(element.props?.className)));
-    assert.equal(buttons.length, 8);
-    for (let index = 0; index < buttons.length; index++) {
-      const before = fixture.launches.length;
-      (buttons[index].props!.onClick as () => void)();
-      assert.equal(fixture.launches.length, before + 1);
-      assert.equal(JSON.stringify(fixture.launches.at(-1)), JSON.stringify({ mode, prompt: homePrompts[index].prompt, submit: true }));
+test("Home shortcuts match the role and submit once in the selected mode", () => {
+  for (const { isWorkspaceOwner, isBdManager, prompts } of [
+    { isWorkspaceOwner: false, isBdManager: false, prompts: homePrompts },
+    { isWorkspaceOwner: true, isBdManager: false, prompts: ownerHomePrompts },
+    { isWorkspaceOwner: false, isBdManager: true, prompts: bdHomePrompts },
+  ]) {
+    for (const mode of ["chat", "agent"]) {
+      const fixture = composerFixture();
+      let tree = fixture.render(isWorkspaceOwner, isBdManager);
+      const input = tree.find(element => element.type === fixture.exports.HomeAiInput)!;
+      assert.equal(input.props?.quickPrompts, prompts);
+      (input.props!.onModeChange as (mode: string) => void)(mode);
+      tree = fixture.render(isWorkspaceOwner, isBdManager);
+      const buttons = tree.filter(element => element.type === "button" && element.props?.className === "home-ai-prompt-chip");
+      assert.equal(buttons.length, 8);
+      for (let index = 0; index < buttons.length; index++) {
+        const button = buttons[index];
+        const prompt = prompts[index];
+        assert.equal(button.props?.["data-side"], index % 2 === 0 ? "left" : "right");
+        assert.equal(button.props?.["aria-label"], prompt.label);
+        assert.equal(elements(button.props?.children).find(element => element.props?.id === button.props?.["aria-describedby"])?.props?.children, prompt.description);
+        (button.props!.onClick as (event: typeof promptClick) => void)(promptClick);
+        if (isWorkspaceOwner || isBdManager) {
+          assert.equal(fixture.launches.length, 0);
+          assert.equal(fixture.reports.length, index + 1);
+          assert.equal(JSON.stringify(fixture.reports.at(-1)), JSON.stringify({ prompt, mode, language: "en" }));
+        } else {
+          assert.equal(fixture.reports.length, 0);
+          assert.equal(fixture.launches.length, index + 1);
+          assert.equal(JSON.stringify(fixture.launches.at(-1)), JSON.stringify({ mode, prompt: prompt.prompt, submit: true }));
+        }
+      }
     }
   }
+});
+
+test("inline answers replace only the prompt network and can be stopped, retried, and dismissed", () => {
+  const fixture = composerFixture();
+  let tree = fixture.render(true);
+  function click(label: string) {
+    const button = tree.find(element => element.type === "button" && (element.props?.["aria-label"] === label || element.props?.children === label || (Array.isArray(element.props?.children) && element.props.children.includes(label))));
+    assert.ok(button, label);
+    (button.props?.onClick as (event: typeof promptClick) => void)(promptClick);
+    tree = fixture.render(true);
+  }
+
+  const { label } = ownerHomePrompts[0];
+  click(label);
+  assert.ok(tree.some(element => element.type === "h3" && elements(element.props?.children).some(child => child.props?.children === label)));
+  assert.ok(tree.some(element => element.props?.role === "status" && (element.props?.children as unknown[])?.includes("Connecting to assistant…")));
+  assert.equal(tree.find(element => element.props?.className === "home-owner-transition")?.props?.["data-entering"], undefined);
+  assert.ok(tree.some(element => element.props?.className === "home-dashboard-sales" && element.props?.children === "Sales overview"));
+  const composer = tree.find(element => element.type === fixture.exports.HomeAiInput);
+  assert.ok(composer);
+  assert.equal(tree.find(element => element.props?.className === "home-ai-suggestions")?.props?.inert, true);
+
+  click("Stop response");
+  assert.ok(tree.some(element => element.props?.role === "status" && element.props?.children === "Response stopped"));
+  click("Try again");
+  assert.equal(fixture.reports.length, 2);
+  assert.deepEqual(fixture.reports[0], fixture.reports[1]);
+  const markdown = "Confirmed orders fell in the reviewed period.\n\n## Evidence\n\n- One fewer order.";
+  fixture.complete(markdown);
+  tree = fixture.render(true);
+  assert.equal(tree.find(element => element.type === fixture.ReportText)?.props?.text, markdown);
+  assert.equal(tree.find(element => String(element.props?.className).endsWith(" home-owner-answer"))?.props?.["data-phase"], "expanded");
+  assert.equal(fixture.launches.length, 0);
+
+  const report: OwnerHomeReport = { summary: "Confirmed orders fell.", sections: [{ kind: "table", title: "Order comparison", columns: ["Period", "Orders"], rows: [["Current", "2"], ["Previous", "3"]] }] };
+  fixture.complete(markdown, report);
+  tree = fixture.render(true);
+  assert.equal(tree.find(element => element.type === fixture.HomeOwnerReport)?.props?.report, report);
+  assert.ok(!tree.some(element => element.type === fixture.ReportText), "structured reports replace the Markdown fallback");
+  const heading = tree.find(element => element.props?.className === "home-owner-answer-heading");
+  const [back, title] = heading?.props?.children as Element[];
+  assert.equal(back.type, "button");
+  assert.equal(back.props?.["aria-label"], "Back to prompts");
+  assert.equal((back.props?.children as Element).props?.["aria-hidden"], "true");
+  assert.equal(title.type, "h3");
+
+  click("Back to prompts");
+  assert.equal(tree.find(element => element.type === fixture.ReportText), undefined);
+  assert.equal(tree.filter(element => element.props?.className === "home-ai-prompt-chip").length, 8);
+  (composer.props?.onSend as (draft: string) => void)("A separate question");
+  assert.equal(JSON.stringify(fixture.launches.at(-1)), JSON.stringify({ mode: "chat", prompt: "A separate question", submit: true }));
+});
+
+test("owner prompt travels from its measured position before even a fast answer expands", () => {
+  const fixture = composerFixture({ reducedMotion: false });
+  let tree = fixture.render(true);
+  const first = tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)!;
+  (first.props!.onClick as (event: typeof promptClick) => void)(promptClick);
+  tree = fixture.render(true);
+  const value = (className: string) => tree.find(element => element.props?.className === className)?.props;
+  const panel = () => value("chart-surface home-owner-answer");
+  const stage = value("home-owner-prompt-stage");
+  const style = stage?.style as Record<string, string>;
+  assert.equal(style["--home-prompt-start-x"], "-180px");
+  assert.equal(style["--home-prompt-start-y"], "-196px");
+  assert.equal(style["--home-prompt-center-y"], "250px");
+  assert.equal(value("home-owner-transition")?.["data-entering"], true);
+  assert.equal(value("home-ai-suggestions")?.["data-report-open"], true);
+  assert.equal(tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)?.props?.["data-selected"], true);
+
+  fixture.progress("Looking up saved records");
+  tree = fixture.render(true);
+  assert.ok((value("home-owner-transition-thinking")?.children as unknown[])?.includes("Looking up saved records"));
+  fixture.complete("A fast result");
+  tree = fixture.render(true);
+  assert.equal(panel(), undefined, "a fast response waits for the chip to reach the center");
+
+  const finishAnimation = (props: Element["props"], animationName: string) => {
+    const target = {};
+    (props!.onAnimationEnd as (event: { target: object; currentTarget: object; animationName: string }) => void)({ target, currentTarget: target, animationName });
+    tree = fixture.render(true);
+  };
+  finishAnimation(value("home-owner-transition-chip"), "home-owner-prompt-arrive");
+  assert.equal(panel()?.["data-phase"], "expanding");
+  assert.equal(panel()?.inert, true);
+  assert.equal(value("home-owner-transition")?.["data-phase"], "expanding");
+  finishAnimation(panel(), "home-owner-answer-expand");
+  assert.equal(panel()?.["data-phase"], "expanded");
+  assert.equal(panel()?.inert, false);
+  assert.equal(value("home-owner-transition"), undefined);
+  assert.equal(value("home-ai-suggestions")?.["data-report-expanded"], true);
+});
+
+test("BD manager report travels, shows actual progress, and expands in the Home panel", () => {
+  const fixture = composerFixture({ reducedMotion: false });
+  const render = () => fixture.render(false, true);
+  const prompt = bdHomePrompts[2];
+  const selected = render().find(element => element.props?.["data-home-prompt"] === prompt.id)!;
+  (selected.props!.onClick as (event: typeof promptClick) => void)(promptClick);
+
+  fixture.progress("Checking recent customer conversations");
+  const loading = render();
+  const selectClass = (tree: Element[], className: string) => tree.find(element => element.props?.className === className)?.props;
+  assert.equal(selectClass(loading, "home-ai-suggestions")?.["data-report-open"], true);
+  assert.equal(selectClass(loading, "home-owner-transition")?.["data-entering"], true);
+  assert.ok((selectClass(loading, "home-owner-transition-thinking")?.children as unknown[])?.includes("Checking recent customer conversations"));
+  const target = {};
+  function finishAnimation(props: Element["props"], animationName: string) {
+    (props!.onAnimationEnd as (event: { target: object; currentTarget: object; animationName: string }) => void)({ target, currentTarget: target, animationName });
+  }
+  finishAnimation(selectClass(loading, "home-owner-transition-chip"), "home-owner-prompt-arrive");
+
+  const report: OwnerHomeReport = { summary: "One verified customer message needs a reply today.", sections: [{ kind: "list", title: "Reply first", items: [{ title: "Delivery date request", detail: "Confirm the shipment date before replying." }] }] };
+  fixture.complete(report.summary, report);
+  const expanding = render();
+  const panel = selectClass(expanding, "chart-surface home-owner-answer");
+  assert.equal(panel?.["data-phase"], "expanding");
+  assert.equal(expanding.find(element => element.type === fixture.HomeOwnerReport)?.props?.report, report);
+  finishAnimation(panel, "home-owner-answer-expand");
+  assert.equal(selectClass(render(), "chart-surface home-owner-answer")?.["data-phase"], "expanded");
+  assert.equal(fixture.launches.length, 0);
 });
 
 test("quick-prompt menu fills an editable draft and focuses input without submitting", () => {
   const fixture = composerFixture();
   const changes: string[] = [];
   let focuses = 0;
-  const tree = elements(fixture.exports.HomeAiInput({
-    id: "test", inputRef: { current: { focus: () => { focuses++; } } }, mode: "chat", onModeChange() {}, value: "", onChange: (value: string) => changes.push(value), onSend() { assert.fail("must not submit from menu"); }, canSend: false,
-  }));
-  assert.equal(tree.find(element => element.type === "textarea")?.props?.placeholder, "Ask NewAI anything…");
-  const buttons = tree.filter(element => element.type === "button");
-  const menuItems = buttons.filter(element => homePrompts.some(item => item.label === (element.props?.children as Element[] | undefined)?.[1]));
-  assert.equal(menuItems.length, 8);
-  for (const item of menuItems) (item.props!.onClick as () => void)();
-  assert.deepEqual(changes, homePrompts.map(item => item.prompt));
-  assert.equal(focuses, 8);
+  for (const quickPrompts of [undefined, ownerHomePrompts, bdHomePrompts]) {
+    const prompts = quickPrompts ?? homePrompts;
+    const tree = elements(fixture.exports.HomeAiInput({
+      id: "test", inputRef: { current: { focus: () => { focuses++; } } }, mode: "chat", onModeChange() {}, value: "", onChange: (value: string) => changes.push(value), onSend() { assert.fail("must not submit from menu"); }, canSend: false, quickPrompts,
+    }));
+    assert.equal(tree.find(element => element.type === "textarea")?.props?.placeholder, "Ask NewAI anything…");
+    const buttons = tree.filter(element => element.type === "button");
+    const menuItems = buttons.filter(element => prompts.some(item => item.label === (element.props?.children as Element[] | undefined)?.[1]));
+    assert.equal(menuItems.length, 8);
+    for (const item of menuItems) (item.props!.onClick as () => void)();
+  }
+  assert.deepEqual(changes, [...homePrompts, ...ownerHomePrompts, ...bdHomePrompts].map(item => item.prompt));
+  assert.equal(focuses, 24);
   assert.equal(fixture.launches.length, 0);
 });
 

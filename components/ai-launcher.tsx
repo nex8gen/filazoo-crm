@@ -79,7 +79,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
           <span aria-hidden="true" className="workspace-ai-launcher-idle">
             <span className="workspace-ai-launcher-idle-track">
               <span className="workspace-ai-launcher-idle-chat"><AiIcon className="size-12" /></span>
-              <span className="workspace-ai-launcher-idle-agent"><AgentMascot className="size-10" liveSize={expanded ? undefined : 40} /></span>
+              <span className="workspace-ai-launcher-idle-agent"><AgentMascot className="size-14" liveSize={expanded ? undefined : 56} /></span>
               <span className="workspace-ai-launcher-idle-chat-return"><AiIcon className="size-12" /></span>
             </span>
           </span>
@@ -99,7 +99,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
           onFocus={() => setSuggestionMode("agent")}
           onClick={event => chooseMode("agent", event.detail)}
         >
-          <AgentMascot className="workspace-ai-launcher-agent-icon" liveSize={expanded ? 36 : undefined} />
+          <AgentMascot className="workspace-ai-launcher-agent-icon" liveSize={expanded ? 52 : undefined} />
         </button>
       </div>
       </div>

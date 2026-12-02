@@ -73,7 +73,7 @@ export function AddCompanyButton({ canWrite, compact = false, existingSegments, 
           <span className="company-create-icon" aria-hidden="true"><Building2 /></span>
           <div className="min-w-0 flex-1">
             <SheetTitle>{title}</SheetTitle>
-            <SheetDescription>{initialCompany ? "Review the company details and enter a business email." : "Add company details and a primary contact to get started."}</SheetDescription>
+            <SheetDescription>{initialCompany ? "Review the imported details and add a business email." : "Create a company profile for your workspace."}</SheetDescription>
           </div>
           <SheetClose disabled={pending} render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Close form" />}><X /></SheetClose>
         </header>

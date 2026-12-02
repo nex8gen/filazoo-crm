@@ -75,20 +75,20 @@ async function mount(pathname = "/email") {
   return { host, launches, render, control, capsules, pointer, close: async () => { await React.act(async () => root.unmount()); host.remove(); } };
 }
 
-test("the Agent orb animates in the collapsed and expanded launcher slots", async () => {
+test("the Agent mascot animates in the collapsed and expanded launcher slots", async () => {
   const ui = await mount();
   try {
     const idle = ui.host.querySelector(".workspace-ai-launcher-idle-agent")!;
     const active = ui.control("agent");
-    assert.ok(idle.querySelector('[data-live-size="40"]'));
+    assert.ok(idle.querySelector('[data-live-size="56"]'));
     assert.equal(active.querySelector("[data-live-size]"), null);
 
     await ui.pointer(ui.control("chat"), "pointerover");
     assert.equal(idle.querySelector("[data-live-size]"), null);
-    assert.ok(active.querySelector('[data-live-size="36"]'));
+    assert.ok(active.querySelector('[data-live-size="52"]'));
 
     await ui.pointer(ui.host.querySelector(".workspace-ai-launcher")!, "pointerout", "mouse", document.body);
-    assert.ok(idle.querySelector('[data-live-size="40"]'));
+    assert.ok(idle.querySelector('[data-live-size="56"]'));
     assert.equal(active.querySelector("[data-live-size]"), null);
   } finally { await ui.close(); }
 });

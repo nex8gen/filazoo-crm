@@ -10,6 +10,7 @@ import * as recordPresentation from "../../lib/ai/record-presentation.ts";
 import * as sessionResponse from "../../lib/workspace-session-response.ts";
 import * as customerAccess from "../../lib/ai/customer-access.ts";
 import * as salesReview from "../../lib/ai/sales-review.ts";
+import * as homePrompts from "../../lib/ai/home-prompts.ts";
 import * as replyFiles from "../../lib/ai/reply-files.ts";
 import * as responsePresentation from "../../lib/ai/response-presentation.ts";
 
@@ -17,6 +18,7 @@ import * as responsePresentation from "../../lib/ai/response-presentation.ts";
 // and review are exercised separately against the real guards in ai-policy.test.ts.
 export function policyTestDependency(name: string) {
   if (name === "@/lib/ai/sales-review") return salesReview;
+  if (name === "@/lib/ai/home-prompts") return homePrompts;
   if (/(?:^|\/)customer-access(?:\.ts)?$/.test(name)) return customerAccess;
   if (name === "@/lib/workspace-session-response") return sessionResponse;
   if (name === "@/lib/ai/record-presentation") return recordPresentation;

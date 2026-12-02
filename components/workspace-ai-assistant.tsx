@@ -7,10 +7,11 @@ import "./workspace-ai-assistant.css";
 import { useLanguage } from "@/components/language-provider";
 
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
-import { AppWindow, ArrowLeft, ArrowUp, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, FolderOpen, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, Pencil, RotateCcw, Search, Settings2, Square, TriangleAlert, Users } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowUp, ArrowUpRight, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, FolderOpen, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, Pencil, RotateCcw, Search, Settings2, Square, TriangleAlert, Users } from "lucide-react";
 import { AiIcon } from "@/components/ai-icon";
 import { AgentIcon } from "@/components/agent-icon";
 import { ColumnResizeHandle } from "@/components/column-resize-handle";
@@ -157,6 +158,15 @@ function AnimatedAiSidebar(props: ComponentProps<typeof motion.aside>) {
     transition={{ duration: reducedMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }} />;
 }
 
+function AnimatedAiPage(props: ComponentProps<typeof motion.main>) {
+  const present = useIsPresent();
+  const reducedMotion = useReducedMotion();
+  return <motion.main {...props} inert={!present} aria-hidden={!present || undefined}
+    initial={reducedMotion ? false : { y: "100%" }}
+    animate={{ y: 0, transition: { duration: reducedMotion ? 0 : 0.36, ease: [0.22, 1, 0.36, 1] } }}
+    exit={{ y: reducedMotion ? 0 : "100%", transition: { duration: reducedMotion ? 0 : 0.28, ease: [0.4, 0, 1, 1] } }} />;
+}
+
 function RecheckPageConversation({ recheckAccess }: { recheckAccess: () => void }) {
   const check = useEffectEvent(recheckAccess);
   useLayoutEffect(() => { check(); }, []);
@@ -185,7 +195,16 @@ function AiClarification({ question, onAnswer, disabled }: { question: string; o
   </form>;
 }
 
-export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presentation = "sidebar" }: { open: boolean; onOpenChange: (open: boolean) => void; launchRequest?: WorkspaceAiLaunchRequest; presentation?: "sidebar" | "page" }) {
+type WorkspaceAiAssistantProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  launchRequest?: WorkspaceAiLaunchRequest;
+  presentation?: "sidebar" | "page";
+  homeComposerTarget?: HTMLElement | null;
+  onHomeModeChange?: (mode: Mode) => void;
+};
+
+export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presentation = "sidebar", homeComposerTarget, onHomeModeChange }: WorkspaceAiAssistantProps) {
   const { language, t } = useLanguage();
   const pathname = usePathname();
   const router = useRouter();
@@ -230,6 +249,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const log = useRef<HTMLDivElement>(null);
   const historyScroll = useRef<{ chatKey: string; height: number; top: number } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const homeInput = useRef<HTMLTextAreaElement>(null);
+  const visibleInput = open ? input : homeInput;
   const pageToolbar = useRef<HTMLElement>(null);
   const composerId = useId();
   const historyCache = useRef<HistoryListCache | null>(null);
@@ -297,6 +318,9 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   // A reply animation from another conversation must not keep this composer busy.
   if (animation && !messages.some(message => message.id === animation.id)) setAnimation(null);
   const activeMode = history.conversation ? history.conversation.mode === "agent" ? "agent" : "chat" : mode;
+  useLayoutEffect(() => {
+    if (homeComposerTarget) onHomeModeChange?.(activeMode);
+  }, [activeMode, homeComposerTarget, onHomeModeChange]);
   const agentMode = activeMode === "agent";
   const showAdvancedControls = !fullPage || agentMode;
   const applying = runningAction?.chatKey === chatKey ? runningAction.id : null;
@@ -337,7 +361,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
       attachments.clear();
     }
     setQueuedLaunch(request.submit ? request : null);
-    input.current?.focus();
+    input.current?.focus({ preventScroll: true });
   });
   useEffect(() => {
     if (!launchRequest || handledLaunch.current === launchRequest.id) return;
@@ -355,7 +379,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const launchIsCurrent = queuedLaunch?.pathname ? queuedLaunch.pathname === pathname : presentation === "page";
     if (open && launchIsCurrent && queuedLaunch && !busy && !imageGeneration.busy && !loadingHistory && !attachments.processing) submitLaunch();
   }, [open, pathname, presentation, queuedLaunch, busy, imageGeneration.busy, loadingHistory, attachments.processing, activeMode]);
-  useEffect(() => { if (open && presentation === "page") input.current?.focus(); }, [open, presentation]);
+  useEffect(() => { if (open && presentation === "page") input.current?.focus({ preventScroll: true }); }, [open, presentation]);
 
   useLayoutEffect(() => { visibleChatKey.current = chatKey; assistantVisible.current = open; }, [chatKey, open]);
 
@@ -612,13 +636,13 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
 
   function closeComposerPanel() {
     setComposerPanel(null);
-    requestAnimationFrame(() => input.current?.focus());
+    requestAnimationFrame(() => visibleInput.current?.focus());
   }
 
   function selectImageMode(enabled: boolean) {
     setComposerPanel(null);
     setImageModeKey(enabled ? chatKey : null);
-    requestAnimationFrame(() => input.current?.focus());
+    requestAnimationFrame(() => visibleInput.current?.focus());
   }
 
   async function submitComposer(value = question) {
@@ -853,11 +877,10 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   }
 
   // Keep history hooks alive; presence unmounts visuals after the closing motion.
-  const Container = fullPage ? "main" : AnimatedAiSidebar;
+  const Container = fullPage ? AnimatedAiPage : AnimatedAiSidebar;
   const pageName = openingHistory || historyAccessLost ? undefined : history.conversation?.title;
   const pageWelcome = fullPage && !messages.length && !openingHistory && !busy && !history.error && !error && !failure && !imageGeneration.busy && !imageGeneration.image && !(imageMode && imageGeneration.error);
   const agentWelcome = pageWelcome && agentMode;
-  const composerPanelId = `${composerId}-tools`;
   const canAddAttachments = !composerBusy && !attachments.processing && attachments.images.length + (attachments.files?.length ?? 0) < MAX_CHAT_ATTACHMENTS;
   const welcomeShortcuts = [
     ...(browseAll ? [{ tool: "projects" as const, label: t("Choose project"), icon: FolderOpen, disabled: composerBusy }] : []),
@@ -868,14 +891,86 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const imagePlaceholder = imageMode ? "Describe the image you want to create" : undefined;
   const imageSendLabel = imageMode ? "Create image" : undefined;
   const composerMaxLength = imageMode ? MAX_IMAGE_PROMPT_LENGTH : 6000;
-  const attachmentPicker = <AiImagePicker attachments={attachments} disabled={composerBusy}
-    menuAnchor={fullPage ? () => input.current?.form ?? null : undefined}
-    webSearch={showAdvancedControls ? { enabled: webSearch, onChange: setWebSearch } : undefined}
-    onOpenAttachmentTool={showAdvancedControls ? openComposerPanel : undefined} onCreateImage={() => selectImageMode(true)}
-    onOpenProjects={browseAll && agentMode ? () => openComposerPanel("projects") : undefined} />;
   const searchShortcut = !imageMode ? <WebSearchOption enabled={webSearch} onChange={setWebSearch} disabled={composerBusy} /> : null;
   const approvalMenu = activeMode === "agent" && !imageMode ? <AgentApprovalMenu value={approvalMode} onChange={setApprovalMode} disabled={composerBusy} iconOnly /> : null;
-  return <AnimatePresence>{open ? <Container key={presentation} id={fullPage ? "workspace-ai-content" : undefined} tabIndex={-1} data-ai-workspace data-ai-presentation={presentation} data-ai-agent-welcome={agentWelcome || undefined} aria-label="NewAI workspace" className={fullPage ? "workspace-ai-page fixed inset-y-0 right-0 left-0 z-40 flex h-dvh min-h-0 flex-col overflow-hidden bg-background outline-none lg:left-[var(--workspace-sidebar-width)]" : "fixed inset-y-0 right-0 z-[60] flex h-dvh min-h-0 w-full flex-col overflow-hidden border-l bg-background lg:w-[var(--workspace-ai-width)]"}>
+  const attachmentPreviews = <><AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={composerBusy || attachments.processing} /><AiImageFeedback attachments={attachments} /></>;
+  const agentProgress = agentMode && applying && activeWork ? <div className="mb-3 rounded-xl border border-ai-border bg-ai-soft px-3 py-2"><ThinkingState key={applying} working scope={t(workPage)} activity={activeWork} /></div> : null;
+
+  function renderAttachmentPicker(overview = false) {
+    return <AiImagePicker attachments={attachments} disabled={composerBusy}
+      menuAnchor={fullPage ? () => (overview ? homeInput : input).current?.form ?? null : undefined}
+      menuSide={overview ? "top" : undefined}
+      webSearch={showAdvancedControls ? { enabled: webSearch, onChange: setWebSearch } : undefined}
+      onOpenAttachmentTool={showAdvancedControls ? openComposerPanel : undefined} onCreateImage={() => selectImageMode(true)}
+      onOpenProjects={browseAll && agentMode ? () => openComposerPanel("projects") : undefined} />;
+  }
+
+  function renderModeSwitch(onChange: (mode: Mode) => void, disabled = false) {
+    return <div className="workspace-ai-page-modes" role="group" aria-label="AI assistant mode">
+      {(["chat", "agent"] as const).map(value => <button key={value} type="button" aria-pressed={activeMode === value} disabled={disabled} onClick={() => onChange(value)}>
+        {value === "chat" ? <AiIcon aria-hidden="true" className="size-4" /> : <AgentIcon aria-hidden="true" className="size-4" />}
+        {value === "chat" ? "Chat" : "Agent"}
+      </button>)}
+    </div>;
+  }
+
+  function renderComposerPanel(panelId: string) {
+    if (!activeComposerPanel) return null;
+    return <div id={panelId}>
+      {activeComposerPanel === "projects" ? <div className="workspace-ai-project-panel mx-auto mt-2 max-w-[40rem] rounded-2xl border border-border bg-card p-3"><AiProjectPicker selected={activeProject} onSelect={selectProject} onClose={closeComposerPanel} /></div>
+        : <AiAttachmentToolPanel tool={activeComposerPanel} attachments={attachments} onClose={closeComposerPanel} />}
+    </div>;
+  }
+
+  function renderPageComposer(overview = false) {
+    const id = overview ? "home-ai-question" : composerId;
+    const panelId = `${id}-tools`;
+    const inputRef = overview ? homeInput : input;
+    const welcome = overview ? agentMode : agentWelcome;
+    const panel = renderComposerPanel(panelId);
+    return <>
+      {overview && panel ? <div className="workspace-ai-overview-panel">{panel}</div> : null}
+      {activeProject && !welcome ? <Button type="button" variant="secondary" size="sm" className="mb-2 max-w-full gap-2 rounded-full" title={t("Change project")} onClick={() => openComposerPanel("projects")}>
+        <FolderOpen aria-hidden="true" />
+        <span className="truncate" data-no-translate>{activeProject.name}</span>
+        <span className="sr-only">{t("Change project")}</span>
+      </Button> : null}
+      {agentProgress}
+      <HomeAiInput compact welcome={welcome} id={id} inputRef={inputRef} mode={activeMode} onModeChange={changeMode} value={question} onChange={setQuestion}
+        onSend={value => { if (overview) onOpenChange(true); void submitComposer(value); }} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} onStop={stopFromComposer} onPaste={composerBusy ? undefined : attachments.onPaste}
+        inputLabel={imageMode ? "Image description" : undefined} placeholder={imagePlaceholder} maxLength={composerMaxLength} sendLabel={imageSendLabel}
+        leadingTools={renderAttachmentPicker(overview)} tools={<>{approvalMenu}{searchShortcut}</>}>
+        {imageChip}
+        {attachmentPreviews}
+      </HomeAiInput>
+      {welcome ? <div role="group" aria-label={t("Composer shortcuts")} className="workspace-ai-welcome-shortcuts">
+        {welcomeShortcuts.map(({ tool, label, icon: Icon, disabled }) => {
+          const expanded = activeComposerPanel === tool;
+          const project = tool === "projects" ? activeProject : null;
+          return <button key={tool} type="button" disabled={disabled} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
+            aria-label={project ? `${t("Change project")} (${project.name})` : undefined}
+            onClick={() => expanded ? closeComposerPanel() : openComposerPanel(tool)}>
+            <Icon aria-hidden="true" className="size-4" />
+            {project ? <span className="truncate" data-no-translate>{project.name}</span> : label}
+          </button>;
+        })}
+      </div> : null}
+      {overview ? null : panel}
+    </>;
+  }
+
+  const overviewComposer = fullPage && !open && homeComposerTarget ? createPortal(
+    <div className="workspace-ai-overview-composer" data-ai-agent-welcome={agentMode || undefined}>
+      <RecheckPageConversation recheckAccess={history.recheckAccess} />
+      <div className="workspace-ai-overview-toolbar">
+        {renderModeSwitch(value => { changeMode(value); homeInput.current?.focus(); }, composerBusy)}
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Open conversation" title="Open conversation" onClick={() => onOpenChange(true)}><ArrowUpRight aria-hidden="true" /></Button>
+      </div>
+      {openingHistory || historyAccessLost ? <p role="status" className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">{openingHistory ? "Loading conversation…" : "Open the conversation to check access."}</p> : renderPageComposer(true)}
+    </div>, homeComposerTarget,
+  ) : null;
+
+  return <>{overviewComposer}<AnimatePresence>{open ? <Container key={presentation} id={fullPage ? "workspace-ai-content" : undefined} tabIndex={-1} data-ai-workspace data-ai-presentation={presentation} data-ai-agent-welcome={agentWelcome || undefined} aria-label="NewAI workspace" className={fullPage ? "workspace-ai-page fixed inset-y-0 right-0 left-0 z-40 flex h-dvh min-h-0 flex-col overflow-hidden bg-background outline-none lg:left-[var(--workspace-sidebar-width)]" : "fixed inset-y-0 right-0 z-[60] flex h-dvh min-h-0 w-full flex-col overflow-hidden border-l bg-background lg:w-[var(--workspace-ai-width)]"}>
       {!fullPage ? <>
         <ColumnResizeHandle label="AI sidebar width" variable="--workspace-ai-preferred-width" container="[data-workspace-shell]" panel="[data-ai-workspace]" min={320} max={720} reverse className="ai-sidebar-resize" />
         <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} onNew={newChat} onRetry={() => setError(null)} onClose={() => onOpenChange(false)} onSettings={() => router.push("/settings/ai")} />
@@ -886,23 +981,21 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} presentation="rail" onNew={newChat} onRetry={() => setError(null)} onSelect={() => { setPagePanel(null); setComposerPanel(null); pageToolbar.current?.focus(); }}
             onClose={closePage} closeLabel="Back to overview" onSettings={() => router.push("/settings/ai")}
             railHeader={{
-              brand: <><AiIcon className="size-5" /><span className="truncate" data-no-translate>NewAI</span></>,
+              brand: <>
+                <Button type="button" variant="ghost" size="icon-sm" className="-ms-2 text-muted-foreground hover:bg-foreground/5" aria-label="Back to overview" title="Back to overview" onClick={closePage}><ArrowLeft aria-hidden="true" /></Button>
+                <span className="truncate" data-no-translate>NewAI</span>
+              </>,
               trailingAction: <Button ref={hideHistoryButton} type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-foreground/5" aria-label="Hide conversation history" aria-controls={`${composerId}-history`} aria-expanded={true} title="Hide conversation history" onClick={hideHistory}><PanelLeft aria-hidden="true" /></Button>,
             }} />
         </aside> : null}
         {fullPage ? <header ref={pageToolbar} tabIndex={-1} className="workspace-ai-page-header" aria-label={pageName || "AI conversation controls"}>
           <div className="flex min-w-0 items-center gap-1">
-            <Button type="button" variant="ghost" size="icon-sm" className="workspace-ai-mobile-control" aria-label="Back to overview" title="Back to overview" onClick={closePage}><ArrowLeft aria-hidden="true" /></Button>
+            <Button type="button" variant="ghost" size="icon-sm" className={`workspace-ai-mobile-control workspace-ai-page-back${visiblePagePanel === "history" ? " invisible" : ""}`} aria-label="Back to overview" title="Back to overview" onClick={closePage}><ArrowLeft aria-hidden="true" /></Button>
             <Button type="button" variant={visiblePagePanel === "history" ? "secondary" : "ghost"} size="icon-sm" className="workspace-ai-mobile-control" aria-label="Conversation history" aria-controls={`${composerId}-history`} aria-expanded={visiblePagePanel === "history"} title="Conversation history" onClick={() => setPagePanel(current => current === "history" ? null : "history")}><PanelLeft aria-hidden="true" /></Button>
             <Button type="button" variant="ghost" size="icon-sm" className="workspace-ai-history-reopen text-muted-foreground" aria-label="Show conversation history" aria-controls={`${composerId}-history`} aria-expanded={false} title="Show conversation history" onClick={showHistory}><PanelLeft aria-hidden="true" /></Button>
             {pageName ? <h1 className="workspace-ai-thread-title truncate text-sm font-medium" title={pageName} data-no-translate>{pageName}</h1> : null}
           </div>
-          <div className="workspace-ai-page-modes" role="group" aria-label="AI assistant mode">
-            {(["chat", "agent"] as const).map(value => <button key={value} type="button" aria-pressed={activeMode === value} onClick={() => { setPagePanel(null); changeMode(value); }}>
-              {value === "chat" ? <AiIcon aria-hidden="true" className="size-4" /> : <AgentIcon aria-hidden="true" className="size-4" />}
-              {value === "chat" ? "Chat" : "Agent"}
-            </button>)}
-          </div>
+          {renderModeSwitch(value => { setPagePanel(null); changeMode(value); })}
           <div className="flex min-w-0 items-center justify-end gap-1">
             {files.length && !activePdfPreview ? <Button type="button" variant={visiblePagePanel === "files" ? "secondary" : "ghost"} size="icon-sm" className="workspace-ai-files-toggle" aria-label="Conversation files" aria-controls={`${composerId}-files`} aria-expanded={visiblePagePanel === "files"} title="Conversation files" onClick={() => setPagePanel(current => current === "files" ? null : "files")}><Files aria-hidden="true" /></Button> : null}
             <Button type="button" variant="ghost" size="icon-sm" className="workspace-ai-mobile-control" aria-label="AI settings" title="AI settings" onClick={() => router.push("/settings/ai")}><Settings2 aria-hidden="true" /></Button>
@@ -984,58 +1077,34 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         </div>}
 
         <div className={fullPage ? "workspace-ai-page-input" : "shrink-0 bg-background px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"}>
-          {activeProject && !agentWelcome ? <Button type="button" variant="secondary" size="sm" className="mb-2 max-w-full gap-2 rounded-full" title={t("Change project")} onClick={() => openComposerPanel("projects")}>
-            <FolderOpen aria-hidden="true" />
-            <span className="truncate" data-no-translate>{activeProject.name}</span>
-            <span className="sr-only">{t("Change project")}</span>
-          </Button> : null}
-          {activeMode === "agent" && applying && activeWork ? <div className="mb-3 rounded-xl border border-ai-border bg-ai-soft px-3 py-2"><ThinkingState key={applying} working scope={t(workPage)} activity={activeWork} /></div> : null}
-          {presentation === "sidebar" ? <div className="mb-2.5 flex min-h-7 min-w-0 items-center justify-between gap-3 px-1">
+          {fullPage ? renderPageComposer() : <>
+          {agentProgress}
+          <div className="mb-2.5 flex min-h-7 min-w-0 items-center justify-between gap-3 px-1">
             <div id={`${composerId}-context`} className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
               <AgentWorkIcon area={pageWorkArea(pageLabel)} className="size-3.5 shrink-0" />
               <span className="truncate font-medium">{pageLabel}</span>
             </div>
-          </div> : null}
-          {fullPage ? <HomeAiInput compact welcome={agentWelcome} id={composerId} inputRef={input} mode={activeMode} onModeChange={changeMode} value={question} onChange={setQuestion}
-            onSend={value => void submitComposer(value)} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} onStop={stopFromComposer} onPaste={composerBusy ? undefined : attachments.onPaste}
-            inputLabel={imageMode ? "Image description" : undefined} placeholder={imagePlaceholder} maxLength={composerMaxLength} sendLabel={imageSendLabel}
-            leadingTools={attachmentPicker} tools={<>{approvalMenu}{searchShortcut}</>}>
-            {imageChip}
-            <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={composerBusy || attachments.processing} /><AiImageFeedback attachments={attachments} />
-          </HomeAiInput> : activeMode === "agent" ? <AiMascotInput key={`${chatKey}:${open}`} id={composerId} value={question} onChange={setQuestion} onSend={() => void submitComposer()} onCancel={stopFromComposer}
+          </div>
+          {agentMode ? <AiMascotInput key={`${chatKey}:${open}`} id={composerId} value={question} onChange={setQuestion} onSend={() => void submitComposer()} onCancel={stopFromComposer}
             inputRef={input} attachments={attachments} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} active={open} language={language}
             label={imageMode ? "Image description" : "Instructions for the NewAI agent"} placeholder={imagePlaceholder ?? "Tell the agent what to do…"}
-            maxLength={composerMaxLength} sendLabel={imageSendLabel} beforeInput={imageChip} optionalActions={<>{attachmentPicker}{searchShortcut}</>}>
+            maxLength={composerMaxLength} sendLabel={imageSendLabel} beforeInput={imageChip} optionalActions={<>{renderAttachmentPicker()}{searchShortcut}</>}>
             {approvalMenu}
           </AiMascotInput> : <form onSubmit={(event) => { event.preventDefault(); void submitComposer(); }} className="ai-composer min-w-0 rounded-2xl border border-border/80 bg-card p-3 shadow-[0_2px_8px_rgba(15,23,42,.03)] transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/10 motion-reduce:transition-none">
             <label htmlFor={composerId} className="sr-only">{imageMode ? "Image description" : "Message NewAI"}</label>
             {imageChip}
-            <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={composerBusy || attachments.processing} /><AiImageFeedback attachments={attachments} />
+            {attachmentPreviews}
             <textarea ref={input} id={composerId} aria-describedby={`${composerId}-context ${composerId}-hint`} value={question} onPaste={composerBusy ? undefined : attachments.onPaste} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submitComposer(); } }} placeholder={imagePlaceholder ?? `Ask about ${pageLabel}…`} disabled={composerBusy} rows={2} maxLength={composerMaxLength} className="block max-h-40 min-h-20 w-full resize-none overflow-y-auto bg-transparent px-1 pt-1 pb-3 text-base leading-6 outline-none [field-sizing:content] placeholder:text-muted-foreground/80 disabled:opacity-60 sm:text-sm" />
             <div className="ai-composer-toolbar justify-between">
               <div className="ai-composer-optional-actions [&>button]:min-h-9 [&>button]:rounded-lg [&>button]:px-2 [&>button:not([aria-pressed=true])]:border-transparent [&>button:not([aria-pressed=true])]:bg-transparent [&>button:not([aria-pressed=true]):hover]:bg-muted [&>button]:focus-visible:outline-2 [&>button]:focus-visible:outline-offset-2 [&>button]:focus-visible:outline-ring">
-                {attachmentPicker}{searchShortcut}
+                {renderAttachmentPicker()}{searchShortcut}
               </div>
               {canStopFromComposer ? <Button type="button" size="icon" variant="destructive" className="size-9 shrink-0 rounded-xl" onClick={stopFromComposer} aria-label="Stop response" title="Stop response"><Square aria-hidden="true" className="size-4 fill-current" /></Button> : <Button type="submit" size="icon" className="size-9 shrink-0 rounded-xl bg-foreground text-background shadow-none hover:bg-foreground/85 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60" disabled={!canSendFromComposer} aria-label={imageSendLabel ?? "Send to NewAI"} title={imageSendLabel ?? "Send message (Enter)"}><ArrowUp aria-hidden="true" className="size-4" /></Button>}
             </div>
           </form>}
-          {agentWelcome ? <div role="group" aria-label={t("Composer shortcuts")} className="workspace-ai-welcome-shortcuts">
-            {welcomeShortcuts.map(({ tool, label, icon: Icon, disabled }) => {
-              const expanded = activeComposerPanel === tool;
-              const project = tool === "projects" ? activeProject : null;
-              return <button key={tool} type="button" disabled={disabled} aria-expanded={expanded} aria-controls={expanded ? composerPanelId : undefined}
-                aria-label={project ? `${t("Change project")} (${project.name})` : undefined}
-                onClick={() => expanded ? closeComposerPanel() : openComposerPanel(tool)}>
-                <Icon aria-hidden="true" className="size-4" />
-                {project ? <span className="truncate" data-no-translate>{project.name}</span> : label}
-              </button>;
-            })}
-          </div> : null}
-          {activeComposerPanel ? <div id={composerPanelId}>
-            {activeComposerPanel === "projects" ? <div className="workspace-ai-project-panel mx-auto mt-2 max-w-[40rem] rounded-2xl border border-border bg-card p-3"><AiProjectPicker selected={activeProject} onSelect={selectProject} onClose={closeComposerPanel} /></div>
-              : <AiAttachmentToolPanel tool={activeComposerPanel} attachments={attachments} onClose={closeComposerPanel} />}
-          </div> : null}
-          {presentation === "sidebar" ? <p id={`${composerId}-hint`} className="sr-only">Enter to send · Shift + Enter for a new line</p> : null}
+          {renderComposerPanel(`${composerId}-tools`)}
+          <p id={`${composerId}-hint`} className="sr-only">Enter to send · Shift + Enter for a new line</p>
+          </>}
         </div>
         {pageWelcome && !imageMode && !activeComposerPanel ? <div role="group" aria-label="Suggested prompts" className="workspace-ai-welcome-prompts">
           {activeMode === "chat" ? pageChatStarters.map(({ label, prompt, icon: Icon }) => <button key={label} type="button" disabled={loadingHistory} onClick={() => void send(t(prompt))}><Icon aria-hidden="true" className="size-4" />{label}</button>) : pageAgentStarters.map(({ id, label, prompt, icon }) => <button key={id} type="button" disabled={loadingHistory} onClick={() => void send(t(prompt))}><HomePromptIcon name={icon} size={16} />{label}</button>)}
@@ -1055,5 +1124,5 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           </div>
         </aside> : null}
       </div>
-  </Container> : null}</AnimatePresence>;
+  </Container> : null}</AnimatePresence></>;
 }

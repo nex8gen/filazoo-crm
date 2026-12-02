@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { conversationTitle } from "../lib/ai/conversation-title.ts";
 import { workflowAnalyticsPrompts } from "../lib/flow-analytics-prompts.ts";
-import { homePrompts } from "../lib/home-prompts.ts";
+import { homePrompts, ownerHomePrompts } from "../lib/home-prompts.ts";
 import { getPageAiPrompts } from "../lib/page-ai-prompts.ts";
 
 test("saved starter prompts get their concise labels in recent chats", () => {
@@ -11,6 +11,10 @@ test("saved starter prompts get their concise labels in recent chats", () => {
   assert.equal(conversationTitle(analytics.prompt), "Create follow-up tasks");
   assert.equal(conversationTitle(campaign.prompt.slice(0, 120)), "Plan a campaign");
   assert.equal(conversationTitle(campaign.prompt, { language: "zh-CN" }), "策划营销活动");
+  for (const starter of ownerHomePrompts) {
+    assert.equal(conversationTitle(starter.prompt), starter.label);
+    assert.equal(conversationTitle(starter.prompt, { language: "zh-CN" }), starter.labelZh);
+  }
   const email = getPageAiPrompts("/email").prompts[0];
   assert.equal(conversationTitle(email.prompt, { pathname: "/email" }), email.label);
 });

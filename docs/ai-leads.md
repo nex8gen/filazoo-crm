@@ -1,6 +1,6 @@
 # AI Leads
 
-Open **Companies → AI Leads** (`/lead-channel/ai-leads`).
+Open **AI Leads** in the workspace sidebar (`/lead-channel/ai-leads`).
 
 ## Company directory search
 

@@ -6,23 +6,27 @@ const id = "c0c0c0c0-1111-4111-8111-111111111111";
 const otherId = "c0c0c0c0-2222-4222-8222-222222222222";
 const state = {
   role: "admin", rows: [{ id }], error: null as null | { message: string },
+  failedTable: null as null | string,
   calls: [] as Array<[string, ...unknown[]]>, paths: [] as string[],
 };
-const query = {
-  select(...args: unknown[]) { state.calls.push(["select", ...args]); return query; },
-  delete() { state.calls.push(["delete"]); return query; },
-  eq(...args: unknown[]) { state.calls.push(["eq", ...args]); return query; },
-  in(...args: unknown[]) { state.calls.push(["in", ...args]); return query; },
-  upsert(...args: unknown[]) { state.calls.push(["upsert", ...args]); return query; },
-  insert(...args: unknown[]) { state.calls.push(["insert", ...args]); return query; },
-  order() { return query; },
-  limit() { return query; },
-  single: async () => ({ data: state.rows[0] ?? null, error: state.error }),
-  maybeSingle: async () => ({ data: state.rows[0] ?? null, error: state.error }),
-  then(resolve: (value: unknown) => unknown) { return Promise.resolve({ data: state.rows, error: state.error }).then(resolve); },
-};
+function tableQuery(table: string) {
+  const error = () => state.error ?? (state.failedTable === table ? { message: "Write failed" } : null);
+  return {
+    select(...args: unknown[]) { state.calls.push(["select", ...args]); return this; },
+    delete() { state.calls.push(["delete"]); return this; },
+    eq(...args: unknown[]) { state.calls.push(["eq", ...args]); return this; },
+    in(...args: unknown[]) { state.calls.push(["in", ...args]); return this; },
+    upsert(...args: unknown[]) { state.calls.push(["upsert", ...args]); return this; },
+    insert(...args: unknown[]) { state.calls.push(["insert", ...args]); return this; },
+    order() { return this; },
+    limit() { return this; },
+    single: async () => ({ data: state.rows[0] ?? null, error: error() }),
+    maybeSingle: async () => ({ data: state.rows[0] ?? null, error: error() }),
+    then(resolve: (value: unknown) => unknown) { return Promise.resolve({ data: state.rows, error: error() }).then(resolve); },
+  };
+}
 const admin = {
-  from(table: string) { state.calls.push(["from", table]); return query; },
+  from(table: string) { state.calls.push(["from", table]); return tableQuery(table); },
   rpc(name: string, args: unknown) {
     if (name === "patch_company_profile_fields") {
       state.calls.push(["rpc", name, args]);
@@ -54,7 +58,7 @@ const hooks = registerHooks({
 const { createCompany, updateCompanyFields, bulkUpdateCompanies, assignPipelineOwner, scheduleCompanyFollowup } = await import("../app/crm-actions.ts");
 const { listFlows, deleteFlow } = await import("../lib/data/flows.ts");
 test.after(() => { hooks.deregister(); Reflect.deleteProperty(globalThis, key); });
-test.beforeEach(() => { state.role = "admin"; state.rows = [{ id }]; state.error = null; state.calls = []; state.paths = []; });
+test.beforeEach(() => { state.role = "admin"; state.rows = [{ id }]; state.error = null; state.failedTable = null; state.calls = []; state.paths = []; });
 
 test("manual lead creation starts new-lead flows after saving the contact and pipeline", async () => {
   const data = new FormData();
@@ -82,6 +86,7 @@ test("manually created companies belong to their creator for every writable role
     assert.deepEqual(state.calls[pipelineWrite + 1], ["insert", { company_id: id, owner_id: "actor" }]);
     const contactWrite = state.calls.findIndex(call => call[0] === "from" && call[1] === "contacts");
     assert.deepEqual(state.calls[contactWrite + 1], ["insert", { company_id: id, email: "buyer@example.com", name: null, role: null, verification_status: "unverified" }]);
+    assert.ok(!state.calls.some(([method, table]) => method === "from" && ["company_profiles", "customer_billing_profiles"].includes(String(table))));
     assert.ok(!state.calls.some(call => call[0] === "rpc"));
   }
 });
@@ -93,6 +98,82 @@ test("company creation requires a name and a valid email before writing any reco
     assert.ok((await createCompany(undefined, data))?.error);
     assert.deepEqual(state.calls, []);
   }
+});
+
+test("company creation stores a standalone currency only when it differs from the default", async () => {
+  const data = new FormData();
+  data.set("name", "Example Buyer");
+  data.set("contactEmail", "buyer@example.com");
+  data.set("commerce.currency", "USD");
+  assert.ok((await createCompany(undefined, data))?.success);
+  assert.ok(!state.calls.some(([method, table]) => method === "from" && table === "customer_billing_profiles"));
+
+  data.set("commerce.currency", "EUR");
+  state.calls = [];
+  assert.ok((await createCompany(undefined, data))?.success);
+  const index = state.calls.findIndex(([method, table]) => method === "from" && table === "customer_billing_profiles");
+  assert.deepEqual(state.calls[index + 1], ["insert", { company_id: id, profile: { currency: "EUR" }, updated_by: "actor" }]);
+
+  data.set("commerce.currency", "USD");
+  data.set("commerce.termsDays", "0");
+  state.calls = [];
+  assert.ok((await createCompany(undefined, data))?.success);
+  const profileIndex = state.calls.findIndex(([method, table]) => method === "from" && table === "customer_billing_profiles");
+  assert.deepEqual(state.calls[profileIndex + 1], ["insert", { company_id: id, profile: { currency: "USD", termsDays: 0 }, updated_by: "actor" }]);
+});
+
+test("manual company creation saves account, billing, shipping and follow-up details", async () => {
+  const data = new FormData();
+  const commerce = {
+    phone: "+1 555 0100", email: "billing@example.com", address: "10 Main Street", taxId: "VAT-42",
+    currency: "EUR", termsDays: 30, shippingRecipient: "Alex Morgan", shippingPhone: "+1 555 0101",
+    shippingAddress: "20 Main Street", shippingNotes: "Weekday delivery",
+  };
+  const fields = {
+    name: "Example Buyer", contactEmail: "buyer@example.com", summary: "  Buys filament  ", fitScore: "8",
+    tags: " PLA, ， PETG 、 TPU ", nextFollowupAt: "2026-12-02T14:30:00+08:00",
+    ...Object.fromEntries(Object.entries(commerce).map(([key, value]) => [`commerce.${key}`, String(value)])),
+  };
+  Object.entries(fields).forEach(([key, value]) => data.set(key, value));
+  assert.ok((await createCompany(undefined, data))?.success);
+
+  const writeIndex = (table: string) => state.calls.findIndex(([method, name]) => method === "from" && name === table);
+  assert.ok(writeIndex("contacts") < writeIndex("pipeline"), "The follow-up task trigger needs the saved contact");
+  assert.deepEqual(state.calls[writeIndex("pipeline") + 1], ["insert", { company_id: id, owner_id: "actor", next_followup_at: "2026-12-02T06:30:00.000Z" }]);
+  assert.deepEqual(state.calls[writeIndex("company_profiles") + 1], ["insert", { company_id: id, summary: "Buys filament", fit_score: 8, interest_tags: ["PLA", "PETG", "TPU"] }]);
+  assert.deepEqual(state.calls[writeIndex("customer_billing_profiles") + 1], ["insert", { company_id: id, profile: commerce, updated_by: "actor" }]);
+  assert.ok(state.calls.some(([method, values]) => method === "insert" && (values as { type?: string })?.type === "followup_scheduled"));
+  assert.ok(state.calls.findIndex(([method]) => method === "new_lead") > writeIndex("customer_billing_profiles"));
+});
+
+test("invalid optional company details never create a partial record", async () => {
+  for (const [key, value, error] of [
+    ["fitScore", "11", "Enter a fit score from 1 to 10."],
+    ["nextFollowupAt", "2026-12-02T14:30", "Choose a valid follow-up date and time."],
+    ["commerce.email", "invalid", "Enter a valid billing email address."],
+    ["commerce.termsDays", "400", "Enter payment terms from 0 to 365 days."],
+    ["commerce.currency", "NOT-A-CURRENCY", "Review the billing and shipping fields and try again."],
+  ]) {
+    const data = new FormData();
+    data.set("name", "Example Buyer");
+    data.set("contactEmail", "buyer@example.com");
+    data.set(key, value);
+    assert.deepEqual(await createCompany(undefined, data), { error });
+    assert.deepEqual(state.calls, []);
+  }
+});
+
+test("a related save failure cleans up the new company before running automations", async () => {
+  const data = new FormData();
+  data.set("name", "Example Buyer");
+  data.set("contactEmail", "buyer@example.com");
+  data.set("commerce.shippingAddress", "Warehouse");
+  state.failedTable = "customer_billing_profiles";
+  assert.equal((await createCompany(undefined, data))?.error, "The company details could not be saved. No partial record was kept.");
+  assert.deepEqual(state.calls.slice(-3), [["from", "companies"], ["delete"], ["eq", "id", id]]);
+  assert.ok(!state.calls.some(([method, table]) => method === "from" && table === "contacts"));
+  assert.ok(!state.calls.some(([method]) => method === "new_lead" || method === "enroll"));
+  assert.deepEqual(state.paths, []);
 });
 
 test("partial profile saves validate only requested fields", async () => {

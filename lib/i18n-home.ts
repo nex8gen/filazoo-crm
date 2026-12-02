@@ -1,7 +1,10 @@
 import { zhCNAiResponses } from "./i18n-ai-responses.ts";
+import { bdHomePrompts, ownerHomePrompts } from "./home-prompts.ts";
 
 export const zhCNHome: Record<string, string> = {
   ...zhCNAiResponses,
+  ...Object.fromEntries([...ownerHomePrompts, ...bdHomePrompts].flatMap(({ label, labelZh, description, descriptionZh }) => [[label, labelZh], [description, descriptionZh]])),
+  "Back to prompts": "返回快捷提问", "Answer ready": "回答已生成", "Response stopped": "已停止回复",
   "Connect all your tools": "连接您的所有工具",
   "Suggested CRM prompts": "推荐 CRM 提示",
   "Plan a campaign": "策划营销活动", "Get an audience, email draft, and suggested timing.": "获取受众建议、邮件草稿和发送时间建议。",
@@ -10,6 +13,10 @@ export const zhCNHome: Record<string, string> = {
   "Find overdue invoices": "查找逾期发票", "Find unpaid balances that may need a reminder.": "查找可能需要催款的未付余额。",
   "Draft a customer reply": "起草客户回复", "Follow up on quotations": "跟进报价",
   "Check product stock": "查看产品库存",
+  "Write a reply using the customer's actual conversation.": "根据与客户的实际对话起草回复。",
+  "Review quotations that may need a customer follow-up.": "查看可能需要跟进的客户报价。",
+  "Turn your due tasks into a practical daily plan.": "根据待办任务制定可行的每日计划。",
+  "Check saved availability and inventory freshness.": "查看已记录的库存状态和更新时间。",
   "Back to overview": "返回概览", "Open conversation": "打开对话",
   "Ask NewAI anything…": "向 NewAI 提问……", "What would you like to get done?": "您希望完成什么？", "Quick prompts": "快捷提示",
   "Team overview": "团队概览", "About team metrics": "关于团队指标", "Team metrics": "团队指标",
@@ -21,6 +28,13 @@ export const zhCNHome: Record<string, string> = {
   "Sales, orders, new customers and emails follow the selected dates. Assigned customers show current totals. Sales and orders belong to the current customer owner; drafts and cancellations are excluded. Bars compare members shown in the selected currency. Dates use UTC+8.": "销售额、订单、新增客户和邮件按所选日期统计。负责客户显示当前总数。销售额和订单归属于客户当前负责人，不含草稿和已取消订单。进度条按所选币种对比当前显示的成员。日期采用 UTC+8。",
   "Leads": "潜在客户", "Leads over time": "潜在客户趋势", "New customer accounts added in the selected period.": "所选期间新增的客户。",
   "Orders over time": "订单趋势", "Sales over time": "销售额趋势", "Average order value over time": "平均订单金额趋势",
+  "Sales at a glance": "销售概览", "Confirmed sales": "已确认销售额", "Yesterday’s sales": "昨日销售额", "Average order value": "平均订单金额", "Lead conversion": "线索转化率",
+  "Average reply time": "平均回复时间", "Time from a customer email to the next recorded reply.": "从收到客户邮件到下一次记录回复的时间。",
+  "Only verified customer email pairs within each reporting period are counted.": "仅统计每个报告期间内能够验证的客户邮件与回复配对。",
+  "No verified reply pairs in this period.": "本期没有可验证的邮件与回复配对。", "Reply time is unavailable for this period.": "本期回复时间暂不可用。",
+  "Recorded reply pairs": "已记录的邮件与回复配对", "Open detailed analysis": "打开详细分析", "No prior activity": "上期无活动",
+  "Daily sales for the seven days through yesterday": "截至昨日的七天每日销售额", "Average reply time trend": "平均回复时间趋势",
+  "No trend data": "暂无趋势数据", "Trend unavailable": "趋势暂不可用",
   "Confirmed orders, excluding drafts and cancellations.": "已确认订单，不含草稿和已取消订单。", "Total value of confirmed orders": "已确认订单总金额",
   "Confirmed sales divided by confirmed orders": "已确认销售额除以已确认订单数", "Lead-to-order conversion": "潜在客户订单转化率",
   "Share of new leads with a confirmed order in the same period.": "同一期间内产生已确认订单的新增潜在客户占比。", "Successfully sent CRM emails.": "成功发送的 CRM 邮件。",

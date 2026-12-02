@@ -18,6 +18,12 @@ function frame(tree: Element): Element | undefined {
   }
 }
 
+test("the Home page frame uses the workspace background without a gradient", () => {
+  const stylesheet = readFileSync(new URL("../components/home-workspace.css", import.meta.url), "utf8");
+  const gradientRule = stylesheet.match(/\.workspace-page\[data-home[^\]]*\](?::{1,2}(?:before|after))?\s*(?:,[^{]*)?\{[^}]*\b(?:linear|radial|conic)-gradient\(/);
+  assert.equal(gradientRule?.[0], undefined);
+});
+
 test("Home backdrop follows the active route even when cached Home children remain mounted", () => {
   let pathname = "/";
   let companySegment: string | null = null;

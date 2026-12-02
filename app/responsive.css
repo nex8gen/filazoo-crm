@@ -8,6 +8,7 @@
 }
 
 .dark {
+  --workspace-shell-background: #181818;
   --workspace-frame: #1c1e20;
   --workspace-frame-border: #292d30;
   --workspace-rail-text: #b9bfc4;

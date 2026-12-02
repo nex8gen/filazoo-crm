@@ -32,6 +32,8 @@ type AiMascotInputProps = {
   children?: ReactNode;
 };
 
+const popupMascotSize = 96;
+
 export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef, attachments, busy, canSend, canStop, active, language, label, placeholder, maxLength = 6000, sendLabel, beforeInput, optionalActions, children }: AiMascotInputProps) {
   const reduceMotion = useReducedMotion();
   const [listening, setListening] = useState(false);
@@ -39,7 +41,7 @@ export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef,
   const recognition = useRef<ReturnType<typeof startVoiceInput> | null>(null);
   const engaged = Boolean(value.length || (attachments.images.length + (attachments.files?.length ?? 0)) || busy || listening);
   const mascotTransition = reduceMotion ? { duration: 0 } : { type: "spring" as const, stiffness: 230, damping: 26, mass: 1 };
-  const mascot = <AgentMascot className="h-[72px] w-24" liveSize={active ? 72 : undefined} />;
+  const mascot = <AgentMascot style={{ width: popupMascotSize, height: popupMascotSize }} liveSize={active ? popupMascotSize : undefined} standalone />;
 
   useEffect(() => {
     return () => {
@@ -81,7 +83,7 @@ export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef,
         <motion.div layoutId="agent-composer-mascot" transition={mascotTransition} className="relative z-20 shrink-0">{mascot}</motion.div>
       </motion.div> : null}
     </AnimatePresence>
-    <motion.div initial={false} animate={{ paddingTop: engaged ? 60 : 0 }} transition={mascotTransition} className="relative">
+    <motion.div initial={false} animate={{ paddingTop: engaged ? popupMascotSize - 12 : 0 }} transition={mascotTransition} className="relative">
       {engaged ? <motion.div layoutId="agent-composer-mascot" transition={mascotTransition} className="pointer-events-none absolute top-0 right-4 z-20">{mascot}</motion.div> : null}
     <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="ai-composer relative rounded-3xl border border-border/90 bg-card p-4 shadow-[0_12px_35px_rgba(0,0,0,.06)] transition-shadow focus-within:border-ring/60 focus-within:shadow-[0_16px_40px_rgba(0,0,0,.09)] motion-reduce:transition-none">
       <label htmlFor={id} className="sr-only">{label}</label>

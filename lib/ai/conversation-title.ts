@@ -1,11 +1,11 @@
 import type { AppLanguage } from "../app-language.ts";
 import { workflowAnalyticsPrompts } from "../flow-analytics-prompts.ts";
-import { homePrompts } from "../home-prompts.ts";
+import { homePrompts, ownerHomePrompts } from "../home-prompts.ts";
 import { translateUiText } from "../i18n.ts";
 import { getPageAiPrompts } from "../page-ai-prompts.ts";
 
 const maxTitleLength = 48;
-const defaultStarters = [...homePrompts, ...workflowAnalyticsPrompts];
+const defaultStarters = [...homePrompts, ...ownerHomePrompts, ...workflowAnalyticsPrompts];
 const greeting = /^(?:(?:hi|hey|hello)(?: there| newai)?\b|good (?:morning|afternoon|evening)\b|你好|您好|嗨|哈[啰喽]|早上好|下午好|晚上好)/iu;
 const credential = /(?:\b|(?<=_))(?:password|passwd|passphrase|pin|api[ _-]?key|(?:api|access|refresh|bearer)[ _-]?token|(?:client[ _-]?)?secret|authorization|credentials?)\b\s*(?:[:=：]|(?:is|are)\b)|\bauthorization\s+bearer\b|(?:密码|口令|令牌|密钥)\s*(?:是|为|[:=：])/iu;
 const normalized = (value: string) => value.replace(/[\u202A-\u202E\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();

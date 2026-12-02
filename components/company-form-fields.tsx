@@ -34,9 +34,9 @@ function useLocations(url: string | null) {
   return { data, error: current?.error, loading: Boolean(url && !data && !current?.error), retry: () => { setResult(null); setAttempt((value) => value + 1); } };
 }
 
-function SearchableField({ id, name, label, value, onChange, options, placeholder, disabled = false, loading = false, custom = false, keywords }: {
+function SearchableField({ id, name, label, value, onChange, options, placeholder, maxLength, disabled = false, loading = false, custom = false, keywords }: {
   id: string; name: string; label: string; value: string; onChange: (value: string) => void;
-  options: readonly string[]; placeholder: string; disabled?: boolean;
+  options: readonly string[]; placeholder: string; maxLength: number; disabled?: boolean;
   loading?: boolean; custom?: boolean; keywords?: (option: string) => string;
 }) {
   const query = normalizeOption(value);
@@ -51,9 +51,9 @@ function SearchableField({ id, name, label, value, onChange, options, placeholde
       onInputValueChange={(next, details) => { if (details.reason === "input-change" || details.reason === "input-clear") onChange(next); }}
       onValueChange={(next) => { if (next !== null) onChange(next); }}>
       <Combobox.InputGroup className="relative">
-        <Combobox.Input id={id} aria-label={label} placeholder={placeholder} autoComplete="off"
+        <Combobox.Input id={id} aria-label={label} placeholder={placeholder} autoComplete="off" maxLength={maxLength}
           className="h-10 w-full min-w-0 rounded-lg border border-input bg-background py-2 pr-10 pl-3 text-sm outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60" />
-        <Combobox.Trigger aria-label={`Show ${label.toLowerCase()} options`} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground disabled:opacity-50">
+        <Combobox.Trigger aria-label="Show options" className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground disabled:opacity-50">
           {loading ? <Loader2 className="size-4 animate-spin" /> : <ChevronDown className="size-4" />}
         </Combobox.Trigger>
       </Combobox.InputGroup>
@@ -88,13 +88,13 @@ export function CompanyLocationFields({ disabled, initialCountry = "", initialCi
   const cities = useLocations(selectedCountry ? `/api/locations?country=${selectedCountry.code}` : null);
   return <>
     <div className="space-y-2">
-      <SearchableField id="company-country" name="country" label="Country" value={country} onChange={setCountry}
+      <SearchableField id="company-country" name="country" label="Country or region" value={country} onChange={setCountry} maxLength={100}
         options={knownCountries} keywords={(name) => { const code = countryOptions.find((option) => option.name === name)?.code; return `${code ?? ""} ${code === "US" ? "USA America" : code === "GB" ? "UK Britain" : code === "AE" ? "UAE" : ""}`; }}
         placeholder={countries.loading ? "Loading countries…" : "Search or choose a country"} disabled={disabled || (!initialCountry && (countries.loading || Boolean(countries.error)))} loading={countries.loading} />
       {countries.error ? <NotificationToast>Unable to load countries. <Button type="button" variant="link" size="sm" onClick={countries.retry}>Retry</Button></NotificationToast> : null}
     </div>
     <div className="space-y-2">
-      <SearchableField id="company-city" name="city" label="City" value={city} onChange={setCity}
+      <SearchableField id="company-city" name="city" label="City" value={city} onChange={setCity} maxLength={100}
         options={cities.data?.cities ?? []} placeholder="Search or enter a city" custom disabled={disabled} loading={cities.loading} />
       {cities.error ? <NotificationToast>Unable to load cities. Enter a city manually or <Button type="button" variant="link" size="sm" onClick={cities.retry}>Retry</Button></NotificationToast> : null}
     </div>
@@ -104,12 +104,12 @@ export function CompanyLocationFields({ disabled, initialCountry = "", initialCi
 export function CompanySegmentField({ disabled, existingSegments = [] }: { disabled: boolean; existingSegments?: string[] }) {
   const [value, setValue] = useState("");
   const options = [...new Set([...companySegmentOptions, ...existingSegments])];
-  return <SearchableField id="company-segment" name="segment" label="Business segment" value={value} onChange={setValue} options={options}
+  return <SearchableField id="company-segment" name="segment" label="Business segment" value={value} onChange={setValue} options={options} maxLength={120}
     placeholder="Choose or enter a segment" custom disabled={disabled} />;
 }
 
 export function ContactRoleField({ disabled }: { disabled: boolean }) {
   const [value, setValue] = useState("");
-  return <SearchableField id="contact-role" name="contactRole" label="Job title" value={value} onChange={setValue} options={contactRoleOptions}
+  return <SearchableField id="contact-role" name="contactRole" label="Job title" value={value} onChange={setValue} options={contactRoleOptions} maxLength={120}
     placeholder="Choose or enter a job title" custom disabled={disabled} />;
 }

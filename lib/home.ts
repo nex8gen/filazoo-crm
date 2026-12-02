@@ -1,5 +1,5 @@
 import { analyticsDay, shiftDay } from "./analytics-dashboard.ts";
-import { buildHomeSales, type HomeSalesReport } from "./home-metrics.ts";
+import { buildHomeSales, type HomeSalesReport, type HomeValuePoint } from "./home-metrics.ts";
 
 export type HomePeriod = "today" | "month" | "all";
 export type HomeCompany = { id: string; ownerId: string | null; stage: string; createdAt: string };
@@ -12,6 +12,12 @@ export type HomePerformance = HomeMember & { emailsSent: number; wonCustomers: n
 export type HomeRange = { from: string; to: string };
 export type HomeTrendMetric = "newCompanies" | "emailsSent" | "orders";
 export type HomeTrendPoint = { date: string; previousDate: string; current: number; previous: number; localHour?: number; available?: boolean };
+export type HomeReplyTime = {
+  currentHours: number | null; previousHours: number | null;
+  currentCount: number; previousCount: number;
+  status: "available" | "unavailable";
+  trend: HomeValuePoint[];
+};
 export type HomeReport = {
   timezone?: string;
   range: HomeRange; previousRange: HomeRange; minDate: string;
@@ -19,10 +25,11 @@ export type HomeReport = {
   trends: Record<HomeTrendMetric, HomeTrendPoint[]>; bucketDays: number;
   stages: { stage: string; count: number }[];
   sales: HomeSalesReport;
+  replyTime?: HomeReplyTime;
 };
 export type HomeData = {
   canManageTasks?: boolean;
-  name: string; workspaceName: string; isAdmin: boolean; asOf: string;
+  name: string; workspaceName: string; isAdmin: boolean; isWorkspaceOwner: boolean; isBdManager: boolean; asOf: string;
   periods: Record<HomePeriod, { metrics: HomeMetrics; team: HomePerformance[] }>;
   unavailable: string[];
   report: HomeReport;
@@ -117,5 +124,5 @@ export function buildHomeReport(input: HomeInputs, requested: Partial<HomeRange>
   const stages = ["new", "contacted", "replied", "interested", "big_order", "won", "lost"].map(stage => ({ stage, count: input.companies.filter(row => row.stage === stage).length }));
   return { timezone, range, previousRange, minDate: dates[0] ?? today, ...buildHomePeriod(input, range, now, includeTeam),
     previousMetrics: buildHomePeriod(input, previousRange, now, false).metrics, trends, bucketDays, stages,
-    sales: buildHomeSales(input, range, previousRange, trends.orders, bucketDays) };
+    sales: buildHomeSales(input, range, previousRange, trends.orders, bucketDays, shiftDay(today, -1)) };
 }

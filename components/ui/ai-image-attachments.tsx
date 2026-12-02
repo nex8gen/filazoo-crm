@@ -94,6 +94,7 @@ type AiImagePickerProps = {
   attachments: AiImageAttachments;
   disabled?: boolean;
   menuAnchor?: () => HTMLElement | null;
+  menuSide?: "top" | "bottom";
   webSearch?: { enabled: boolean; onChange: (enabled: boolean) => void };
   onOpenAttachmentTool?: (tool: AiAttachmentTool) => void;
   onCreateImage: () => void;
@@ -107,7 +108,7 @@ function AttachmentToolLabel({ label, description }: { label: string; descriptio
   </span>;
 }
 
-export function AiImagePicker({ attachments, disabled = false, menuAnchor, webSearch, onOpenAttachmentTool, onCreateImage, onOpenProjects }: AiImagePickerProps) {
+export function AiImagePicker({ attachments, disabled = false, menuAnchor, menuSide, webSearch, onOpenAttachmentTool, onCreateImage, onOpenProjects }: AiImagePickerProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const remaining = MAX_CHAT_ATTACHMENTS - attachments.images.length - attachments.files.length;
@@ -121,7 +122,7 @@ export function AiImagePicker({ attachments, disabled = false, menuAnchor, webSe
     <input ref={input} id={id} type="file" multiple disabled={!canAttach} className="hidden" tabIndex={-1} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void attachments.add(files); }} />
     <DropdownMenu>
       <DropdownMenuTrigger disabled={disabled} aria-label="Add files and tools" title="Add files and tools" className="ai-composer-action inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"><TriggerIcon aria-hidden="true" className="size-4 shrink-0" /><span className="ai-composer-action-label">{attachments.processing ? "Reading files…" : "Add files"}</span></DropdownMenuTrigger>
-      <DropdownMenuContent anchor={composerAnchor} side={composerAnchor ? "bottom" : "top"} align="start" sideOffset={composerAnchor ? 6 : 10} positionerClassName="z-[70]" className={`rounded-2xl p-2 shadow-lg${composerAnchor ? " workspace-ai-tools-menu" : ""}`}>
+      <DropdownMenuContent anchor={composerAnchor} side={menuSide ?? (composerAnchor ? "bottom" : "top")} align="start" sideOffset={composerAnchor ? 6 : 10} positionerClassName="z-[70]" className={`rounded-2xl p-2 shadow-lg${composerAnchor ? " workspace-ai-tools-menu" : ""}`}>
         <DropdownMenuItem label="Add photos & files" disabled={!canAttach} onClick={() => input.current?.click()} className={itemClassName}>
           <Paperclip aria-hidden="true" className={iconClassName} />
           <AttachmentToolLabel label="Add photos & files" description={composerAnchor ? "Upload from computer" : undefined} />

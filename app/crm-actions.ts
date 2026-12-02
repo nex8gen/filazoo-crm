@@ -6,8 +6,8 @@ import { requireWorkspaceMember } from "@/lib/auth";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { variantTag } from "@/lib/product-utils";
 import { enrollMatchingFlows, enrollNewLeadFlows } from "@/lib/data/flow-runtime";
-import { commerceSchema } from "@/lib/company-commerce";
-import { companyCreationSchema } from "@/lib/company-creation";
+import { commerceDefaults, commerceSchema } from "@/lib/company-commerce";
+import { companyCreationSchema, manualCompanyCreationSchema } from "@/lib/company-creation";
 import { ensureCompanyCatalogPdf } from "@/lib/data/catalog-pdfs";
 import { companyProfileChangesSchema } from "@/lib/company-profile-fields";
 import { productEditMetadata } from "@/lib/product-edit-metadata";
@@ -141,7 +141,12 @@ async function enrollCompanyEvent(event: Parameters<typeof enrollMatchingFlows>[
 
 export async function createCompany(_state: CrmActionState, formData: FormData): Promise<CrmActionState> {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
-  const parsed = companyCreationSchema.safeParse({
+  const commerceFields = Object.keys(commerceSchema.shape).flatMap((key) => {
+    const entry = formData.get(`commerce.${key}`);
+    const value = typeof entry === "string" ? entry.trim() : entry;
+    return value === null || value === "" ? [] : [[key, value]];
+  });
+  const parsed = manualCompanyCreationSchema.safeParse({
     name: formData.get("name"),
     contactEmail: formData.get("contactEmail"),
     website: formData.get("website") ?? undefined,
@@ -150,16 +155,33 @@ export async function createCompany(_state: CrmActionState, formData: FormData):
     segment: formData.get("segment") ?? undefined,
     contactName: formData.get("contactName") ?? undefined,
     contactRole: formData.get("contactRole") ?? undefined,
+    summary: formData.get("summary") ?? undefined,
+    tags: formData.get("tags") ?? undefined,
+    fitScore: formData.get("fitScore") ?? undefined,
+    nextFollowupAt: formData.get("nextFollowupAt") ?? undefined,
+    commerce: Object.fromEntries(commerceFields),
   });
   if (!parsed.success) {
-    const invalidField = parsed.error.issues[0]?.path[0];
+    const [invalidField, commerceField] = parsed.error.issues[0]?.path ?? [];
     if (invalidField === "name") return { error: "Enter a company name up to 160 characters." };
     if (invalidField === "contactEmail") return { error: "Enter a valid business email address." };
+    if (invalidField === "summary") return { error: "Enter profile notes up to 5,000 characters." };
+    if (invalidField === "tags") return { error: "Enter product interests up to 2,000 characters." };
+    if (invalidField === "fitScore") return { error: "Enter a fit score from 1 to 10." };
+    if (invalidField === "nextFollowupAt") return { error: "Choose a valid follow-up date and time." };
+    if (invalidField === "commerce") {
+      if (commerceField === "email") return { error: "Enter a valid billing email address." };
+      if (commerceField === "termsDays") return { error: "Enter payment terms from 0 to 365 days." };
+      return { error: "Review the billing and shipping fields and try again." };
+    }
     return { error: "Review the company and contact fields and try again." };
   }
 
   const website = normalizeWebsite(parsed.data.website);
   if (parsed.data.website && !website) return { error: "Enter a valid company website." };
+  const { commerce, fitScore, summary, tags, nextFollowupAt } = parsed.data;
+  const interestTags = tags.split(/[,，、]/).map((tag) => tag.trim()).filter(Boolean).slice(0, 50);
+  const followupDueAt = nextFollowupAt ? new Date(nextFollowupAt).toISOString() : null;
   const admin = createSupabaseAdmin();
   const { data: company, error: companyError } = await admin
     .from("companies")
@@ -180,22 +202,62 @@ export async function createCompany(_state: CrmActionState, formData: FormData):
     return { error: companyError?.code === "23505" ? "A company with this domain already exists." : "The company could not be created." };
   }
 
-  const [pipelineResult, eventResult, contactResult] = await Promise.all([
-    admin.from("pipeline").insert({ company_id: company.id, owner_id: viewer.id }),
-    admin.from("events").insert({ company_id: company.id, actor_id: viewer.id, type: "company_created", data: { summary: `${parsed.data.name} was added manually.` } }),
-    admin.from("contacts").insert({
-      company_id: company.id,
-      name: parsed.data.contactName || null,
-      role: parsed.data.contactRole || null,
-      email: parsed.data.contactEmail,
-      verification_status: "unverified",
-    }).select("id").single(),
-  ]);
-  if (pipelineResult.error || eventResult.error || contactResult.error || !contactResult.data) {
-    const { error: cleanupError } = await admin.from("companies").delete().eq("id", company.id);
+  async function discardIncompleteCompany(companyId: string): Promise<CrmActionState> {
+    const { error: cleanupError } = await admin.from("companies").delete().eq("id", companyId);
     if (cleanupError) return { error: "The company details could not be saved. Refresh Companies before retrying." };
     return { error: "The company details could not be saved. No partial record was kept." };
   }
+
+  async function saveCompanyRows(writes: PromiseLike<{ error: unknown }>[]) {
+    const results = await Promise.allSettled(writes);
+    return results.every((result) => result.status === "fulfilled" && !result.value.error);
+  }
+
+  // The primary contact can link pre-existing email tags to this company. Save
+  // optional details first so a failure here cannot delete those tags on rollback.
+  const profileWrites = [];
+  if (summary || fitScore !== "" || interestTags.length) {
+    profileWrites.push(admin.from("company_profiles").insert({
+      company_id: company.id,
+      summary: summary || null,
+      fit_score: fitScore === "" ? null : fitScore,
+      interest_tags: interestTags,
+    }));
+  }
+  const hasCommerce = Object.keys(commerce).some((key) => key !== "currency")
+    || (commerce.currency && commerce.currency !== commerceDefaults().currency);
+  if (hasCommerce) {
+    profileWrites.push(admin.from("customer_billing_profiles").insert({ company_id: company.id, profile: commerce, updated_by: viewer.id }));
+  }
+  if (!await saveCompanyRows(profileWrites)) return discardIncompleteCompany(company.id);
+
+  // The pipeline insert can create a follow-up task linked to the primary contact.
+  const contactResult = await admin.from("contacts").insert({
+    company_id: company.id,
+    name: parsed.data.contactName || null,
+    role: parsed.data.contactRole || null,
+    email: parsed.data.contactEmail,
+    verification_status: "unverified",
+  }).select("id").single();
+  if (contactResult.error || !contactResult.data) return discardIncompleteCompany(company.id);
+
+  const writes = [
+    admin.from("pipeline").insert({
+      company_id: company.id,
+      owner_id: viewer.id,
+      ...(followupDueAt ? { next_followup_at: followupDueAt } : {}),
+    }),
+    admin.from("events").insert({ company_id: company.id, actor_id: viewer.id, type: "company_created", data: { summary: `${parsed.data.name} was added manually.` } }),
+  ];
+  if (followupDueAt) {
+    writes.push(admin.from("events").insert({
+      company_id: company.id,
+      actor_id: viewer.id,
+      type: "followup_scheduled",
+      data: { summary: `Next follow-up scheduled for ${followupDueAt}.`, dueAt: followupDueAt },
+    }));
+  }
+  if (!await saveCompanyRows(writes)) return discardIncompleteCompany(company.id);
 
   try { await enrollNewLeadFlows(contactResult.data.id, undefined, { deferExecution: true }); }
   catch (error) { console.error("Company saved, but new-lead enrollment failed:", error); }

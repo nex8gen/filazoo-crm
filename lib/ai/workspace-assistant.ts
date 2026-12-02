@@ -20,6 +20,8 @@ import { workflowAnalyticsAiInstruction } from "../flow-analytics-prompts.ts";
 
 export const workspaceAssistantSchema = z.object({
   language: aiLanguageSchema,
+  ownerHome: z.literal(true).optional(),
+  bdHome: z.literal(true).optional(),
   webSearch: z.boolean().optional(),
   answeringClarification: z.literal(true).optional(),
   history: historyReferenceSchema.optional(),
@@ -31,7 +33,7 @@ export const workspaceAssistantSchema = z.object({
   pageLabel: z.string().trim().min(1).max(120),
   pageText: z.string().trim().max(14_000),
   messages: z.array(chatMessageSchema).min(1).max(15),
-}).strict().superRefine(({ messages }, ctx) => {
+}).strict().superRefine(({ messages, ownerHome, bdHome, pathname, pageText, pageContext, history, webSearch, approvalMode, completedActionIds, answeringClarification }, ctx) => {
   const imageError = chatImageLimitError(messages);
   if (imageError) ctx.addIssue({ code: "custom", message: imageError });
   if (messages.some((message, index) => message.role !== (index % 2 ? "assistant" : "user"))) {
@@ -42,6 +44,10 @@ export const workspaceAssistantSchema = z.object({
   }
   if (messages.reduce((length, message) => length + message.content.length, 0) > 28_000) {
     ctx.addIssue({ code: "custom", message: "Start a new chat to continue." });
+  }
+  if ((ownerHome || bdHome) && ((ownerHome && bdHome) || pathname !== "/" || pageText || pageContext || history || webSearch || approvalMode !== "ask" || completedActionIds.length || answeringClarification
+    || messages.length !== 1 || messages[0]?.images?.length || messages[0]?.files?.length)) {
+    ctx.addIssue({ code: "custom", message: "Choose one Home shortcut to run a workspace review." });
   }
 });
 

@@ -20,6 +20,7 @@ import { PageHeaderProvider } from "@/components/page-header";
 import { CompanyProfileReturnContext } from "@/components/company-profile-navigation";
 import { isCompanyProfilePath } from "@/lib/company-tabs";
 import { workspaceAiLaunchEvent, type WorkspaceAiLaunchDetail } from "@/lib/ai/launch";
+import { HomeAiComposerContext } from "@/components/home-ai-composer-context";
 
 const loadAiAssistant = () => import("@/components/workspace-ai-assistant");
 const WorkspaceAiAssistant = lazy(() => loadAiAssistant().then((module) => ({ default: module.WorkspaceAiAssistant })));
@@ -71,6 +72,8 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
   const sidebarAiOpen = aiOpen && !isHome;
   const [aiLoaded, setAiLoaded] = useState(false);
   const [aiLaunchRequest, setAiLaunchRequest] = useState<WorkspaceAiLaunchRequest>({ id: 0, mode: "chat" });
+  const [homeComposerTarget, setHomeComposerTarget] = useState<HTMLDivElement | null>(null);
+  const [homeAiMode, setHomeAiMode] = useState<WorkspaceAiLaunchDetail["mode"]>("chat");
   const navigationTriggerRef = useRef<HTMLButtonElement>(null);
   const isPublicPage = isStandaloneRoute(pathname);
   const hideWorkspaceChrome = isPublicPage || isPortalEditor;
@@ -120,15 +123,16 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
     router.push(href);
   };
   const changeAiOpen = (next: boolean) => {
+    if (next) setAiLoaded(true);
     setAiOpen(next);
-    if (!next && isHome) requestAnimationFrame(() => document.getElementById("home-ai-question")?.focus());
+    if (!next && isHome) requestAnimationFrame(() => document.getElementById("home-ai-question")?.focus({ preventScroll: true }));
   };
   const AiContainer = isHome ? "main" : "aside";
 
   return (
     <div data-workspace-shell data-email-workspace={pathname === "/email" || undefined} data-settings={isSettings || undefined} className="h-dvh overflow-hidden text-foreground">
       <a href={pageAiOpen ? "#workspace-ai-content" : "#workspace-content"} className="sr-only fixed left-4 top-2 z-[100] rounded-md bg-primary px-4 py-2 text-primary-foreground focus:not-sr-only">Skip to content</a>
-      {pageAiOpen ? null : <Button ref={navigationTriggerRef} aria-label="Open navigation" aria-expanded={mobileOpen} variant="outline" size="icon" className="fixed bottom-4 left-4 z-50 rounded-full bg-background shadow-md lg:hidden" onClick={() => setMobileOpen(true)}><Menu /></Button>}
+      {pageAiOpen ? null : <Button ref={navigationTriggerRef} aria-label="Open navigation" aria-expanded={mobileOpen} variant="outline" size="icon" className={`fixed bottom-4 left-4 rounded-full bg-background shadow-md lg:hidden ${isHome ? "z-30" : "z-50"}`} onClick={() => setMobileOpen(true)}><Menu /></Button>}
 
       <WorkspaceSidebar pathname={pathname} expanded={effectiveSidebarExpanded} onToggle={toggleVisibleSidebar} onSearch={() => setCommandOpen(true)} userMenu={userMenu} activity={isDesktop ? <FlowActivityBell sidebar expanded={effectiveSidebarExpanded} /> : null} />
 
@@ -158,9 +162,11 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
       </Sheet>
 
       <PageHeaderProvider key={isSettings ? "settings" : "workspace"}>
-        <div data-home={isHome || undefined} hidden={pageAiOpen} inert={pageAiOpen || undefined} className={`workspace-page flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background transition-transform duration-300 ease-out lg:ml-[var(--workspace-sidebar-width)] ${sidebarAiOpen ? "max-lg:-translate-x-full lg:mr-[calc(var(--workspace-ai-width)+4px)]" : "translate-x-0 lg:mr-0"}`}>
+        <div data-home={isHome || undefined} inert={pageAiOpen || undefined} className={`workspace-page flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background transition-transform duration-300 ease-out lg:ml-[var(--workspace-sidebar-width)] ${sidebarAiOpen ? "max-lg:-translate-x-full lg:mr-[calc(var(--workspace-ai-width)+4px)]" : "translate-x-0 lg:mr-0"}`}>
           {!isSettings && !isPortalEditor && !isAiLeads ? <WorkspacePageHeader pathname={pathname} /> : null}
-          <main id="workspace-content" tabIndex={-1} className={`${isHome ? "scrollbar-hidden " : ""}${isEmails || isDocuments || isSettings ? "" : "crm-workspace-content"} min-h-0 w-full flex-1 outline-none ${workspaceContentLayout}`}><WorkspaceTableHeaders /><CompanyProfileReturnContext value={companyListBackground ? "/companies" : undefined}>{children}</CompanyProfileReturnContext></main>
+          <main id="workspace-content" tabIndex={-1} className={`${isHome ? "scrollbar-hidden " : ""}${isEmails || isDocuments || isSettings ? "" : "crm-workspace-content"} min-h-0 w-full flex-1 outline-none ${workspaceContentLayout}`}><WorkspaceTableHeaders /><CompanyProfileReturnContext value={companyListBackground ? "/companies" : undefined}>
+            <HomeAiComposerContext.Provider value={isHome ? { mode: homeAiMode, register: setHomeComposerTarget } : null}>{children}</HomeAiComposerContext.Provider>
+          </CompanyProfileReturnContext></main>
         </div>
       </PageHeaderProvider>
 
@@ -168,8 +174,29 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
         <WorkspaceCommandMenu navigation={navigation} open={commandOpen} onOpenChange={setCommandOpen} onNavigate={navigate} />
       ) : null}
       {!aiOpen && !isHome ? <AiLauncher key={pathname} pathname={pathname} onSelect={(mode, prompt) => { setAiLaunchRequest(current => ({ id: current.id + 1, mode, ...(prompt ? { prompt } : {}) })); setAiLoaded(true); setAiOpen(true); }} /> : null}
-      {/* Keep the panel mounted after its first use so drafts and running work survive closing. */}
-      {aiLoaded ? <Suspense fallback={aiOpen ? <AiContainer data-ai-workspace data-ai-presentation={isHome ? "page" : "sidebar"} id={isHome ? "workspace-ai-content" : undefined} aria-label="NewAI workspace" className={`fixed inset-y-0 right-0 flex flex-col bg-background ${isHome ? "left-0 z-40 lg:left-[var(--workspace-sidebar-width)]" : "z-[60] w-full border-l lg:w-[var(--workspace-ai-width)]"}`}><div className="flex items-center justify-between border-b p-4"><span role="status" className="text-sm text-muted-foreground">Loading…</span><Button variant="ghost" size="sm" onClick={() => changeAiOpen(false)}>{isHome ? "Back to overview" : "Close"}</Button></div></AiContainer> : null}><WorkspaceAiAssistant open={aiOpen} onOpenChange={changeAiOpen} launchRequest={aiLaunchRequest} presentation={isHome ? "page" : "sidebar"} /></Suspense> : null}
+      {/* The overview and expanded inbox share drafts and running work. */}
+      {aiLoaded || (isHome && homeComposerTarget) ? (
+        <Suspense fallback={aiOpen ? (
+          <AiContainer
+            data-ai-workspace={isHome ? undefined : true}
+            data-ai-presentation={isHome ? undefined : "sidebar"}
+            id={isHome ? "workspace-ai-content" : undefined}
+            tabIndex={isHome ? -1 : undefined}
+            aria-label="NewAI workspace"
+            className={isHome
+              ? "fixed inset-x-6 top-8 z-40 mx-auto w-fit max-w-full rounded-xl border bg-background shadow-md lg:left-[var(--workspace-sidebar-width)]"
+              : "fixed inset-y-0 right-0 z-[60] flex w-full flex-col border-l bg-background lg:w-[var(--workspace-ai-width)]"}
+          >
+            <div className={`flex items-center justify-between gap-3 p-4 ${isHome ? "" : "border-b"}`}>
+              <span role="status" className="text-sm text-muted-foreground">Loading…</span>
+              <Button variant="ghost" size="sm" onClick={() => changeAiOpen(false)}>{isHome ? "Back to overview" : "Close"}</Button>
+            </div>
+          </AiContainer>
+        ) : null}>
+          <WorkspaceAiAssistant open={aiOpen} onOpenChange={changeAiOpen} launchRequest={aiLaunchRequest} presentation={isHome ? "page" : "sidebar"}
+            homeComposerTarget={isHome ? homeComposerTarget : null} onHomeModeChange={setHomeAiMode} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

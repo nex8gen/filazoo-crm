@@ -32,7 +32,7 @@ function load<T>(file: string, dependencies: Record<string, unknown>, extra = {}
     if (name === "@/lib/workspace-context") return policyTestDependency(name);
     if (name === "@/lib/ai/research-progress") return policyTestDependency(name);
     if (name === "@/lib/ai/failure-server") return policyTestDependency(name);
-    if (name === "@/lib/ai/sales-review") return policyTestDependency(name);
+    if (name === "@/lib/ai/sales-review" || name === "@/lib/ai/home-prompts") return policyTestDependency(name);
     if (name === "@/lib/ai/record-presentation") return policyTestDependency(name);
     if (name === "@/lib/ai/reply-files" || name === "@/lib/ai/response-presentation") return policyTestDependency(name);
     if (name === "@/lib/workspace-session-response") return policyTestDependency(name);
