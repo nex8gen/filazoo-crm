@@ -74,19 +74,28 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   design.website.pages[1].enabled = false;
   let published = true;
   let reads = 0;
-  const { PublicWebsitePage } = load<{ PublicWebsitePage: (props: { params: Promise<{ workspaceId: string; page?: string[] }> }) => Promise<{ type: unknown; props: { basePath?: string; design?: unknown } }> }>("components/public-website-page.tsx", {
+  type Element = { type: unknown; props: { basePath?: string; token?: string; children?: [Element, Element] } };
+  const mints: [string, string][] = [];
+  const { PublicWebsitePage } = load<{ PublicWebsitePage: (props: { params: Promise<{ workspaceId: string; page?: string[] }> }) => Promise<Element> }>("components/public-website-page.tsx", {
     "next/server": { connection: async () => {} }, "next/navigation": { notFound: () => { throw new Error("not-found"); } },
+    "next/headers": { headers: async () => new Headers({ host: "crm.test:443" }) },
     "@/lib/data/public-website": { getPublicWebsite: async (id: string) => { assert.equal(id, tenantA); reads++; return published ? websiteTools.publicWebsiteDesign(design) : null; } },
+    "@/lib/portal-domains": { portalRequestHost: (host: string) => new URL(`http://${host}`).hostname },
     "@/lib/portal-website-design": websiteTools, "@/components/portal-website": { PortalWebsite: "public-website" },
+    "@/lib/website-performance-token": { mintWebsitePerformanceToken: (workspaceId: string, hostname: string) => { mints.push([workspaceId, hostname]); return "signed"; } },
+    "@/components/website-performance-reporter": { WebsitePerformanceReporter: "website-performance" },
   });
   const visit = (page?: string[]) => PublicWebsitePage({ params: Promise.resolve({ workspaceId: tenantA, page }) });
-  const home = await visit(); assert.equal(home.type, "public-website"); assert.equal(home.props.basePath, `/website/${tenantA}`);
-  assert.equal((await visit(["pages", "contact"])).type, "public-website");
+  const [home, reporter] = (await visit()).props.children!;
+  assert.equal(home.type, "public-website"); assert.equal(home.props.basePath, `/website/${tenantA}`);
+  assert.equal(reporter.type, "website-performance"); assert.equal(reporter.props.token, "signed");
+  assert.equal((await visit(["pages", "contact"])).props.children?.[1].type, "website-performance");
   await assert.rejects(visit(["pages", "about"]), /not-found/);
   await assert.rejects(visit(["pages", "missing"]), /not-found/);
   const before = reads; await assert.rejects(visit(["invoices", "anything"]), /not-found/); assert.equal(reads, before);
   assert.equal((await visit(["account"])).type, "main");
   published = false; await assert.rejects(visit(), /not-found/);
+  assert.deepEqual(mints, [[tenantA, "crm.test"], [tenantA, "crm.test"]]);
 });
 
 test("signed-out public websites bypass staff auth and receive a trusted marker and no-store headers", async () => {

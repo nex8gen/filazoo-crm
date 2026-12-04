@@ -51,6 +51,9 @@ function load(file: string, deps: Record<string, unknown>) {
   vm.runInNewContext(code, { exports, window, document, navigator, crypto, console, URL, require: (name: string) => name.endsWith(".css") ? {} : deps[name] ?? controls[name as keyof typeof controls] ?? require(name) });
   return exports;
 }
+const websitePerformanceStrip = load("components/website-performance-strip.tsx", {
+  "@/components/language-provider": { useLanguage: () => ({ language: "en" }) },
+});
 const { PortalLocalTime } = load("components/portal-local-time.tsx", {});
 const { PortalExperience } = load("components/portal-experience.tsx", {
   "@/components/portal-local-time": { PortalLocalTime },
@@ -557,6 +560,7 @@ test("theme library separates the live theme, saved drafts and templates and per
   };
   const { PortalThemeMenu } = load("components/portal-theme-menu.tsx", { "@/components/ui/dropdown-menu": menuParts });
   const { PortalThemeLibrary } = load("components/portal-theme-library.tsx", {
+    "@/components/website-performance-strip": websitePerformanceStrip,
     "next/link": { default: native("a") }, "next/navigation": { useRouter: () => ({ refresh() {} }) }, "next/dynamic": { default: (loader: () => unknown) => loader.toString().includes("portal-website") ? PortalWebsite : loader.toString().includes("portal-library-dialog") ? PortalLibraryDialog : loader.toString().includes("portal-theme-menu") ? PortalThemeMenu : PortalThemePreview }, "@/components/ui/dialog": dialogParts,
     "@/components/ui/dropdown-menu": { DropdownMenu: native("div"), DropdownMenuTrigger: native("button"), DropdownMenuContent: native("div"), DropdownMenuItem: native("button"), DropdownMenuSeparator: native("hr") },
     "@/components/portal-local-time": { PortalLocalTime },
@@ -586,7 +590,7 @@ test("theme library separates the live theme, saved drafts and templates and per
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await React.act(async () => root.render(React.createElement(PortalThemeLibrary, { initial: state, canWrite: true, publicWebsitePath: "/website/11111111-1111-4111-8111-111111111111", workspaceName: "Test brand" })));
+    await React.act(async () => root.render(React.createElement(PortalThemeLibrary, { initial: state, canWrite: true, publicWebsitePath: "/website/11111111-1111-4111-8111-111111111111", workspaceName: "Test brand", performance: { lcp_ms: 1230, inp_ms: 54, cls: 0, sessions: 4 } })));
     assert.ok(host.querySelector(".ptl-unpublished"));
     assert.equal(host.querySelector(".ptl-live-card"), null);
     assert.equal(host.querySelectorAll(".ptl-template-card").length, 0);
@@ -615,6 +619,7 @@ test("theme library separates the live theme, saved drafts and templates and per
     finally { if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else Reflect.deleteProperty(navigator, "clipboard"); }
     assert.ok(host.querySelector('.ptl-live-site[inert][aria-hidden="true"]'));
     assert.equal(host.querySelectorAll('.ptl-performance-metric').length, 4);
+    assert.deepEqual([...host.querySelectorAll(".ptl-performance-metric dd")].map(metric => metric.textContent), ["1.23 s", "54 ms", "0", "4"]);
     assert.equal(host.querySelector<HTMLButtonElement>('.ptl-update-theme')?.disabled, true);
     await click("Preview published theme");
     assert.ok(host.querySelector('.ptl-preview-frame .portal-website'));
@@ -870,4 +875,35 @@ test("invalid input blocks saving and failed saves preserve editable drafts for 
     assert.equal(ui.button("Save").disabled, true);
     assert.equal(ui.button("Discard edits").disabled, true);
   } finally { await ui.close(); }
+});
+
+test("website sessions refresh when the dashboard tab regains focus", async () => {
+  const { WebsitePerformanceStrip } = websitePerformanceStrip;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const workspaceId = "11111111-1111-4111-8111-111111111111";
+  const initial = { lcp_ms: null, inp_ms: null, cls: null, sessions: 0 };
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  const browserFetch = Object.getOwnPropertyDescriptor(window, "fetch");
+  const requests: string[] = [];
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  Object.defineProperty(window, "fetch", { configurable: true, value: async (url: string) => {
+    requests.push(url);
+    return Response.json({ ...initial, sessions: 1 });
+  } });
+  try {
+    await React.act(async () => root.render(React.createElement(WebsitePerformanceStrip, { workspaceId, initial, published: true })));
+    const sessions = () => host.querySelector(".ptl-performance-metric:last-child dd")?.textContent;
+    assert.equal(sessions(), "0");
+    await React.act(async () => window.dispatchEvent(new Event("focus")));
+    assert.deepEqual(requests, [`/api/customer-portal/website-performance?workspace=${workspaceId}`]);
+    assert.equal(sessions(), "1");
+  } finally {
+    await React.act(async () => root.unmount());
+    host.remove();
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else Reflect.deleteProperty(document, "visibilityState");
+    if (browserFetch) Object.defineProperty(window, "fetch", browserFetch);
+    else Reflect.deleteProperty(window, "fetch");
+  }
 });

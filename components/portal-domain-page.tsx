@@ -5,23 +5,32 @@ import { LockKeyhole } from "lucide-react";
 import { workspaceHasFeature } from "@/lib/billing/feature-access";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
 import { withWorkspaceContext } from "@/lib/workspace-context";
-import { getPublishedPortalDesign } from "@/lib/data/portal-design";
+import { findPublishedPortalDesign } from "@/lib/data/portal-design";
 import { createSupabaseControl } from "@/lib/supabase/control";
 import { portalCookie } from "@/lib/data/customer-portal";
 import { portalHash } from "@/lib/customer-portal-crypto";
 import { portalRequestHost } from "@/lib/portal-domains";
+import { defaultPortalDesign } from "@/lib/portal-design";
 import { portalWebsiteDesign, publicWebsiteDesign } from "@/lib/portal-website-design";
+import { mintWebsitePerformanceToken } from "@/lib/website-performance-token";
 import { PortalWebsite } from "@/components/portal-website";
+import { WebsitePerformanceReporter } from "@/components/website-performance-reporter";
 
 export async function PortalDomainPage({ page = "home" }: { page?: string }) {
-  const domain = await findPortalDomain(portalRequestHost((await headers()).get("host") || ""));
+  const hostname = portalRequestHost((await headers()).get("host") || "");
+  const domain = await findPortalDomain(hostname);
   if (!domain || domain.status !== "connected") notFound();
   if (page !== "account" && !await workspaceHasFeature(domain.workspace_id, "website")) notFound();
-  const design = await withWorkspaceContext(domain.workspace_id, getPublishedPortalDesign);
+  const published = await withWorkspaceContext(domain.workspace_id, findPublishedPortalDesign);
+  const design = published ?? defaultPortalDesign();
   if (page !== "account") {
     const pageId = page === "home" ? "home" : page.replace(/^pages\//, "");
     if (!portalWebsiteDesign(design).pages.some(item => item.id === pageId && item.enabled)) notFound();
-    return <PortalWebsite design={publicWebsiteDesign(design)} page={page} />;
+    const token = published && hostname ? mintWebsitePerformanceToken(domain.workspace_id, hostname) : null;
+    return <>
+      <PortalWebsite design={publicWebsiteDesign(design)} page={page} />
+      {token && <WebsitePerformanceReporter workspaceId={domain.workspace_id} token={token} />}
+    </>;
   }
   // The public website never reads or serializes a customer's invoice or session.
   const token = (await cookies()).get(portalCookie)?.value;

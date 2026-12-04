@@ -18,10 +18,13 @@ export async function getPortalDesign(brandName?: string): Promise<PortalDesignV
   if (error) throw new Error("Unable to load your theme library. Check that the portal theme library migration is installed.");
   return viewOf(data, brandName);
 }
-export async function getPublishedPortalDesign() {
+export async function findPublishedPortalDesign() {
   const { data, error } = await createSupabaseAdmin().from("workspace_portal_designs").select("published").eq("singleton", true).maybeSingle();
   if (error) throw new Error("Unable to verify the published customer portal.");
-  return data?.published ? portalDesignSchema.parse(data.published) : defaultPortalDesign();
+  return data?.published ? portalDesignSchema.parse(data.published) : null;
+}
+export async function getPublishedPortalDesign() {
+  return (await findPublishedPortalDesign()) ?? defaultPortalDesign();
 }
 async function persistPortal(view: PortalDesignView, revision: number, userId: string) {
   const db = createSupabaseAdmin();

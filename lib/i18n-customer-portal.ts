@@ -5,6 +5,7 @@ export const zhCNCustomerPortal: Record<string, string> = {
   "Open the secure link shared by your team or scan the QR code on your invoice.": "请打开团队分享的安全链接，或扫描发票上的二维码。",
   "30 days": "30 天",
   "No data": "暂无数据",
+  "Analytics unavailable": "暂时无法加载分析数据",
   "No data available": "暂无可用数据",
   "Website performance, last 30 days": "网站表现，最近 30 天",
   "LCP P75": "LCP 第 75 百分位",

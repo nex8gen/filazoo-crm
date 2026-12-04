@@ -4,11 +4,13 @@ import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CalendarDays, Check, Copy, ExternalLink, Eye, Globe, LayoutTemplate, Link2, LoaderCircle, MoreHorizontal, Pencil, Plus, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, Copy, ExternalLink, Eye, Globe, LayoutTemplate, Link2, LoaderCircle, MoreHorizontal, Pencil, Plus, RefreshCw, Search, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PortalThemeArtwork } from "@/components/portal-theme-artwork";
 import { PortalLocalTime } from "@/components/portal-local-time";
+import { WebsitePerformanceStrip } from "@/components/website-performance-strip";
+import type { WebsitePerformanceSummary } from "@/lib/data/website-performance";
 import type { PortalDesign, PortalDesignView, PortalSavedTheme } from "@/lib/portal-design";
 import { createPortalTemplate, livePortalThemeId, portalLibraryThemes, portalThemeHasChanges, portalTemplates } from "@/lib/portal-theme-model";
 import type { PortalDomain } from "@/lib/portal-domains";
@@ -22,7 +24,6 @@ type DomainSummary = { domain: PortalDomain | null; hostingReady: boolean; avail
 const PublishedWebsite = dynamic(() => import("@/components/portal-website").then(module => module.PortalWebsite), {
   loading: () => <div className="ptl-live-loading" />,
 });
-const performanceMetrics = ["LCP P75", "INP P75", "Cumulative Layout Shift", "Sessions"];
 const PortalThemePreview = dynamic(() => import("@/components/portal-theme-preview").then(module => module.PortalThemePreview), {
   loading: () => <p role="status">Opening preview…</p>,
 });
@@ -33,7 +34,7 @@ const PortalThemeMenu = dynamic(() => import("@/components/portal-theme-menu").t
   loading: () => <Button variant="ghost" size="icon-sm" disabled aria-label="Loading theme actions"><LoaderCircle className="animate-spin" /></Button>,
 });
 
-export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSettings, publicWebsitePath }: { initial: PortalDesignView; canWrite: boolean; workspaceName: string; domainSettings?: DomainSummary; publicWebsitePath?: string }) {
+export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSettings, publicWebsitePath, workspaceId, performance }: { initial: PortalDesignView; canWrite: boolean; workspaceName: string; domainSettings?: DomainSummary; publicWebsitePath?: string; workspaceId?: string; performance?: WebsitePerformanceSummary | null }) {
   const router = useRouter();
   const [localView, setView] = useState(initial);
   const view = initial.revision > localView.revision ? initial : localView;
@@ -125,10 +126,7 @@ export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSet
 
     <section className="ptl-live-section" aria-labelledby="portal-published-heading">
       <h2 id="portal-published-heading" className="sr-only">Published theme</h2>
-      <div className="ptl-performance" aria-label="Website performance, last 30 days">
-        <div className="ptl-performance-period"><CalendarDays aria-hidden="true" /><span>30 days</span></div>
-        <dl>{performanceMetrics.map(metric => <div key={metric} className="ptl-performance-metric"><dt>{metric}</dt><dd><span aria-label="No data available">&mdash;</span><span className="ptl-no-data">No data</span></dd></div>)}</dl>
-      </div>
+      <WebsitePerformanceStrip workspaceId={workspaceId} published={Boolean(view.published)} initial={performance} />
       {view.published ? <div className="ptl-live-card">
         <div className="ptl-live-art"><div className="ptl-live-site" aria-hidden="true" inert><PublishedWebsite design={view.published} preview /></div><button className="ptl-live-preview-hitbox" type="button" aria-label="Preview published theme" onClick={() => showPreview("published", liveTheme?.name ?? "Published theme", view.published!)} /></div>
         <div className="ptl-live-info"><div className="ptl-live-details"><h3 data-no-translate>{connected ? domain.hostname : view.published.brandName}</h3><p><span data-no-translate>{liveTheme?.name ?? "Published theme"}</span>{lastSaved && <><span className="ptl-meta-separator" aria-hidden="true">&middot;</span><span>Last saved: <PortalLocalTime value={lastSaved} /></span></>}{websiteUrl && <><span className="ptl-meta-separator" aria-hidden="true">&middot;</span><a href={websiteUrl} target="_blank" rel="noopener noreferrer">{connected ? "View website" : "Live preview"}<ExternalLink aria-hidden="true" /></a></>}</p>{liveChanged && <Badge variant="secondary">Unpublished changes</Badge>}</div>

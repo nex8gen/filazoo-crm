@@ -7,16 +7,18 @@ import { PlanUpgradeBanner } from "@/components/plan-upgrade-banner";
 import { PortalThemeLibrary } from "@/components/portal-theme-library";
 import { portalDomainSettings } from "@/lib/data/portal-domains";
 import { workspaceWebsitePath } from "@/lib/data/public-website";
+import { readWebsitePerformance } from "@/lib/data/website-performance";
 
 export const metadata = { title: "Website" };
 
 export default async function PortalBuilderPage() {
   const viewer = await requireWorkspaceMember();
   if (!await workspaceHasFeature(viewer.workspaceId, "website")) return <PlanUpgradeBanner feature="website" workspaceId={viewer.workspaceId} />;
-  const [design, domain, publicWebsitePath] = await withWorkspaceViewer(viewer, () => Promise.all([
+  const [design, domain, publicWebsitePath, performance] = await withWorkspaceViewer(viewer, () => Promise.all([
     getPortalDesign(viewer.workspaceName),
     portalDomainSettings().then(settings => ({ domain: settings.domain, hostingReady: settings.hostingReady, available: true })).catch(() => ({ domain: null, hostingReady: false, available: false })),
     workspaceWebsitePath(viewer.workspaceId),
+    readWebsitePerformance().catch(() => null),
   ]));
-  return <PortalThemeLibrary key={viewer.workspaceId} initial={design} domainSettings={domain} publicWebsitePath={publicWebsitePath} canWrite={canManagePortal(viewer.role)} workspaceName={viewer.workspaceName} />;
+  return <PortalThemeLibrary key={viewer.workspaceId} initial={design} domainSettings={domain} publicWebsitePath={publicWebsitePath} workspaceId={viewer.workspaceId} performance={performance} canWrite={canManagePortal(viewer.role)} workspaceName={viewer.workspaceName} />;
 }

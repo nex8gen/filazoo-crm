@@ -56,6 +56,8 @@ test("domain website rendering never reads customer sessions and account access 
   let token: string | undefined = undefined;
   let validSession = false;
   let hasWebsite = true;
+  let published = true;
+  const mints: [string, string][] = [];
   const filters: [string, unknown][] = [];
   const design = defaultPortalDesign();
   design.heading = "Private account heading";
@@ -66,7 +68,8 @@ test("domain website rendering never reads customer sessions and account access 
     "@/lib/data/portal-domain-routing": { findPortalDomain: async () => ({ workspace_id: "tenant-a", status: "connected" }) },
     "@/lib/billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, "tenant-a"); assert.equal(feature, "website"); return hasWebsite; } },
     "@/lib/workspace-context": { withWorkspaceContext: async (id: string, work: () => unknown) => { assert.equal(id, "tenant-a"); return work(); } },
-    "@/lib/data/portal-design": { getPublishedPortalDesign: async () => design },
+    "@/lib/data/portal-design": { findPublishedPortalDesign: async () => published ? design : null },
+    "@/lib/portal-design": { defaultPortalDesign },
     "@/lib/supabase/control": { createSupabaseControl: () => ({ from: () => {
       sessionReads++;
       const chain = { select: () => chain, eq: (key: string, value: unknown) => { filters.push([key, value]); return chain; }, gt: () => chain, maybeSingle: async () => ({ data: validSession ? { invoice_id: "invoice-a" } : null, error: null }) };
@@ -77,14 +80,23 @@ test("domain website rendering never reads customer sessions and account access 
     "@/lib/portal-domains": { portalRequestHost: (host: string) => host },
     "@/lib/portal-website-design": website,
     "@/components/portal-website": { PortalWebsite: "website" },
+    "@/lib/website-performance-token": { mintWebsitePerformanceToken: (workspaceId: string, hostname: string) => { mints.push([workspaceId, hostname]); return "signed"; } },
+    "@/components/website-performance-reporter": { WebsitePerformanceReporter: "website-performance" },
   };
-  const exports = {} as { PortalDomainPage: (props: { page?: string }) => Promise<{ props: { design: unknown } }> };
+  type Website = { type: string; props: { design: unknown } };
+  type Reporter = { type: string; props: { token: string } };
+  const exports = {} as { PortalDomainPage: (props: { page?: string }) => Promise<{ props: { children: [Website, Reporter | null] } }> };
   const code = ts.transpileModule(readFileSync("components/portal-domain-page.tsx", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(code, { exports, Date, require: (name: string) => deps[name] ?? require(name) });
   for (const page of ["home", "pages/about", "pages/contact"]) {
-    const result = await exports.PortalDomainPage({ page });
-    assert.equal(JSON.stringify(result.props.design).includes("Private account heading"), false);
+    const [publicWebsite, reporter] = (await exports.PortalDomainPage({ page })).props.children;
+    assert.equal(JSON.stringify(publicWebsite.props.design).includes("Private account heading"), false);
+    assert.equal(reporter?.type, "website-performance"); assert.equal(reporter?.props.token, "signed");
   }
+  published = false;
+  const [fallbackWebsite, reporter] = (await exports.PortalDomainPage({ page: "home" })).props.children;
+  assert.equal(fallbackWebsite.type, "website"); assert.equal(reporter, null);
+  published = true;
   assert.equal(cookiesRead, 0); assert.equal(sessionReads, 0);
   await assert.rejects(exports.PortalDomainPage({ page: "pages/missing" }), /not-found/);
   await exports.PortalDomainPage({ page: "account" });
@@ -100,6 +112,7 @@ test("domain website rendering never reads customer sessions and account access 
   await assert.rejects(exports.PortalDomainPage({ page: "home" }), /not-found/);
   await assert.rejects(exports.PortalDomainPage({ page: "pages/contact" }), /not-found/);
   await assert.rejects(exports.PortalDomainPage({ page: "account" }), /redirect:\/customer\/invoices\/invoice-a/);
+  assert.deepEqual(mints, Array.from({ length: 3 }, () => ["tenant-a", "portal.example.com"]));
 });
 
 test("custom website domains bypass the staff shell even when their visible URL is the home page", async () => {
