@@ -9,12 +9,13 @@ import { homePrompts } from "../lib/home-prompts.ts";
 import * as historyHelpers from "../lib/ai/chat-history.ts";
 import * as failureHelpers from "../lib/ai/failure.ts";
 import * as researchProgress from "../lib/ai/research-progress.ts";
+import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import { AssistantSessionError } from "../lib/ai/session-recovery-fetch.ts";
 
 const require = createRequire(import.meta.url);
-type Element = { type?: unknown; props?: {
-  children?: unknown; question?: string; value?: string;
-  id?: string; htmlFor?: string; onChange?: (event: { target: { value: string } }) => void;
+type Element = { type?: unknown; key?: string; props?: {
+  children?: unknown; question?: string; value?: string; disabled?: boolean;
+  id?: string; "aria-labelledby"?: string; onChange?: (event: { target: { value: string } }) => void;
   onSubmit?: (event: { preventDefault: () => void }) => void;
   onAnswer?: (answer: string) => void; onFollowUp?: (question: string) => void; followUpsDisabled?: boolean;
   diagnostic?: failureHelpers.AiFailureDiagnostic; onRetry?: () => void;
@@ -49,19 +50,19 @@ function conversationFixture(surface: "workspace" | "company", {
       if (!(index in slots)) {
         const messages = surface === "company" ? Array.isArray(initial) : initial && typeof initial === "object" && !Array.isArray(initial) && !Object.keys(initial).length;
         if (surface === "workspace" && initial && typeof initial === "object" && "pathname" in initial) slots[index] = { pathname, context: {} };
-        else if (messages && !seeded) { seeded = true; slots[index] = surface === "company" ? previous : { [`${pathname}::${mode}`]: previous }; }
+        else if (messages && !seeded) { seeded = true; slots[index] = surface === "company" ? previous : { [`draft:${pathname}::${mode}:0`]: previous }; }
         else slots[index] = initial;
       }
       return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
-    useMemo: (read: () => unknown) => read(), useEffect() {}, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
+    useMemo: (read: () => unknown) => read(), useEffect() {}, useLayoutEffect() {}, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
   };
   const ui = new Proxy({}, { get: () => () => null });
   function Answer() {}
   function Composer() {}
   function Failure() {}
   const reference = { conversationId: "saved-conversation", requestId: "new-request", version: 3 };
-  const history = { scope: "saved", loading: false, ensure: async () => reference, accept() {} };
+  const history = { scope: "saved", loading: false, ensure: async () => reference, accept() {}, finish() {} };
   const attachments = { images, files: [], clear() { this.images = []; }, setImages(value: typeof images) { this.images = value; }, setFiles() {}, processing: false };
   const fetcher = async (url: string, init: RequestInit) => {
     requests.push({ url, body: JSON.parse(String(init.body)) });
@@ -77,11 +78,13 @@ function conversationFixture(surface: "workspace" | "company", {
     "@/components/home-ai-composer": { HomeAiInput: Composer },
     "@/components/ai-conversation-files": { conversationFiles: () => [] },
     "@/components/use-ai-conversation": { useAiConversation: () => history },
+    "@/components/ui/ai-image-generation": { useAiImageGeneration: () => ({ busy: false }) },
     "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => attachments },
     "@/lib/ai/chat-history": historyHelpers,
     "@/lib/ai/page-context": { readAssistantPageContext: () => ({}) },
     "@/lib/ai/research-request": { webSearchForRequest: () => false },
     "@/lib/ai/research-progress": researchProgress,
+    "@/lib/ai/partner-state": { aiPartnerActivity },
     "@/lib/ai/failure": failureHelpers,
     "@/lib/ai/session-recovery-fetch": { fetchWithSessionRecovery: fetcher, AssistantSessionError },
     "@/lib/workspace-session-response": { isWorkspaceSessionRetry: () => false },
@@ -124,28 +127,32 @@ for (const surface of ["workspace", "company"] as const) test(`${surface} sugges
   for (let attempt = 0; attempt < 5; attempt++) await new Promise(resolve => setImmediate(resolve));
 });
 
-test("an inline Agent answer continues the saved conversation and preserves the separate draft", async () => {
+test("a typed Agent answer survives a failed send and continues the saved conversation on resubmit", async () => {
   const question = "What is the company name?";
   const nextQuestion = "What is the company's business email?";
   const draft = "Draft a welcome email later.";
   const images = [{ id: "unsent", name: "reference.png", dataUrl: "data:image/png;base64,synthetic" }];
-  const { render, renderChild, Composer, requests, reference, attachments } = conversationFixture("workspace", {
+  const firstReply = Promise.withResolvers<Response>();
+  let attempts = 0;
+  const { render, renderChild, Composer, Failure, requests, reference, attachments } = conversationFixture("workspace", {
     previous: [
       { id: "request", role: "user", content: "Create a company." },
       { id: "clarification", role: "assistant", content: question, clarification: { question } },
     ],
-    reply: { output: nextQuestion, clarification: { question: nextQuestion } },
+    reply: () => ++attempts === 1 ? firstReply.promise :
+      Response.json({ output: nextQuestion, clarification: { question: nextQuestion } }),
     draft,
     images,
   });
-  const clarification = find(render(), element => element.props?.question === question);
+  const matchesClarification = (element: Element) => element.props?.question === question && Boolean(element.props.onAnswer);
+  const clarification = find(render(), matchesClarification);
   assert.ok(clarification?.props?.onAnswer, "The current question accepts an inline answer.");
   const form = renderChild(clarification) as Element;
   const textarea = find(form, element => element.type === "textarea");
-  const label = find(form, element => element.type === "label");
-  assert.ok(textarea?.props?.id && textarea.props.onChange);
-  assert.equal(label?.props?.htmlFor, textarea.props.id);
-  assert.match(JSON.stringify(label?.props?.children), /What is the company name\?/);
+  const label = find(form, element => element.props?.id === textarea?.props?.["aria-labelledby"]);
+  assert.ok(textarea?.props?.onChange && textarea.props["aria-labelledby"]);
+  assert.equal(form.props?.["aria-labelledby"], textarea.props["aria-labelledby"]);
+  assert.equal(label?.props?.children, question);
   textarea.props.onChange({ target: { value: "  Acme  " } });
   const submit = (renderChild(clarification) as Element).props?.onSubmit;
   assert.ok(submit);
@@ -157,19 +164,38 @@ test("an inline Agent answer continues the saved conversation and preserves the 
   assert.equal(requests[0].body.mode, "work");
   assert.deepEqual(requests[0].body.history, reference);
   assert.deepEqual(requests[0].body.messages, [{ role: "user", content: "Acme", images: [], files: [] }]);
+  const sending = find(render(), matchesClarification);
+  assert.ok(sending?.props?.disabled, "the draft form stays mounted and disabled while its answer is pending");
+  assert.equal(sending.key, clarification.key);
+  firstReply.resolve(Response.json({ error: "Temporarily unavailable" }, { status: 503 }));
   for (let attempt = 0; attempt < 5; attempt++) await new Promise(resolve => setImmediate(resolve));
+  const afterFailure = render();
+  assert.ok(find(afterFailure, element => element.type === Failure));
+  const restored = find(afterFailure, matchesClarification);
+  assert.ok(restored);
+  const restoredForm = renderChild(restored) as Element;
+  assert.equal(find(restoredForm, element => element.type === "textarea")?.props?.value, "  Acme  ");
+  restoredForm.props?.onSubmit?.({ preventDefault() {} });
+  for (let attempt = 0; attempt < 5; attempt++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.answeringClarification, true);
+  assert.deepEqual(requests[1].body.messages, requests[0].body.messages);
   const thread = render();
-  const previousQuestion = find(thread, element => element.props?.question === question);
+  const previousQuestion = find(thread, element => element.type === "p" && element.props?.children === question);
   assert.ok(previousQuestion, "The answered question stays in the transcript.");
-  assert.equal(previousQuestion.props?.onAnswer, undefined);
-  assert.ok(find(thread, element => element.props?.question === nextQuestion), "The next live question is shown inline.");
+  assert.ok(find(thread, element => element.props?.question === nextQuestion && Boolean(element.props.onAnswer)), "The next live question accepts an answer.");
   assert.equal(find(thread, element => element.type === Composer)?.props?.value, draft);
   assert.deepEqual(attachments.images, images);
 });
 
-for (const code of ["gateway_credits", "timeout", "rate_limited"] as const) test(`the assistant retains a failed prompt and applies Agent retry rules for ${code}`, async () => {
+for (const { code, confirmed, retry } of [
+  { code: "gateway_credits", confirmed: true, retry: false },
+  { code: "timeout", confirmed: false, retry: false },
+  { code: "timeout", confirmed: true, retry: true },
+  { code: "rate_limited", confirmed: true, retry: true },
+] as const) test(`the assistant retains an Agent prompt after ${code} ${confirmed ? "with" : "without"} a request reference`, async () => {
   const prompt = "Draft a follow-up for this company.";
-  const reference = randomUUID();
+  const reference = confirmed ? randomUUID() : undefined;
   const diagnostic = failureHelpers.createAiFailureDiagnostic(code, reference);
   const streamRequest = new Request("https://crm.test/api/ai/assistant", { headers: { Accept: researchProgress.researchStreamType } });
   const { render, Answer, Composer, Failure, requests } = conversationFixture("workspace", {
@@ -187,6 +213,6 @@ for (const code of ["gateway_credits", "timeout", "rate_limited"] as const) test
   const failure = find(result, element => element.type === Failure);
   assert.equal(failure?.props?.diagnostic?.code, code);
   assert.equal(failure?.props?.diagnostic?.reference, reference);
-  assert.equal(Boolean(failure?.props?.onRetry), code === "rate_limited");
+  assert.equal(Boolean(failure?.props?.onRetry), retry);
   assert.equal(find(result, element => element.type === Composer)?.props?.value, prompt);
 });

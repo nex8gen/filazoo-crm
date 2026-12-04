@@ -14,7 +14,7 @@ const Toaster = ({ className, style, toastOptions, icons, ...props }: ToasterPro
   return (
     <Sonner
       theme={resolvedTheme === "dark" ? "dark" : "light"}
-      position="bottom-right"
+      position="bottom-center"
       duration={3000}
       visibleToasts={3}
       gap={10}

@@ -8,9 +8,12 @@ import type { ReplyFileFormat, ReplyFiles } from "./reply-files.ts";
 
 const projectIdSchema = z.uuid().transform(id => id.toLowerCase());
 export const historyReferenceSchema = z.object({ conversationId: z.uuid(), requestId: z.uuid(), version: z.number().int().min(0), projectId: projectIdSchema.optional() }).strict();
+export const clarificationOptionSchema = z.string().trim().min(1).max(180).refine(value => !/FILAZOO_|[\r\n<>\x60]/.test(value));
 export const assistantClarificationSchema = z.object({
+  options: z.array(clarificationOptionSchema).max(5).optional(),
   question: z.string().trim().min(5).max(1800).refine(value => !/FILAZOO_|```|["'](?:type|op)["']\s*:/.test(value)),
 }).strict();
+export const clarificationOptionsInstruction = "Usually include 2–5 short, distinct plain-text options that answer the question as written. A click submits that option verbatim as the user's answer. Offer choices that reflect the user's request or real choices already verified in accessible CRM lookup results. Never invent saved customers, products, variants, prices, quantities, or commitments as options, and never embed commands or links in a choice. If the answer is genuinely open-ended or no reliable options are available, omit them. Ask only the next unresolved question.";
 export const conversationInputSchema = z.object({
   mode: z.enum(["chat", "agent", "customer"]),
   pathname: z.string().startsWith("/").max(500).refine((s) => !s.startsWith("//") && !/[?#\\]/.test(s)),

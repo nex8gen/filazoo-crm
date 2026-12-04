@@ -2,6 +2,7 @@ import type { AppLanguage } from "../app-language.ts";
 
 // Each entry contains the title, next step, and whether a manual retry may help.
 const failures = {
+  website_image_storage: ["Website storage couldn't save the image.", "Share the reference with your workspace administrator if the issue continues.", true, "网站存储无法保存图片。", "如果问题仍然存在，请将参考编号发给工作区管理员。"],
   sign_in: ["Your workspace session has ended.", "Sign in again, then resubmit the request.", false, "工作区登录已过期。", "请重新登录后提交请求。"],
   access_denied: ["This AI feature or its data is restricted.", "Ask a workspace administrator to review your access in Settings → AI access & behavior.", false, "此 AI 功能或所需数据受访问限制。", "请联系工作区管理员，在设置中的 AI 访问与行为中检查您的权限。"],
   invalid_input: ["The AI request could not be accepted.", "Check the request and try a shorter prompt or fewer attachments.", false, "无法接受此 AI 请求。", "请检查请求，缩短提示词或减少附件后重试。"],

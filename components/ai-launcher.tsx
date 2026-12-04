@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { AiIcon } from "@/components/ai-icon";
-import { AgentMascot } from "@/components/agent-mascot";
+import { AiPartner } from "@/components/ai-partner";
 import { HomePromptIcon } from "@/components/home-prompt-icon";
 import { useLanguage } from "@/components/language-provider";
 import { getPageAiPrompts } from "@/lib/page-ai-prompts";
@@ -76,14 +75,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
           onFocus={() => setSuggestionMode("chat")}
           onClick={event => chooseMode("chat", event.detail)}
         >
-          <span aria-hidden="true" className="workspace-ai-launcher-idle">
-            <span className="workspace-ai-launcher-idle-track">
-              <span className="workspace-ai-launcher-idle-chat"><AiIcon className="size-12" /></span>
-              <span className="workspace-ai-launcher-idle-agent"><AgentMascot className="size-14" liveSize={expanded ? undefined : 56} /></span>
-              <span className="workspace-ai-launcher-idle-chat-return"><AiIcon className="size-12" /></span>
-            </span>
-          </span>
-          <AiIcon className="workspace-ai-launcher-chat-icon" />
+          <AiPartner role="chat" compact className="relative size-12" />
         </button>
         <button
           id={agentId}
@@ -99,7 +91,7 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
           onFocus={() => setSuggestionMode("agent")}
           onClick={event => chooseMode("agent", event.detail)}
         >
-          <AgentMascot className="workspace-ai-launcher-agent-icon" liveSize={expanded ? 52 : undefined} />
+          <AiPartner role="agent" compact className="relative size-12" />
         </button>
       </div>
       </div>

@@ -49,6 +49,14 @@ export function portalLibraryThemes(view: PortalDesignView): PortalSavedTheme[] 
 export function livePortalThemeId(view: PortalDesignView) {
   return view.published ? view.liveThemeId ?? "current" : null;
 }
+export const websiteAiThemeId = "ai-website";
+export function websiteAiTheme(view: PortalDesignView, brandName?: string): PortalSavedTheme | undefined {
+  const liveId = livePortalThemeId(view);
+  const themes = portalLibraryThemes(view);
+  if (liveId) return themes.find(theme => theme.id === liveId);
+  return themes.find(theme => theme.id === websiteAiThemeId)
+    ?? { id: websiteAiThemeId, name: "AI website", design: defaultPortalDesign(brandName), updatedAt: null };
+}
 export function portalThemeHasChanges(view: PortalDesignView, themeId: string) {
   const theme = portalLibraryThemes(view).find(item => item.id === themeId);
   return Boolean(theme && (livePortalThemeId(view) !== themeId || JSON.stringify(theme.design) !== JSON.stringify(view.published)));

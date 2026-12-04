@@ -38,7 +38,7 @@ async function mount() {
   return { host, async dispose() { await React.act(async () => { sonner.toast.dismiss(); await new Promise(resolve => setTimeout(resolve, 25)); }); await React.act(() => root.unmount()); host.remove(); } };
 }
 
-test("all notification types share the global host and can be dismissed", async () => {
+test("all notification types share the bottom-center host and can be dismissed", async () => {
   const ui = await mount();
   try {
     await React.act(async () => {
@@ -48,7 +48,10 @@ test("all notification types share the global host and can be dismissed", async 
       sonner.toast.warning("You can continue", { duration: Infinity });
       await new Promise(resolve => setTimeout(resolve, 25));
     });
-    assert.equal(ui.host.querySelectorAll("[data-sonner-toaster]").length, 1);
+    const stacks = ui.host.querySelectorAll("[data-sonner-toaster]");
+    assert.equal(stacks.length, 1);
+    assert.equal(stacks[0].getAttribute("data-x-position"), "center");
+    assert.equal(stacks[0].getAttribute("data-y-position"), "bottom");
     assert.equal(ui.host.querySelectorAll('[data-visible="true"]').length, 3);
     assert.ok(ui.host.querySelector(".cn-toast:not([data-type])"));
     for (const type of ["success", "error", "warning"]) {

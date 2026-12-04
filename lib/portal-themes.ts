@@ -6,5 +6,5 @@ export const portalThemeNameSchema = z.string().trim().min(1, "Give this theme a
 export const portalSavedThemeSchema = z.object({ id: portalThemeIdSchema, name: portalThemeNameSchema, design: portalDesignSchema, updatedAt: z.string().nullable() }).strict();
 export const portalThemeListSchema = z.array(portalSavedThemeSchema).max(20).refine(themes => new Set(themes.map(theme => theme.id)).size === themes.length, "Theme IDs must be unique.");
 
-export { portalTemplates, createPortalTemplate, portalLibraryThemes, livePortalThemeId, portalThemeHasChanges, portalPages, portalPageHref } from "./portal-theme-model.ts";
+export { portalTemplates, createPortalTemplate, portalLibraryThemes, livePortalThemeId, websiteAiTheme, websiteAiThemeId, portalThemeHasChanges, portalPages, portalPageHref } from "./portal-theme-model.ts";
 export type { PortalPage } from "./portal-theme-model.ts";

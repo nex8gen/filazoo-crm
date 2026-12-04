@@ -4,7 +4,7 @@ import { localizedSource } from "./localized-source.ts";
 export type UiTranslator = (value: string, language: AppLanguage) => string;
 const attributes = ["aria-label", "aria-description", "aria-valuetext", "placeholder", "data-placeholder", "title", "alt"];
 const excluded = "script, style, code, pre, [data-no-translate], [translate='no']";
-const editable = "[contenteditable]";
+const editableContent = "[contenteditable], textarea";
 
 // Keep each node's source, including nodes detached by cached routes or portals.
 // Never replace text nodes: React still owns their identity and event handlers.
@@ -15,7 +15,7 @@ export function createUiLocalizer(translate: UiTranslator) {
   function localize(root: Node, language: AppLanguage) {
     if (root.nodeType === 3) {
       const node = root as Text;
-      if (!node.parentElement || node.parentElement.closest(`${excluded}, ${editable}`)) return;
+      if (!node.parentElement || node.parentElement.closest(`${excluded}, ${editableContent}`)) return;
       const previous = texts.get(node);
       const source = localizedSource(node.data, previous?.source, previous?.translated);
       const translated = translate(source, language);
@@ -25,7 +25,7 @@ export function createUiLocalizer(translate: UiTranslator) {
     }
     if (root.nodeType !== 1) return;
     const element = root as Element;
-    if (element.closest(excluded) || element.parentElement?.closest(editable)) return;
+    if (element.closest(excluded) || element.parentElement?.closest(editableContent)) return;
     let sources = labels.get(element);
     if (!sources) { sources = new Map(); labels.set(element, sources); }
     for (const attribute of attributes) {
@@ -37,9 +37,9 @@ export function createUiLocalizer(translate: UiTranslator) {
       sources.set(attribute, { source, translated });
       if (current !== translated) element.setAttribute(attribute, translated);
     }
-    // Localize the editor's labels and empty placeholder, never its saved body,
-    // including when the editor is disabled with contenteditable="false".
-    if (!element.matches(editable)) for (const child of element.childNodes) localize(child, language);
+    // Localize field labels and placeholders while preserving editable values,
+    // including textarea defaults and disabled rich text content.
+    if (!element.matches(editableContent)) for (const child of element.childNodes) localize(child, language);
   }
 
   function observe(document: Document, language: AppLanguage) {

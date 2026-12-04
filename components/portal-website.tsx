@@ -56,7 +56,7 @@ export function PortalWebsite({ design, page = "home", preview = false, thumbnai
   }
   const style = { "--pws-accent": design.accent, "--pws-on-accent": portalAccentForeground(design.accent) } as CSSProperties;
   const Content = thumbnail ? "div" : "main";
-  return <div className="portal-website" data-theme={design.theme} data-preview={preview || undefined} style={style}>
+  return <div className="portal-website" lang="en" data-no-translate data-theme={design.theme} data-preview={preview || undefined} style={style}>
     {!preview && <a href="#website-content" className="portal-skip-link">Skip to content</a>}
     {announcement && <div className="pws-announcement pws-editable" data-selected={isGlobalSelected("announcement")} onClick={selectSectionSurface("announcement", "global")}>{editHandle("announcement", "Announcement bar", "global")}{announcement}</div>}
     {header?.enabled !== false && <header className="pws-header pws-editable" data-selected={isGlobalSelected("header")} onClick={selectSectionSurface("header", "global")} data-sticky={header?.sticky || undefined} style={{ backgroundColor: header?.background || undefined, color: header?.color || undefined, paddingBlock: header?.padding, "--pws-logo-width": `${header?.logoWidth ?? 150}px` } as CSSProperties}>

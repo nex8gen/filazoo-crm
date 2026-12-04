@@ -1,0 +1,256 @@
+@media (min-width: 761px) {
+  .portal-builder .pb-workbench[data-ai] {
+    grid-template-columns: clamp(272px, 24vw, 348px) minmax(0, 1fr) 280px;
+  }
+
+  .portal-builder .pb-workbench[data-ai][data-inspector=false] {
+    grid-template-columns: clamp(272px, 24vw, 348px) minmax(0, 1fr);
+  }
+}
+
+.pb-ai-switcher {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--pb-line);
+}
+
+.pb-ai-switcher > button {
+  flex: 1;
+  font-size: 12px;
+}
+
+.pb-ai-chat,
+.pb-ai-sections {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.pb-ai-chat[hidden],
+.pb-ai-sections[hidden],
+.pb-ai-view-preview {
+  display: none;
+}
+
+.pb-ai-developer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 12px 13px;
+  border-bottom: 1px solid var(--pb-line);
+}
+
+.pb-ai-developer-portrait {
+  width: 68px;
+  height: 68px;
+  flex: 0 0 68px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(150deg, #e7effc, #d0def4);
+}
+
+.pb-ai-developer-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom;
+}
+
+.pb-ai-developer h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pb-ai-developer p {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pb-ai-thread {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.portal-builder .pb-ai-thread {
+  scrollbar-width: thin;
+}
+
+.pb-ai-thread > p {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pb-ai-thread > [data-role=user] {
+  align-self: flex-end;
+  width: fit-content;
+  max-width: 90%;
+  padding: 8px 10px;
+  border-radius: 10px 10px 3px 10px;
+  background: var(--muted);
+}
+
+.pb-ai-working {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+}
+
+.pb-ai-working svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.pb-ai-error {
+  color: var(--destructive);
+}
+
+.pb-ai-image-card {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--pb-line);
+  border-radius: 10px;
+}
+
+.pb-ai-image-card > button {
+  justify-content: flex-start;
+}
+
+.pb-ai-image-card > .pb-ai-turn-target {
+  overflow-wrap: anywhere;
+}
+
+.pb-ai-image-form {
+  display: grid;
+  gap: 6px;
+}
+
+.pb-ai-image-form textarea {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.pb-ai-image-form button {
+  justify-self: end;
+}
+
+.pb-ai-composer {
+  display: grid;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.pb-ai-input {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid var(--pb-line);
+  border-radius: 12px;
+}
+
+.pb-ai-input:focus-within {
+  border-color: var(--ring);
+}
+
+.pb-ai-scope {
+  display: grid;
+  gap: 4px;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 5px;
+}
+
+.pb-ai-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 3px 2px 7px;
+  border-radius: 6px;
+  background: var(--brand-soft);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pb-ai-mention > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-ai-mention button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 4px;
+}
+
+.pb-ai-mention button:hover {
+  background: var(--background);
+}
+
+.pb-ai-mention button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pb-ai-scope > [role=status] {
+  color: var(--destructive);
+  font-size: 12px;
+}
+
+.pb-ai-turn-target {
+  display: block;
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.pb-ai-input textarea {
+  width: 100%;
+  max-height: 180px;
+  min-height: 68px;
+  resize: vertical;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.pb-ai-input textarea:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+@media (max-width: 760px) {
+  .pb-ai-view-preview {
+    display: inline-flex;
+    justify-self: end;
+  }
+}

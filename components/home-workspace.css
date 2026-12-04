@@ -358,9 +358,6 @@ button.home-overview-metric:hover, button.home-overview-metric[data-popup-open] 
   background: radial-gradient(circle closest-side, var(--ai-glow), color-mix(in srgb, var(--ai-highlight) 18%, transparent) 42%, transparent 100%);
   filter: blur(clamp(4px, 1.4cqi, 10px));
 }
-.home-ai-prompt-hub .home-ai-hub-glyph { width: 62%; height: 62%; }
-.home-ai-prompt-hub .home-ai-hub-mascot { width: 80%; height: 80%; }
-.home-ai-prompt-hub .agent-robot { max-height: 100%; }
 .home-prompt-artwork { flex-shrink: 0; object-fit: contain; }
 .home-ai-prompt-chip, .home-ai-prompt-skeleton { z-index: 1; width: 100%; min-height: var(--prompt-pill-height); }
 .home-ai-prompt-chip {

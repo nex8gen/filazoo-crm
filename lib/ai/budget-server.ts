@@ -73,7 +73,7 @@ async function readImageBudgetRate() {
   return micros;
 }
 
-export function budgetedAiImageFetch(userId: string, fetcher: typeof fetch = fetch): typeof fetch {
+export function budgetedAiImageFetch(userId: string, fetcher: typeof fetch = fetch, aspectRatio: "1:1" | "16:9" = "1:1"): typeof fetch {
   const store = createAiBudgetStore();
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -82,7 +82,7 @@ export function budgetedAiImageFetch(userId: string, fetcher: typeof fetch = fet
       throw new AiBudgetError("This AI image request cannot be priced safely within the workspace allowance.", 503);
     }
     const body = JSON.parse(init.body) as Record<string, unknown>;
-    if (body.n !== 1 || body.aspectRatio !== "1:1" || typeof body.prompt !== "string" || body.files || body.mask || body.size) {
+    if (body.n !== 1 || body.aspectRatio !== aspectRatio || typeof body.prompt !== "string" || body.files || body.mask || body.size) {
       throw new AiBudgetError("This AI image request cannot be priced safely within the workspace allowance.", 503);
     }
     const reservedMicros = await readImageBudgetRate();

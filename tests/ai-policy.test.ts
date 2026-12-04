@@ -164,7 +164,7 @@ for (const disabled of ["enabled", "chat", "webSearch"] as const) test(`assistan
 });
 test("revoked CRM access removes earlier turns and snapshots before model invocation", async () => {
   const policy = rules.defaultAiPolicy(); policy.data.customers = false;
-  const fixture = assistantFixture(policy, 'FILAZOO_QUESTION_JSON: {"question":"What would you like help with?"}');
+  const fixture = assistantFixture(policy, 'FILAZOO_QUESTION_JSON: {"question":"What would you like help with?","options":["Summary","Details"]}');
   const response = await fixture.POST(fixture.request());
   assert.equal(response.status, 200);
   const body = await response.json();

@@ -64,7 +64,6 @@
 .workspace-ai-page-modes > button:enabled:hover { color: var(--foreground); }
 .workspace-ai-page-modes > button[aria-pressed="true"] { background: var(--ai-soft); color: var(--ai-foreground); }
 .workspace-ai-page-modes > button:disabled { opacity: 0.65; }
-.workspace-ai-page-modes > button > [aria-hidden="true"] { display: none; }
 .workspace-ai-overview-composer { min-width: 0; }
 .workspace-ai-overview-toolbar {
   display: flex;
@@ -85,7 +84,6 @@
 .workspace-ai-overview-panel > :first-child { margin-block-start: 0; }
 @container home (width >= 45rem) {
   .workspace-ai-overview-toolbar .workspace-ai-page-modes > button { min-width: 5.25rem; }
-  .workspace-ai-overview-toolbar .workspace-ai-page-modes > button > [aria-hidden="true"] { display: inline-flex; }
 }
 .workspace-ai-rail-header { display: flex; min-height: 3.5rem; flex-shrink: 0; align-items: center; gap: 0.375rem; padding-inline: 0.75rem; }
 .workspace-ai-page-thread { display: flex; grid-area: 2 / 1; min-height: 0; min-width: 0; flex-direction: column; }
@@ -101,6 +99,87 @@
 .workspace-ai-welcome-title { margin: 0 auto 1.25rem; padding-inline: 1rem; font-size: clamp(1.375rem, 3.2cqw, 1.875rem); font-weight: 550; line-height: 1.2; letter-spacing: -0.035em; text-align: center; text-wrap: balance; }
 .workspace-ai-page-input { width: 100%; max-width: var(--ai-page-content-width); flex-shrink: 0; margin-inline: auto; padding: 0.5rem 1rem max(1.125rem, env(safe-area-inset-bottom)); }
 [data-ai-empty] > .workspace-ai-page-input { padding-block: 0; }
+.workspace-ai-clarification {
+  position: relative;
+  max-block-size: min(19rem, 43dvh);
+  margin-block-end: 0.5rem;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion="true"]) .workspace-ai-clarification {
+    animation: workspace-ai-clarification-rise 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes workspace-ai-clarification-rise {
+    from { opacity: 0; transform: translateY(1.25rem); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+.workspace-ai-chat-welcome {
+  container: chat-welcome / inline-size;
+  isolation: isolate;
+}
+.workspace-ai-chat-welcome-intro {
+  --chat-partner-height: clamp(4.5rem, min(20cqw, 16dvh), 8rem);
+  --chat-partner-overlap: 0.25rem;
+  position: relative;
+  display: grid;
+  /* Leave room for the character's gestures within its transparent 16:9 frame. */
+  grid-template-columns: var(--chat-partner-height) minmax(0, max-content);
+  align-items: center;
+  justify-content: center;
+  column-gap: clamp(0.375rem, 2cqw, 0.875rem);
+  min-block-size: calc(var(--chat-partner-height) - var(--chat-partner-overlap));
+}
+.workspace-ai-chat-welcome-intro > .workspace-ai-chat-welcome-partner {
+  block-size: var(--chat-partner-height);
+  aspect-ratio: 16 / 9;
+  pointer-events: none;
+}
+.workspace-ai-chat-welcome-intro:not([data-chat-activity]) > .workspace-ai-chat-welcome-partner {
+  align-self: end;
+  justify-self: center;
+  max-width: none;
+  margin-block-end: calc(-1 * var(--chat-partner-overlap));
+}
+.workspace-ai-chat-welcome-intro > .workspace-ai-welcome-title {
+  margin: 0 0 0.75rem;
+  padding-inline: 0;
+  font-size: clamp(1.125rem, 3.75cqw, 1.5rem);
+  letter-spacing: -0.025em;
+  text-align: start;
+}
+.workspace-ai-chat-welcome > .home-composer-compact {
+  position: relative;
+  z-index: 1;
+  background-color: color-mix(in oklab, var(--muted) 65%, var(--background));
+}
+.workspace-ai-chat-welcome-intro[data-chat-activity] {
+  --chat-partner-height: clamp(4rem, 13dvh, 6.5rem);
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+.workspace-ai-chat-welcome-intro[data-chat-activity] > .workspace-ai-chat-welcome-partner {
+  position: absolute;
+  inset-block-end: calc(-1 * var(--chat-partner-overlap));
+  inset-inline-start: max(-1rem, calc(15% - var(--chat-partner-height) * 8 / 9));
+}
+.workspace-ai-chat-dock-status {
+  min-width: 0;
+  margin-inline-start: max(9rem, 27%);
+  padding-block: 0.5rem 0.75rem;
+}
+@container chat-welcome (width < 39rem) {
+  .workspace-ai-chat-welcome-intro[data-chat-activity] > .workspace-ai-chat-welcome-partner {
+    inset-inline-start: max(-0.875rem, calc(18% - var(--chat-partner-height) * 8 / 9));
+  }
+}
+@container chat-welcome (width < 29rem) {
+  .workspace-ai-chat-welcome-intro[data-chat-activity] {
+    --chat-partner-height: clamp(4rem, 13dvh, 5.5rem);
+  }
+}
 .workspace-ai-welcome-prompts { width: 100%; max-width: var(--ai-page-content-width); margin: 1.25rem auto 0; padding-inline: 1rem; }
 .workspace-ai-welcome-prompts > button {
   display: flex;
@@ -221,7 +300,6 @@
   .workspace-ai-page-header .workspace-ai-mobile-control { display: none; }
   .workspace-ai-page-layout[data-ai-history-collapsed] .workspace-ai-page-header .workspace-ai-page-back { display: inline-flex; }
   .workspace-ai-page-modes > button { min-width: 5.25rem; }
-  .workspace-ai-page-modes > button > [aria-hidden="true"] { display: inline-flex; }
   .workspace-ai-thread-title { display: block; }
 }
 

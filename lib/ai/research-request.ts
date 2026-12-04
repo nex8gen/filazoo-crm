@@ -17,11 +17,15 @@ export function webSearchForRequest(preference: WebSearchPreference, text: strin
 
 type Choice = { id: string; name: string; city?: string | null; country?: string | null; website?: string | null; email?: string | null; contacts?: Array<{ email?: string | null }> };
 type Current = { id?: string; fields: ResearchIdentity };
-type Target = { identity: ResearchIdentity; companyId?: string; question?: never } | { question: string; identity?: never; companyId?: never };
+type Target = { identity: ResearchIdentity; companyId?: string; question?: never } | { question: string; choices?: Choice[]; identity?: never; companyId?: never };
 type ResearchRequest = { messages: Array<{ role: string; content: string }>; currentCompany?: Current | null; choices?: Choice[] };
 const normalized = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const mentioned = (text: string, name: string) => Boolean(normalized(name)) && (/\p{Script=Han}/u.test(name) ? normalized(text).includes(normalized(name)) : ` ${normalized(text)} `.includes(` ${normalized(name)} `));
 const emailIn = (text: string, email?: string | null) => Boolean(email && (text.match(/[a-z0-9_%+-]+(?:\.[a-z0-9_%+-]+)*@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) ?? []).some(value => value.toLowerCase() === email.trim().toLowerCase()));
+export function isResearchCompanyAnswer(text: string) {
+  return text.length > 0 && text.length <= 160 && !/[\r\n?!？]/.test(text)
+    && !/^(?:(?:give|tell|show|explain|what|how|why|can|please)\b|介绍|解释|给我|告诉我)/i.test(text);
+}
 function explicitName(text: string) {
   const value = (/^(?:(?:请|帮我|请帮我|麻烦|可以|能否)\s*)*(?:背调|研究|调查|调研|查一下|了解一下)\s*(.+?)[。！？!?]*$/.exec(text)?.[1]
     ?? /(?:^|\b)(?:research|reasearch|reserch|look up|find (?:public )?(?:information|details) (?:about|on)|search (?:online |google |the web )?(?:for|about))\s+(?:the company\s+|company\s+)?(.+?)(?:[.!?]\s*$|$)/i.exec(text)?.[1])
@@ -49,8 +53,7 @@ export function companyResearchForRequest(input: ResearchRequest): Target | unde
   const clarification = input.messages.at(-2);
   const answeringCompanyQuestion = clarification?.role === "assistant"
     && /^(?:Which company should I research|您想研究哪家公司)/.test(clarification.content)
-    && latest.length > 0 && latest.length <= 160 && !/[\r\n?!？]/.test(latest)
-    && !/^(?:(?:give|tell|show|explain|what|how|why|can|please)\b|介绍|解释|给我|告诉我)/i.test(latest);
+    && isResearchCompanyAnswer(latest);
   if (answeringCompanyQuestion) return companyResearchTarget({ ...input, messages: [{ role: "user", content: `Research ${latest}` }] });
   return undefined;
 }
@@ -62,7 +65,8 @@ export function companyResearchTarget({ messages, currentCompany, choices = [] }
     const matches = choices.filter(choice => mentioned(request, choice.name) || emailIn(request, choice.email) || choice.contacts?.some(contact => emailIn(request, contact.email)));
     const unique = [...new Map(matches.map(choice => [choice.id, choice])).values()];
     const cities = unique.filter(choice => choice.city && mentioned(request, choice.city));
-    const located = unique.length > 1 ? cities.length ? cities : unique.filter(choice => choice.country && mentioned(request, choice.country)) : unique;
+    const countries = (cities.length ? cities : unique).filter(choice => choice.country && mentioned(request, choice.country));
+    const located = unique.length > 1 ? countries.length ? countries : cities : unique;
     const currentLocationMatches = !located.length || (currentCompany?.fields.city && mentioned(request, currentCompany.fields.city)) || (currentCompany?.fields.country && mentioned(request, currentCompany.fields.country));
     if (currentCompany?.fields.name && currentLocationMatches && (mentioned(request, currentCompany.fields.name) || emailIn(request, currentCompany.fields.email)) && matches.every(choice => normalized(choice.name) === normalized(currentCompany.fields.name!))) return { identity: currentCompany.fields, companyId: currentCompany.id };
     if (located.length === 1) {
@@ -70,10 +74,10 @@ export function companyResearchTarget({ messages, currentCompany, choices = [] }
       const email = choice.email || choice.contacts?.find(contact => emailIn(request, contact.email))?.email || choice.contacts?.find(contact => contact.email)?.email;
       return { companyId: choice.id, identity: { name: choice.name, city: choice.city ?? undefined, country: choice.country ?? undefined, website: choice.website ?? undefined, ...(email ? { email } : {}) } };
     }
-    if (unique.length > 1) return { question: `Which company should I research: ${unique.slice(0, 5).map(choice => `${choice.name}${choice.city ? ` (${choice.city})` : ""}`).join("; ")}?` };
+    if (unique.length > 1) return { question: `Which company should I research: ${unique.slice(0, 5).map(choice => `${choice.name}${choice.city ? ` (${choice.city})` : ""}`).join("; ")}?`, choices: unique };
     const name = explicitName(request);
     if (name) return { identity: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name) ? { email: name } : { name } };
     if (index === requests.length - 1 && currentCompany?.fields.name) return { identity: currentCompany.fields, companyId: currentCompany.id };
   }
-  return { question: "Which company should I research? Enter its name or public website." };
+  return { question: "Which company should I research? Enter its name or public website.", choices };
 }

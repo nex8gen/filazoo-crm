@@ -23,12 +23,10 @@ export default function RootLayout({ children, company, product }: LayoutProps<"
   return (
     <html lang="en" className={GeistSans.variable} data-scroll-behavior="smooth" suppressHydrationWarning>
       <body>
-        <LanguageProvider>
-          <ThemeProvider>
-            <TooltipProvider><WorkspaceErrorBoundary><Suspense fallback={<AppLoading fullScreen />}><WorkspaceSurface>{children}{company}{product}</WorkspaceSurface></Suspense></WorkspaceErrorBoundary></TooltipProvider>
-            <Toaster position="bottom-right" />
-          </ThemeProvider>
-        </LanguageProvider>
+        <ThemeProvider>
+          <TooltipProvider><WorkspaceErrorBoundary><Suspense fallback={<AppLoading fullScreen />}><LanguageProvider><WorkspaceSurface>{children}{company}{product}</WorkspaceSurface></LanguageProvider></Suspense></WorkspaceErrorBoundary></TooltipProvider>
+          <Toaster />
+        </ThemeProvider>
         <Suspense fallback={null}><SiteMonitoring /></Suspense>
       </body>
     </html>

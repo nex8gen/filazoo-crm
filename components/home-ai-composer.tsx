@@ -2,10 +2,8 @@
 
 import { useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject, type ClipboardEventHandler, type CSSProperties } from "react";
 import dynamic from "next/dynamic";
-import { ArrowUp, ArrowUpRight, ChevronLeft, Plus, Sparkles, Square } from "lucide-react";
-import { AiIcon } from "@/components/ai-icon";
-import { AgentIcon } from "@/components/agent-icon";
-import { AgentMascot } from "@/components/agent-mascot";
+import { ArrowUp, ArrowUpRight, ChevronLeft, Plus, Square } from "lucide-react";
+import { AiPartner } from "@/components/ai-partner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { launchWorkspaceAi } from "@/lib/ai/launch";
@@ -89,10 +87,11 @@ function HomePromptConnections({ children }: { children: ReactNode }) {
 
 export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManager }: { name: string; asOf: string; sales: ReactNode; isWorkspaceOwner: boolean; isBdManager: boolean }) {
   const { language, t } = useLanguage();
-  const { mode: workspaceMode, register } = useContext(HomeAiComposerContext) ?? {};
+  const { mode: workspaceMode, partnerState, partnerMotionEnabled = false, register } = useContext(HomeAiComposerContext) ?? {};
   const [fallbackMode, setFallbackMode] = useState<"chat" | "agent">("chat");
   const mode = workspaceMode ?? fallbackMode;
   const [question, setQuestion] = useState("");
+  const [reportMode, setReportMode] = useState<"chat" | "agent">("chat");
   const [motion, setMotion] = useState<"static" | "travel" | "center">("static");
   const [promptOrigin, setPromptOrigin] = useState<(CSSProperties & Record<string, string>) | undefined>(undefined);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -109,6 +108,9 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
   const thinking = inlineAnswer?.status === "loading" || (inlineAnswer?.status === "ready" && motion === "travel");
   const traveling = thinking && motion === "travel";
   const expanding = inlineAnswer?.status === "ready" && motion === "center";
+  const reportProgress = inlineAnswer?.status === "loading" ? inlineAnswer.progress : undefined;
+  const reportState = inlineAnswer?.status === "ready" || reportProgress === "Preparing your answer" ? "responding"
+    : reportProgress === "Looking up saved records" ? "searching" : "thinking";
   const prompts = isWorkspaceOwner ? ownerHomePrompts : isBdManager ? bdHomePrompts : homePrompts;
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", hourCycle: "h23" }).format(new Date(asOf)));
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -131,6 +133,7 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
       } : undefined);
       setMotion(canTravel ? "travel" : "static");
       activePrompt.current = item.id;
+      setReportMode(mode);
       void run(item, mode, language);
     } else openAi(item.prompt);
   };
@@ -174,7 +177,7 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
       <div ref={promptStage} className="home-owner-prompt-stage" style={promptOrigin}>
         <div ref={promptGroup} className="home-ai-suggestions" role="group" aria-label="Suggested CRM prompts" inert={showingAnswer} data-report-open={showingAnswer || undefined} data-report-expanded={showingAnswer && !thinking && !expanding || undefined}>
           <HomePromptConnections>
-            {mode === "agent" ? <AgentMascot className="home-ai-hub-mascot" liveSize={68} standalone /> : <AiIcon className="home-ai-hub-glyph" />}
+            <AiPartner role={mode} state={partnerState ?? (question.trim() ? "listening" : "ready")} animate={partnerMotionEnabled && mode === "chat" && !showingAnswer} className="size-full" />
           </HomePromptConnections>
           {prompts.map((item, index) => {
             const descriptionId = `home-prompt-${item.id}-description`;
@@ -191,7 +194,7 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
             if (event.target === event.currentTarget && event.animationName === "home-owner-prompt-arrive") setMotion("center");
           }}><HomePromptIcon name={inlineAnswer.prompt.icon} size={18} /><span>{t(inlineAnswer.prompt.label)}</span></h3>
           <div className="home-owner-transition-status">
-            <p className="home-owner-transition-thinking" role="status"><span aria-hidden="true" className="home-owner-transition-pulse" />{t(inlineAnswer.status === "loading" ? inlineAnswer.progress || "Connecting to assistant…" : "Preparing your answer")}</p>
+            <p className="home-owner-transition-thinking" role="status"><AiPartner role={reportMode} state={reportState} animate={partnerMotionEnabled && reportMode === "chat" && !expanding} className="size-12 shrink-0" />{t(inlineAnswer.status === "loading" ? reportProgress || "Connecting to assistant…" : "Preparing your answer")}</p>
             <div className="home-owner-transition-actions">
               {backButton}
               {inlineAnswer.status === "loading" ? <button type="button" className="home-owner-answer-action" onClick={stop}>{t("Stop response")}</button> : null}
@@ -201,14 +204,15 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
         {inlineAnswer && !thinking ? <section className={`${surfaces.chartSurface} home-owner-answer`} data-phase={expanding ? "expanding" : "expanded"} data-status={inlineAnswer.status} inert={expanding} aria-labelledby={answerHeadingId} onAnimationEnd={event => {
           if (event.target === event.currentTarget && event.animationName === "home-owner-answer-expand") setMotion("static");
         }}>
-          {inlineAnswer.status === "ready" ? <Sparkles aria-hidden="true" className="home-owner-answer-sparkle" strokeWidth={1.65} /> : null}
           <header className="home-owner-answer-header">
             <div className="home-owner-answer-heading">
               {backButton}
+              <AiPartner role={reportMode} state={inlineAnswer.status === "ready" ? "complete" : inlineAnswer.status === "error" ? "error" : "ready"} animate={partnerMotionEnabled && reportMode === "chat" && inlineAnswer.status === "error"} className="size-10 shrink-0" />
               <h3 id={answerHeadingId} ref={answerHeading} tabIndex={-1}>{t(inlineAnswer.prompt.label)}</h3>
             </div>
             {canRetry ? <button type="button" className="home-owner-answer-action" onClick={() => {
               setMotion(promptMotionAllowed() ? "center" : "static");
+              setReportMode(mode);
               void run(inlineAnswer.prompt, mode, language);
             }}>{t("Try again")}</button> : null}
           </header>
@@ -259,7 +263,7 @@ export function HomeAiInput({ id, inputRef, mode, onModeChange, value, onChange,
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <div role="group" aria-label="AI assistant mode" className="flex gap-0.5 rounded-lg bg-muted/60 p-0.5">
             {(["chat", "agent"] as const).map(option => <button key={option} type="button" disabled={busy} aria-pressed={mode === option} onClick={() => { onModeChange(option); inputRef.current?.focus(); }} className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium disabled:opacity-50 ${mode === option ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-              {option === "chat" ? <AiIcon className="size-3.5" /> : <AgentIcon className="size-3.5" />}{option === "chat" ? "Chat" : "Agent"}
+              <AiPartner role={option} compact className="size-5" />{option === "chat" ? "Chat" : "Agent"}
             </button>)}
           </div>
           <div className="ml-auto flex items-center gap-1">

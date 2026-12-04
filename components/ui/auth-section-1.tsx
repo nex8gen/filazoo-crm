@@ -4,7 +4,7 @@ import { ArrowUpRight, LockKeyhole } from "lucide-react";
 import { AccountSetupProgress } from "@/components/account-setup-progress";
 import { BrandMark } from "@/components/brand-mark";
 import { LanguageSwitcher } from "@/components/language-switcher";
-import { AuthGradient } from "@/components/ui/auth-gradient";
+import { GrainBackdrop } from "@/components/ui/grain-backdrop";
 import styles from "./auth-section-1.module.css";
 
 // Shared frame adapted from the supplied AuthSectionOne design. Forms remain
@@ -33,7 +33,7 @@ export default function AuthSectionOne({ children, footer, step, variant }: { ch
           </footer> : null}
         </section>
         <aside className={`${isCompact ? styles.story : ""} relative isolate hidden min-w-0 overflow-hidden rounded-md bg-[#0A2D53] p-12 text-white lg:flex xl:p-16`} aria-label="About NewAI">
-          <AuthGradient />
+          <GrainBackdrop />
           <div className={`${isCompact ? styles.storyContent : ""} relative z-10 flex w-full flex-col justify-between gap-20`}>
             <div className={isCompact ? styles.storyIntro : "pt-12"}><p className="mb-8 text-sm font-medium uppercase tracking-[0.2em] text-white/70">A little more connected.</p><h2 className="text-6xl font-medium leading-[0.98] tracking-[-0.05em] xl:text-[76px]">Think fast,<br />Grow faster.</h2><p className="mt-6 max-w-sm text-lg leading-relaxed text-white/75">Bring your customers, conversations, and team together in one workspace.</p></div>
             <div className={`${isCompact ? styles.storyOutro : "mb-10"} max-w-sm space-y-6`}><div className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/15 px-4 py-2 text-xs backdrop-blur-sm"><LockKeyhole className="size-3.5" />Private to you and the people you invite</div><p className="text-2xl font-medium leading-snug tracking-tight">A fresh start for your business.<br />Room for your whole team.</p><Link href="/signup" className="inline-flex items-center gap-3 text-sm text-white/85 underline underline-offset-4">Make it your workspace<ArrowUpRight className="size-4" /></Link></div>

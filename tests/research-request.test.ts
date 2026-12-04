@@ -53,6 +53,9 @@ test("namesakes and multiple named companies require a choice, and a city disamb
   const duplicates = [choices[0], { ...choices[0], id: "inovecell-niteroi", city: "Niterói" }];
   assert.match(companyResearchTarget({ messages: messages("Research Inovecell"), choices: duplicates }).question!, /Which company/);
   assert.equal(companyResearchTarget({ messages: messages("Research Inovecell in Niterói"), choices: duplicates }).companyId, "inovecell-niteroi");
+  const sameCity = [choices[0], { ...choices[0], id: "inovecell-portugal", country: "Portugal" }];
+  const previousQuestion = { role: "assistant", content: "Which company should I research?" };
+  assert.equal(companyResearchForRequest({ messages: [...messages("Research Inovecell"), previousQuestion, ...messages("Inovecell (Cachoeirinha, Portugal)")], choices: sameCity })?.companyId, "inovecell-portugal");
   assert.match(companyResearchTarget({ messages: messages("Research Inovecell and Example Print"), choices }).question!, /Which company/);
 });
 test("this-company and retry followups use explicit context without inventing a target from Analytics", () => {

@@ -15,6 +15,8 @@ test("settings search finds actual controls across categories and languages with
   assert.deepEqual(visibleSettingsSections(false, "team access").map(item => item.id), ["ai"]);
   assert.equal(visibleSettingsSections(false).some(item => item.id === "team"), false);
   assert.deepEqual(visibleSettingsSections(true, "ERP").map(item => item.id), ["erp"]);
+  assert.deepEqual(visibleSettingsSections(true, "website domain").map(item => item.id), ["website"]);
+  assert.deepEqual(visibleSettingsSections(false, "域名").map(item => item.id), ["website"]);
   assert.equal(visibleSettingsSections(true, "no matching setting").length, 0);
 });
 
@@ -26,6 +28,7 @@ test("nested connection pages and the general alias keep the right active sectio
   assert.equal(settingsSectionForPath("/settings/unknown"), undefined);
   assert.equal(settingsSectionForPath("/settings/mailboxes")?.id, "apps");
   assert.equal(settingsSectionForPath("/settings/payments")?.id, "invoices");
+  assert.equal(settingsSectionForPath("/settings/website")?.group, "Workspace");
   assert.equal(settingsSectionForPath("/settings/constructor"), undefined);
 });
 

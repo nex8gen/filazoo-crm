@@ -13,6 +13,7 @@ const TeamSection = dynamic(() => import("../sections/team").then(module => modu
 const AiSection = dynamic(() => import("../sections/ai").then(module => module.AiSection));
 const AssignmentSection = dynamic(() => import("../sections/assignment").then(module => module.AssignmentSection));
 const ErpSection = dynamic(() => import("../sections/erp").then(module => module.ErpSection));
+const WebsiteSection = dynamic(() => import("@/components/portal-domain-settings-section").then(module => module.PortalDomainSettingsSection));
 
 type SettingsPageProps = { params: Promise<{ section: string }> };
 
@@ -30,6 +31,7 @@ async function SettingsWorkspace({ params }: SettingsPageProps) {
   switch (section) {
     case "email": return <EmailSection />;
     case "security": return <SecuritySection />;
+    case "website": return <div className="settings-content settings-section-enter"><WebsiteSection viewer={viewer} embedded /></div>;
     case "invoices": return <InvoicesSection viewer={viewer} />;
     case "team": return <TeamSection viewer={viewer} />;
     case "ai": return <AiSection viewer={viewer} />;

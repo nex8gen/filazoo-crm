@@ -12,6 +12,7 @@ import * as responsePresentation from "../lib/ai/response-presentation.ts";
 import * as sessionRecovery from "../lib/ai/session-recovery-fetch.ts";
 import * as sessionResponse from "../lib/workspace-session-response.ts";
 import * as failures from "../lib/ai/failure.ts";
+import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import { MAX_CHAT_ATTACHMENTS, type ChatFile } from "../lib/ai/image-input.ts";
 import { MAX_IMAGE_PROMPT_LENGTH } from "../lib/ai/image-generation.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
@@ -26,14 +27,16 @@ function findMatching(value: unknown, match: (element: Element) => boolean): Ele
 }
 const find = (value: unknown, type: unknown) => findMatching(value, element => element.type === type);
 
-for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect", "parallel", "image", "dashboard-expand", "dashboard-send", "dashboard-image"] as const) {
+for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect", "parallel", "clarification", "image", "dashboard-expand", "dashboard-send", "dashboard-image"] as const) {
   const parallel = outcome === "parallel";
+  const clarification = outcome === "clarification";
   const image = outcome === "image";
   const dashboard = outcome.startsWith("dashboard-");
-  if ((parallel || image || dashboard) && (surface !== "home" || mode !== "chat")) continue;
+  if ((parallel || clarification || image || dashboard) && (surface !== "home" || mode !== "chat")) continue;
   const fail = outcome === "failure";
   const titles = {
     parallel: "two saved chats finish independently across history switches and a closed NewAI view",
+    clarification: "Chat shows clarification choices above the composer and continues after a choice",
     image: "Home keeps shortcuts in Agent and sends image descriptions from Chat",
     "dashboard-expand": "Home and full-page composers share Chat and Agent controls and keep the Agent draft when expanding",
     "dashboard-send": "Home sends an attachment-only draft once through the full-page Chat composer",
@@ -70,8 +73,14 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     function ProjectPicker() {}
     function ApprovalMenu() {}
     function SearchOption() {}
+    function Partner() {}
     const ui = new Proxy({}, { get: () => () => null });
     const requests: Record<string, unknown>[] = [];
+    const nextClarification = Promise.withResolvers<void>();
+    const periodQuestion = "Which sales period?";
+    const periodOptions = ["Last 30 days", "This quarter"];
+    const scopeQuestion = "Which sales should I include?";
+    const scopeOptions = ["All accessible sales", "My sales only"];
     const imagePrompts: string[] = [];
     const running: Array<{ signal: AbortSignal; complete: (reply: string) => void }> = [];
     const homeTarget = {};
@@ -131,10 +140,12 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       },
       "@/components/ui/ai-project-picker": { AiProjectPicker: ProjectPicker },
       "@/components/agent-approval-menu": { AgentApprovalMenu: ApprovalMenu },
+      "@/components/ai-partner": { AiPartner: Partner },
       "@/components/ui/customer-research": { WebSearchOption: SearchOption },
       "@/lib/ai/chat-history": history, "@/lib/ai/research-request": researchRequest, "@/lib/ai/research-progress": researchProgress,
       "@/lib/ai/response-presentation": responsePresentation,
       "@/lib/ai/failure": failures,
+      "@/lib/ai/partner-state": { aiPartnerActivity },
       "@/lib/ai/session-recovery-fetch": { ...sessionRecovery, fetchWithSessionRecovery: (url: string, init: RequestInit, options: Parameters<typeof sessionRecovery.fetchWithSessionRecovery>[2]) => sessionRecovery.fetchWithSessionRecovery(url, init, { ...options, wait: async () => {} }) }, "@/lib/workspace-session-response": sessionResponse,
       "@/lib/ai/page-context": { readAssistantPageContext: () => ({}), assistantRecordScope: () => "" },
       "@/lib/ai/image-input": { MAX_CHAT_ATTACHMENTS, chatImageLimitError: () => null },
@@ -172,6 +183,11 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
         return researchProgress.withResearchProgress(new Request("https://crm.test", { headers: { Accept: researchProgress.researchStreamType } }), async (_report, track, activity) => {
           await track("Loading workspace context", async () => {});
           await track("Preparing your answer", async () => {});
+          if (clarification && requests.length === 1) return Response.json({ output: periodQuestion, clarification: { question: periodQuestion, options: periodOptions }, activity });
+          if (clarification && requests.length === 2) {
+            await nextClarification.promise;
+            return Response.json({ output: scopeQuestion, clarification: { question: scopeQuestion, options: scopeOptions }, activity });
+          }
           return Response.json({ output: "Here is your sales summary.", activity });
         });
       },
@@ -345,10 +361,32 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       const welcome = findMatching(page, element => element.props?.["data-ai-empty"] === true);
       assert.ok(welcome, "a new conversation groups the welcome heading and composer");
       assert.ok(find(welcome, "h1"));
+      assert.equal(Boolean(find(welcome, Partner)?.props?.welcome), mode === "chat", "only Chat's welcome opts into the greeting");
       assert.equal(find(welcome, Composer)?.props?.compact, true);
+      const chatWelcome = findMatching(welcome, element => element.props?.className === "workspace-ai-chat-welcome");
+      if (mode === "chat") {
+        assert.equal(find(chatWelcome, Partner)?.props?.animate, true);
+        assert.equal(find(chatWelcome, Composer), find(welcome, Composer));
+      } else {
+        assert.equal(chatWelcome, undefined);
+      }
       assert.ok(findMatching(welcome, element => element.props?.["aria-label"] === "Suggested prompts"));
       assert.equal(findMatching(welcome, element => element.props?.role === "log"), undefined);
       assert.equal(findMatching(page, element => element.props?.["aria-label"] === "Conversation files"), undefined);
+    }
+    if (clarification) {
+      const composer = find(page, Composer)!;
+      const inputRef = composer.props?.inputRef as { current: object | null };
+      const inputArea = findMatching(page, element => element.props?.className === "workspace-ai-page-input")!;
+      const input = { focus() {} };
+      inputRef.current = input;
+      const event = { target: input };
+      (composer.props?.onChange as (value: string) => void)("");
+      (inputArea.props?.onFocusCapture as (event: unknown) => void)(event);
+      const portrait = () => findMatching(render(), element => element.type === Partner && element.props?.welcome === true);
+      assert.equal(portrait()?.props?.state, "ready", "initial programmatic focus preserves the greeting");
+      (inputArea.props?.onPointerDownCapture as (event: unknown) => void)(event);
+      assert.equal(portrait()?.props?.state, "listening", "an engaged empty draft starts listening");
     }
     if (surface === "home") assert.equal(find(page, Composer)?.props?.busy, true, "queue waits for context and history readiness");
     assert.equal(requests.length, 0);
@@ -368,6 +406,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     assert.equal((requests[0].messages as { content: string }[])[0].content, launchRequest.prompt);
     if (parallel) {
       const pendingChat = render();
+      assert.ok(findMatching(pendingChat, element => element.type === Partner && element.props?.state === "responding"), "the real answer-preparation event animates the Chat partner");
       assert.ok(findMatching(pendingChat, element => element.props?.role === "status"), "Chat announces its pending reply");
       assert.equal(find(pendingChat, ThinkingState), undefined, "Chat keeps detailed activity out of pending replies");
       const rail = find(pendingChat, HistoryMenu)!;
@@ -392,14 +431,74 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       assert.doesNotMatch(JSON.stringify(render()), /Second chat reply/);
       running[0].complete("First chat reply");
       await new Promise(resolve => setImmediate(resolve));
-      assert.equal(find(render(), StreamingText)?.props?.text, "First chat reply");
+      const first = render();
+      const reply = find(first, StreamingText)!;
+      assert.equal(reply.props?.text, "First chat reply");
+      assert.ok(findMatching(first, element => element.type === Partner && element.props?.state === "responding"), "the new reply is still streaming");
+      (reply.props?.onComplete as () => void)();
+      assert.ok(findMatching(render(), element => element.type === Partner && element.props?.state === "complete"), "a fresh reply completes after streaming");
+      controller.open("conversation-1");
+      assert.equal(findMatching(render(), element => element.type === Partner && element.props?.state === "complete"), undefined, "opening the saved reply does not replay completion");
       controller.open("conversation-2");
       assert.equal(find(render(), StreamingText)?.props?.text, "Second chat reply");
+      assert.equal(findMatching(render(), element => element.type === Partner && element.props?.state === "complete"), undefined, "a reply that finished in another conversation does not animate completion");
       assert.doesNotMatch(JSON.stringify(render()), /First chat reply/);
       return;
     }
     const result = render();
+    if (clarification) {
+      const dock = findMatching(result, element => element.props?.["data-chat-activity"] === true);
+      const partner = findMatching(dock, element => element.type === Partner && element.props?.state === "clarifying");
+      assert.equal(partner?.props?.animate, true);
+      assert.equal(typeof partner?.props?.animationKey, "string");
+      assert.equal(find(result, StreamingText), undefined, "the structured clarification is not a streamed answer");
+      assert.equal(findMatching(result, element => element.type === Partner && element.props?.state === "complete"), undefined);
+      const composerArea = (tree: Element) => findMatching(tree, element => element.props?.className === "workspace-ai-page-input");
+      const transcript = (tree: Element) => findMatching(tree, element => element.props?.role === "log");
+      const isQuestion = (question: string) => (element: Element) => element.props?.question === question && typeof element.props?.onAnswer === "function";
+      const chooseOption = (tree: Element, question: string, options: string[], choice: string) => {
+        const area = composerArea(tree);
+        const panel = findMatching(area, isQuestion(question));
+        assert.ok(panel, "the active question sits with the input");
+        assert.equal(findMatching(area, element => element === panel || element.type === Composer), panel, "the question precedes the message box");
+        assert.equal(findMatching(transcript(tree), isQuestion(question)), undefined);
+        assert.deepEqual(panel.props?.options, options);
+        assert.equal(panel.props?.disabled, false);
+        const renderPanel = panel.type as (props: unknown) => Element;
+        const form = renderPanel(panel.props);
+        const button = findMatching(form, element => element.props?.type === "button" &&
+          Boolean(findMatching(element.props.children, child => child.props?.children === choice)));
+        assert.equal(typeof button?.props?.onClick, "function", "each suggested answer has a selectable button");
+        return button?.props?.onClick as () => void;
+      };
+
+      const choosePeriod = chooseOption(result, periodQuestion, periodOptions, periodOptions[0]);
+      choosePeriod();
+      choosePeriod();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(requests.length, 2, "a choice immediately submits a single answer");
+      assert.equal(requests[1].answeringClarification, true);
+      assert.deepEqual(requests[1].history, requests[0].history);
+      assert.deepEqual(requests[1].messages, [{ role: "user", content: periodOptions[0], images: [], files: [] }]);
+      assert.equal(find(render(), Composer)?.props?.busy, true, "the composer waits for NewAI after a choice");
+
+      nextClarification.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      const next = render();
+      assert.match(JSON.stringify(transcript(next)), /Which sales period\?/);
+      assert.equal(findMatching(composerArea(next), isQuestion(periodQuestion)), undefined);
+      chooseOption(next, scopeQuestion, scopeOptions, scopeOptions[1])();
+      await new Promise(resolve => setImmediate(resolve));
+      const answered = render();
+      assert.equal(requests.length, 3);
+      assert.equal(requests[2].answeringClarification, true);
+      assert.deepEqual(requests[2].messages, [{ role: "user", content: scopeOptions[1], images: [], files: [] }]);
+      assert.equal(find(answered, StreamingText)?.props?.text, "Here is your sales summary.");
+      assert.equal(findMatching(composerArea(answered), isQuestion(scopeQuestion)), undefined);
+      return;
+    }
     if (fail) {
+      assert.ok(findMatching(result, element => element.type === Partner && element.props?.state === "error"), "a failed turn shows the active partner's error state");
       assert.equal(find(result, surface === "home" ? Composer : mode === "agent" ? MascotComposer : "textarea")?.props?.value, launchRequest.prompt, "failed sends remain editable for retry");
       const diagnostic = find(result, Failure)?.props?.diagnostic as failures.AiFailureDiagnostic | undefined;
       assert.equal(diagnostic?.code, "provider_unavailable");

@@ -169,12 +169,14 @@ test("customer investigation can exceed the old limits and stage exactly the ana
 });
 
 test("capability discovery and clarification report actual tool activity without extra model calls", async () => {
-  const model = new MockLanguageModelV4({ doGenerate: [result(["discover_capabilities", { domain: "quotations" }]), result(["ask_question", { question: "Which saved color should I use?" }])] });
+  const clarification = { question: "What level of detail should I use?", options: ["A short summary", "A detailed breakdown"] };
+  const model = new MockLanguageModelV4({ doGenerate: [result(["discover_capabilities", { domain: "quotations" }]), result(["ask_question", clarification])] });
   const activity: string[] = [];
   const plan = await generateCrmPlan({ ...options(model), track: async (label, run) => { activity.push(label); return run(); } });
   assert.deepEqual(activity, ["Checking available actions", "Preparing a follow-up question"]);
   assert.equal(model.doGenerateCalls.length, 2);
-  assert.equal(plan.clarification?.question, "Which saved color should I use?");
+  assert.deepEqual(plan.clarification, clarification);
+  assert.equal(plan.output, clarification.question);
   assert.deepEqual(plan.actions, []);
 });
 

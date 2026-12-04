@@ -51,8 +51,7 @@ async function mount(pathname = "/email") {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   vm.runInNewContext(code, { exports, document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, require: (name: string) => {
-    if (name === "@/components/ai-icon") return { AiIcon: () => null };
-    if (name === "@/components/agent-mascot") return { AgentMascot: ({ liveSize }: { liveSize?: number }) => React.createElement("span", { "data-live-size": liveSize }) };
+    if (name === "@/components/ai-partner") return { AiPartner: ({ role, compact }: { role: string; compact?: boolean }) => React.createElement("span", { "data-test-partner": role, "data-test-compact": compact }) };
     if (name === "@/components/home-prompt-icon") return { HomePromptIcon: ({ name }: { name: string }) => React.createElement("span", { "data-prompt-artwork": name }) };
     if (name === "@/components/language-provider") return { useLanguage: () => ({ t: (value: string) => value }) };
     if (name === "@/lib/page-ai-prompts") return { getPageAiPrompts };
@@ -75,21 +74,24 @@ async function mount(pathname = "/email") {
   return { host, launches, render, control, capsules, pointer, close: async () => { await React.act(async () => root.unmount()); host.remove(); } };
 }
 
-test("the Agent mascot animates in the collapsed and expanded launcher slots", async () => {
+test("each launcher button keeps its own compact partner portrait", async () => {
   const ui = await mount();
   try {
-    const idle = ui.host.querySelector(".workspace-ai-launcher-idle-agent")!;
-    const active = ui.control("agent");
-    assert.ok(idle.querySelector('[data-live-size="56"]'));
-    assert.equal(active.querySelector("[data-live-size]"), null);
+    const chatPortrait = ui.control("chat").querySelector('[data-test-partner="chat"][data-test-compact="true"]');
+    const agentPortrait = ui.control("agent").querySelector('[data-test-partner="agent"][data-test-compact="true"]');
+    assert.ok(chatPortrait);
+    assert.ok(agentPortrait);
+    assert.equal(ui.control("chat").querySelectorAll("[data-test-partner]").length, 1);
+    assert.equal(ui.control("agent").disabled, true);
 
     await ui.pointer(ui.control("chat"), "pointerover");
-    assert.equal(idle.querySelector("[data-live-size]"), null);
-    assert.ok(active.querySelector('[data-live-size="52"]'));
+    assert.equal(ui.control("chat").querySelector("[data-test-partner]"), chatPortrait);
+    assert.equal(ui.control("agent").querySelector("[data-test-partner]"), agentPortrait);
+    assert.equal(ui.control("agent").disabled, false);
 
     await ui.pointer(ui.host.querySelector(".workspace-ai-launcher")!, "pointerout", "mouse", document.body);
-    assert.ok(idle.querySelector('[data-live-size="56"]'));
-    assert.equal(active.querySelector("[data-live-size]"), null);
+    assert.equal(ui.control("chat").querySelector("[data-test-partner]"), chatPortrait);
+    assert.equal(ui.control("agent").disabled, true);
   } finally { await ui.close(); }
 });
 

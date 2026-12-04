@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/proxy";
 import { NextResponse } from "next/server";
+import { isChatPartnerVideoPath } from "@/lib/ai/chat-partner-media";
 import { isPlatformHost, portalRequestHost } from "@/lib/portal-domains";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
 import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "@/lib/marketing";
@@ -73,6 +74,10 @@ export async function proxy(request: NextRequest) {
       return NextResponse.rewrite(url, { headers: customerHeaders });
     }
     if (!request.nextUrl.pathname.startsWith("/customer/") && !request.nextUrl.pathname.startsWith("/api/customer/")) return new NextResponse("Page not found.", { status: 404, headers: customerHeaders });
+  }
+  // The bundled Chat clips are static media, like their posters in public/.
+  if ((request.method === "GET" || request.method === "HEAD") && isChatPartnerVideoPath(request.nextUrl.pathname)) {
+    return NextResponse.next();
   }
   return updateSession(request);
 }

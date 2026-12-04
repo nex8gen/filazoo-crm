@@ -20,6 +20,24 @@ export function createWebsiteBlock(type: PortalWebsiteBlock["type"], id: string)
     ...(["group", "card", "slide"].includes(type) ? { children: [] } : {}),
   };
 }
+
+/** Keep materialized elements in sync when the editor changes their section fields. */
+export function updateWebsiteSectionContent(section: PortalWebsiteSection, patch: Partial<PortalWebsiteSection>): PortalWebsiteSection {
+  const blocks = patch.blocks ?? section.blocks;
+  if (!blocks || patch.blocks) return { ...section, ...patch };
+  function sync(elements: PortalWebsiteBlock[]): PortalWebsiteBlock[] {
+    return elements.map(element => ({
+      ...element,
+      ...(element.binding === "title" && patch.title !== undefined ? { text: patch.title } : {}),
+      ...(element.binding === "body" && patch.body !== undefined ? { text: patch.body } : {}),
+      ...(element.binding === "image" && patch.imageUrl !== undefined ? { imageUrl: patch.imageUrl } : {}),
+      ...(element.binding === "button" && patch.buttonLabel !== undefined ? { text: patch.buttonLabel } : {}),
+      ...(element.binding === "button" && patch.buttonPage !== undefined ? { link: patch.buttonPage } : {}),
+      ...(element.children ? { children: sync(element.children) } : {}),
+    }));
+  }
+  return { ...section, ...patch, blocks: sync(blocks) };
+}
 function element(type: PortalWebsiteBlock["type"], id: string, patch: Partial<PortalWebsiteBlock> = {}) {
   return { ...createWebsiteBlock(type, id), ...patch };
 }

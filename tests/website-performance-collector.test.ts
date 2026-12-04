@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { portalRequestHost } from "../lib/portal-domains.ts";
+import * as websitePerformance from "../lib/website-performance.ts";
 import { workspaceIdSchema } from "../lib/workspaces.ts";
 
 const require = createRequire(import.meta.url);
@@ -36,25 +37,59 @@ function loadTokens(date = Date) {
 test("dashboard refresh reads only an eligible signed-in workspace", async () => {
   let viewer: { id: string; workspaceId: string } | null = null;
   let eligible = false;
-  let reads = 0;
+  const reads: number[] = [];
+  const metrics = { lcp_ms: 140, inp_ms: null, cls: 0, sessions: 1 };
+  const summary: websitePerformance.WebsitePerformanceSummary = { ...metrics, trend: [metrics] };
   const { GET } = load<typeof import("../app/api/customer-portal/website-performance/route.ts")>("app/api/customer-portal/website-performance/route.ts", {
     "@/lib/auth": { getWorkspaceViewer: async () => viewer },
     "@/lib/billing/feature-access": { workspaceHasFeature: async () => eligible },
-    "@/lib/data/website-performance": { readWebsitePerformance: async () => { reads++; return { sessions: 1 }; } },
+    "@/lib/data/website-performance": { readWebsitePerformance: async (days: number) => { reads.push(days); return summary; } },
+    "@/lib/website-performance": websitePerformance,
     "@/lib/workspace-context": { withWorkspaceViewer: async (_viewer: unknown, read: () => Promise<unknown>) => read() },
   });
-  const request = (workspace = workspaceId) => new Request(`https://crm.example.com/api/customer-portal/website-performance?workspace=${workspace}`);
+  const request = (workspace = workspaceId, query = "") => new Request(`https://crm.example.com/api/customer-portal/website-performance?workspace=${workspace}${query}`);
   assert.equal((await GET(request())).status, 401);
   viewer = { id: sessionId, workspaceId };
   assert.equal((await GET(request(sessionId))).status, 409);
   assert.equal((await GET(request())).status, 403);
-  assert.equal(reads, 0);
+  assert.deepEqual(reads, []);
   eligible = true;
+  for (const query of ["&days=", "&days=90", "&days=7.0", "&days=7&days=14"]) {
+    assert.equal((await GET(request(workspaceId, query))).status, 400);
+  }
+  assert.deepEqual(reads, []);
   const response = await GET(request());
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual(await response.json(), { sessions: 1 });
-  assert.equal(reads, 1);
+  assert.deepEqual(await response.json(), summary);
+  for (const days of websitePerformance.WEBSITE_PERFORMANCE_PERIODS) {
+    assert.equal((await GET(request(workspaceId, `&days=${days}`))).status, 200);
+  }
+  assert.deepEqual(reads, [30, 7, 14, 30]);
+});
+
+test("the 30-day totals remain available while the trend RPC rolls out", async () => {
+  const calls: [string, number | undefined][] = [];
+  const totals = { lcp_ms: 140, inp_ms: null, cls: 0, sessions: 1 };
+  const missingFunction = { code: "PGRST202" };
+  const { readWebsitePerformance } = load<typeof import("../lib/data/website-performance.ts")>("lib/data/website-performance.ts", {
+    "server-only": {},
+    "../website-performance": websitePerformance,
+    "../workspace-context": {},
+    "../supabase/admin": {
+      createSupabaseAdmin: () => ({ rpc: (name: string, args?: { p_days: number }) => {
+        calls.push([name, args?.p_days]);
+        return { single: async () => name === "read_workspace_website_performance" ? { data: totals } : { error: missingFunction } };
+      } }),
+    },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(await readWebsitePerformance())), { ...totals, trend: [] });
+  await assert.rejects(() => readWebsitePerformance(7), error => error === missingFunction);
+  assert.deepEqual(calls, [
+    ["read_workspace_website_performance_period", 30],
+    ["read_workspace_website_performance", undefined],
+    ["read_workspace_website_performance_period", 7],
+  ]);
 });
 
 test("the collection ticket binds its workspace, normalized website host and expiry", () => {

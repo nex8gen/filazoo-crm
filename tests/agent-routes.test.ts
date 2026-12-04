@@ -618,6 +618,7 @@ test("ambiguous customer lookup stops at a distinguishing question before anothe
   }, { AI_GATEWAY_API_KEY: "synthetic" });
   const body = await (await post(request({ mode: "work", approvalMode: "auto", pathname: "/companies", pageLabel: "Companies", pageText: "", messages: [{ role: "user", content: "Create an invoice for Acme, 100 Black PLA" }] }))).json();
   assert.equal(generated, 1); assert.equal(prepared, 0); assert.deepEqual(body.actions, []); assert.match(body.output, /Acme North \(Boston, US\)/); assert.match(body.output, /Acme South \(Miami, US\)/);
+  assert.deepEqual(body.clarification.options, ["Acme North (Boston, US)", "Acme South (Miami, US)"]);
 });
 
 test("a bare invoice request asks only for missing details using the open customer and never guesses products", async () => {
@@ -641,14 +642,48 @@ test("a bare invoice request without an open customer asks for a business identi
 });
 
 test("a missing-detail question returns an inline clarification in Chat and either Agent approval mode", async () => {
-  const question = "Which of the two Acme customers should I use: Acme Boston or Acme Berlin?";
+  const clarification = { question: "Which of the two Acme customers should I use?", options: ["Acme Boston", "Acme Berlin"] };
   for (const [mode, approvalMode] of [["analyze", "ask"], ["work", "ask"], ["work", "auto"]]) {
-    const post = dialogueRoute(async () => `FILAZOO_QUESTION_JSON: ${JSON.stringify({ question })}`, {}, async () => { throw new Error("Questions cannot execute"); });
+    const post = dialogueRoute(async () => `FILAZOO_QUESTION_JSON: ${JSON.stringify(clarification)}`, {}, async () => { throw new Error("Questions cannot execute"); });
     const body = await (await post(request({ mode, approvalMode, pathname: "/companies", pageLabel: "Companies", pageText: "", messages: [{ role: "user", content: "Find orders for Acme" }] }))).json();
     assert.deepEqual(body.actions, []);
-    assert.deepEqual(body.clarification, { question });
-    assert.equal(body.output, question);
+    assert.deepEqual(body.clarification, clarification);
+    assert.equal(body.output, clarification.question);
   }
+});
+
+test("Analyze customer without a selection asks using only the scoped company lookup and continues after a choice", async () => {
+  const actor = { ...viewer, role: "operator" };
+  const content = "Analyze the customer shown on this page: their business, likely filament needs, and sales opportunities. Separate verified facts from estimates. If no customer is selected, ask which customer to analyze.";
+  const initialMessages = [{ role: "user", content }];
+  let reads = 0, generations = 0;
+  const post = route("../app/api/ai/assistant/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => actor }, "@/lib/ai/workspace-assistant": assistant,
+    "@/lib/ai/agent-context": {}, "@/lib/ai/agent-execution": {},
+    "@/lib/ai/crm-records": { readCrmRecords: async (recordViewer: typeof actor, lookup: crmTools.CrmRead) => {
+      reads++;
+      assert.equal(recordViewer, actor);
+      assert.equal(lookup.resource, "companies");
+      assert.equal(lookup.query, "");
+      return { records: [{ id, name: "Allowed Customer", city: "Berlin" }], coverage: { matching: 1, included: 1 } };
+    } },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ prompt }: { prompt: string }) => {
+      generations++;
+      assert.match(prompt, /Analyze the customer shown on this page/);
+      assert.match(prompt, /Allowed Customer \(Berlin\)/);
+      assert.doesNotMatch(prompt, /UNASSIGNED_CUSTOMER/);
+      return "Here is the requested customer analysis.";
+    } },
+  }, { AI_GATEWAY_API_KEY: "synthetic" });
+  const input = { mode: "analyze", pathname: "/", pageLabel: "Home", pageText: "UNASSIGNED_CUSTOMER" };
+  const questionReply = await (await post(request({ ...input, messages: initialMessages }))).json();
+  assert.equal(reads, 1);
+  assert.equal(generations, 0);
+  assert.deepEqual(questionReply.clarification, { question: "Which customer would you like me to analyze?", options: ["Allowed Customer (Berlin)"] });
+  const messages = [...initialMessages, { role: "assistant", content: questionReply.output }, { role: "user", content: questionReply.clarification.options[0] }];
+  const answer = await (await post(request({ ...input, messages, answeringClarification: true }))).json();
+  assert.equal(generations, 1);
+  assert.equal(answer.output, "Here is the requested customer analysis.");
 });
 
 test("malformed Chat clarification never shows raw protocol text", async () => {
@@ -1435,7 +1470,9 @@ test("ambiguous cross-page research asks for a company before spending any provi
   }, { AI_GATEWAY_API_KEY: "synthetic" });
   const response = await post(request({ mode: "analyze", pathname: "/analytics", pageLabel: "Analytics", pageText: "", messages: [{ role: "user", content: "Research Inovecell" }], webSearch: true }));
   assert.equal(response.status, 200); const result = await response.json();
-  assert.match(result.clarification.question, /Cachoeirinha.*Osasco/); assert.deepEqual(result.actions, []); assert.equal(result.research, undefined);
+  assert.match(result.clarification.question, /Cachoeirinha.*Osasco/);
+  assert.deepEqual(result.clarification.options, ["Inovecell (Cachoeirinha)", "Inovecell (Osasco)"]);
+  assert.deepEqual(result.actions, []); assert.equal(result.research, undefined);
 });
 
 test("customer research starts only after authentication and loading the authorized customer", async () => {

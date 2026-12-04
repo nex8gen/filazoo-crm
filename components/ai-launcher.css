@@ -122,58 +122,11 @@
 .workspace-ai-launcher-option:hover::before,
 .workspace-ai-launcher-option:focus-visible::before { opacity: 1; transform: scale(1); }
 .workspace-ai-launcher-option:focus-visible { outline: 2px solid var(--ring); outline-offset: -4px; }
-.workspace-ai-launcher-agent-icon { position: relative; width: 3.25rem; height: 3.25rem; }
-.workspace-ai-launcher-chat-icon {
-  position: relative;
-  width: 2.25rem;
-  height: 2.25rem;
-  opacity: 0;
-  pointer-events: none;
-  transform: scale(0.85);
-  transition: opacity 160ms ease, transform 240ms ease;
-}
 .workspace-ai-launcher-agent { opacity: 0; transform: translateX(12px); pointer-events: none; transition: opacity 200ms ease, transform 280ms ease; }
-.workspace-ai-launcher[data-expanded="true"] .workspace-ai-launcher-chat-icon { opacity: 1; transform: scale(1); }
 .workspace-ai-launcher[data-expanded="true"] .workspace-ai-launcher-agent { opacity: 1; transform: translateX(0); pointer-events: auto; }
 
-.workspace-ai-launcher-idle {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  pointer-events: none;
-  transition: opacity 220ms ease;
-}
-.workspace-ai-launcher-idle-track {
-  display: flex;
-  width: max-content;
-  height: 100%;
-  transform: translate3d(0, 0, 0);
-  will-change: transform;
-  animation: launcher-idle-swap 8s cubic-bezier(0.45, 0, 0.2, 1) infinite;
-}
-.workspace-ai-launcher-idle-chat,
-.workspace-ai-launcher-idle-agent,
-.workspace-ai-launcher-idle-chat-return {
-  display: grid;
-  flex: 0 0 4rem;
-  height: 100%;
-  place-items: center;
-}
-.workspace-ai-launcher[data-expanded="true"] .workspace-ai-launcher-idle-track { animation-play-state: paused; }
-.workspace-ai-launcher[data-expanded="true"] .workspace-ai-launcher-idle { opacity: 0; }
-
-/* A shared track keeps both icons in sync. The repeated Chat makes the loop seamless. */
-@keyframes launcher-idle-swap {
-  0%, 20% { transform: translate3d(0, 0, 0); }
-  40%, 70% { transform: translate3d(-4rem, 0, 0); }
-  90%, 100% { transform: translate3d(-8rem, 0, 0); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .workspace-ai-launcher-idle-track { animation: none !important; }
   .workspace-ai-launcher-prompt { animation: none; }
-  .workspace-ai-launcher, .workspace-ai-launcher::before, .workspace-ai-launcher-prompt { transition: none; }
+  .workspace-ai-launcher, .workspace-ai-launcher::before, .workspace-ai-launcher-prompt, .workspace-ai-launcher-agent { transition: none; }
 }
-html[data-reduce-motion="true"] .workspace-ai-launcher-idle-track { animation: none !important; }
 html[data-reduce-motion="true"] .workspace-ai-launcher-prompt { animation: none; }

@@ -19,7 +19,7 @@ const { createRoot } = await import("react-dom/client");
 const require = createRequire(import.meta.url);
 const h = React.createElement;
 
-async function mount(saved = "en", delayed = false) {
+async function mount(saved = "en", delayed = false, segments = ["settings"]) {
   document.documentElement.lang = "en";
   window.localStorage.setItem(LANGUAGE_STORAGE_KEY, saved);
   let release = () => {};
@@ -28,6 +28,7 @@ async function mount(saved = "en", delayed = false) {
   const code = ts.transpileModule(readFileSync("components/language-provider.tsx", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   // CommonJS transpilation defers require for dynamic import as a microtask.
   vm.runInNewContext(code, { exports, document, window, Event, require: (name: string) => {
+    if (name === "next/navigation") return { useSelectedLayoutSegments: () => segments };
     if (name === "@/lib/app-language") return { LANGUAGE_STORAGE_KEY };
     if (name === "@/lib/ui-localization") return { createUiLocalizer };
     if (name === "@/lib/i18n") return download.then(() => ({ translateUiText }));
@@ -40,7 +41,10 @@ async function mount(saved = "en", delayed = false) {
   }
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  const render = async (folder = "Inbox") => { await React.act(async () => { root.render(h(exports.LanguageProvider, null, h(Screen, { folder }))); }); };
+  const render = async (folder = "Inbox", route = segments) => {
+    segments = route;
+    await React.act(async () => { root.render(h(exports.LanguageProvider, null, h(Screen, { folder }))); });
+  };
   await render();
   return { host, render, release, switch: async (language: "en" | "zh-CN") => { await React.act(async () => controls!.setLanguage(language)); }, close: async () => { await React.act(async () => root.unmount()); host.remove(); } };
 }
@@ -83,4 +87,32 @@ test("a saved Chinese preference is restored on a fresh mount", async () => {
     assert.equal(document.documentElement.lang, "zh-CN");
     assert.equal(document.documentElement.dataset.language, "zh-CN");
   } finally { await ui.close(); }
+});
+
+test("public website documents keep their language with a saved Chinese CRM preference", async () => {
+  for (const segments of [["website", "workspace-id"], ["customer", "domain", "account"]]) {
+    document.title = "Website · Filazoo";
+    const ui = await mount("zh-CN", false, segments);
+    try {
+      await ui.render("Contact");
+      assert.equal(ui.host.querySelector("button")!.textContent, "Contact");
+      assert.equal(ui.host.querySelector("button")!.title, "Contact");
+      assert.equal(document.title, "Website · Filazoo");
+      assert.equal(document.documentElement.lang, "en");
+      assert.equal(window.localStorage.getItem(LANGUAGE_STORAGE_KEY), "zh-CN");
+
+      await ui.render("Inbox", ["settings"]);
+      assert.equal(ui.host.querySelector("button")!.textContent, "收件箱");
+      assert.equal(document.title, "网站 · Filazoo");
+      assert.equal(document.documentElement.lang, "zh-CN");
+
+      await ui.render("Contact", segments);
+      assert.equal(ui.host.querySelector("button")!.textContent, "Contact");
+      assert.equal(document.title, "Website · Filazoo");
+      assert.equal(document.documentElement.lang, "en");
+    } finally {
+      await ui.close();
+      document.title = "";
+    }
+  }
 });

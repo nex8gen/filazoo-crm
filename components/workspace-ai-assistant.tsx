@@ -6,14 +6,15 @@ import "./workspace-ai-assistant.css";
 
 import { useLanguage } from "@/components/language-provider";
 
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
-import { AppWindow, ArrowLeft, ArrowUp, ArrowUpRight, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, FolderOpen, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, Pencil, RotateCcw, Search, Settings2, Square, TriangleAlert, Users } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, ChartNoAxesCombined, ChevronDown, Copy, FileText, Files, FolderOpen, Lightbulb, ListChecks, Map as MapIcon, PanelLeft, PenLine, Pencil, RotateCcw, Search, Settings2, Square, TriangleAlert, Users } from "lucide-react";
 import { AiIcon } from "@/components/ai-icon";
 import { AgentIcon } from "@/components/agent-icon";
+import { AiPartner, type AiPartnerState } from "@/components/ai-partner";
 import { ColumnResizeHandle } from "@/components/column-resize-handle";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -27,11 +28,11 @@ import { AiResponsePresentation } from "@/components/ui/ai-response-presentation
 import { parseReplyFiles, type ReplyFiles } from "@/lib/ai/reply-files";
 import { parseResponsePresentation, type ResponsePresentation } from "@/lib/ai/response-presentation";
 import { AiMascotInput } from "@/components/ui/ai-mascot-input";
-import OrbitingCirclesGlobe from "@/components/ui/orbiting-circles-02";
 import { AgentActionCard } from "@/components/agent-action-card";
 import type { AgentActionResult, AgentProposal } from "@/lib/ai/agent-actions";
 import { recoverAgentAction } from "@/lib/ai/action-recovery";
 import { actionWorkProgress, pageWorkArea, requestedWorkProgress, type AgentWorkProgress } from "@/lib/ai/agent-progress";
+import { aiPartnerActivity } from "@/lib/ai/partner-state";
 import { AgentWorkIcon } from "@/components/agent-work-icon";
 import { AgentApprovalMenu } from "@/components/agent-approval-menu";
 import { CustomerResearchSources, ResearchSearching, WebSearchOption, type ResearchResult } from "@/components/ui/customer-research";
@@ -73,6 +74,7 @@ type AssistantReply = { output: string; error?: string; actions?: AgentProposal[
 type AssistantRequestFailure = { diagnostic: AiFailureDiagnostic; retry: boolean; inline: boolean; recoveryNote?: string; draft?: Message };
 type AssistantRequestView = {
   pending: boolean;
+  clarificationId?: string;
   pageLabel: string;
   steps: AssistantActivity[];
   work?: AgentWorkProgress;
@@ -173,25 +175,35 @@ function RecheckPageConversation({ recheckAccess }: { recheckAccess: () => void 
   return null;
 }
 
-function AiClarification({ question, onAnswer, disabled }: { question: string; onAnswer?: (value: string) => void; disabled: boolean }) {
+function AiClarification({ question, options = [], onAnswer, disabled }: {
+  question: string; options?: string[]; onAnswer: (value: string) => void; disabled: boolean;
+}) {
   const { t } = useLanguage();
   const [answer, setAnswer] = useState("");
-  const answerId = useId();
+  const [showCustom, setShowCustom] = useState(!options.length);
+  const customInput = useRef<HTMLTextAreaElement>(null);
+  const questionId = useId();
   const content = answer.trim();
-  const questionText = <span data-no-translate className="whitespace-pre-wrap break-words text-sm leading-6 [overflow-wrap:anywhere]">{question}</span>;
-
-  if (!onAnswer) return <p>{questionText}</p>;
 
   const submit = () => { if (!disabled && content) onAnswer(content); };
 
-  return <form className="grid gap-3 rounded-xl border border-border bg-card p-4" onSubmit={event => { event.preventDefault(); submit(); }}>
-    <label htmlFor={answerId} className="font-medium">{questionText}</label>
-    <textarea id={answerId} value={answer} onChange={event => setAnswer(event.target.value)} disabled={disabled} rows={2} maxLength={6_000} required
-      onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }}
-      placeholder={t("Type your answer…")} className="block max-h-40 min-h-16 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60 sm:text-sm" />
-    <Button type="submit" size="sm" className="justify-self-end" disabled={disabled || !content}>
-      <ArrowUp aria-hidden="true" />{t("Send answer")}
-    </Button>
+  return <form aria-labelledby={questionId} className="workspace-ai-clarification grid gap-3 rounded-xl border border-border bg-card p-3 sm:p-4" onSubmit={event => { event.preventDefault(); submit(); }}>
+    <p id={questionId} data-no-translate className="whitespace-pre-wrap text-sm leading-6 font-medium [overflow-wrap:anywhere]">{question}</p>
+    {options.length ? <div className="flex flex-wrap gap-2">
+      {options.map(option => <Button key={option} type="button" variant="outline" size="sm" disabled={disabled}
+        className="h-auto min-h-9 max-w-full justify-between py-1.5 text-left whitespace-normal" onClick={() => { setAnswer(option); setShowCustom(true); onAnswer(option); }}>
+        <span data-no-translate className="min-w-0 [overflow-wrap:anywhere]">{option}</span><ArrowRight aria-hidden="true" className="text-muted-foreground" />
+      </Button>)}
+    </div> : null}
+    {showCustom ? <>
+      <textarea ref={customInput} aria-labelledby={questionId} value={answer} onChange={event => setAnswer(event.target.value)} disabled={disabled} rows={2} maxLength={6_000} required
+        onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }}
+        placeholder={t("Type your answer…")} className="block max-h-40 min-h-16 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60 sm:text-sm" />
+      <Button type="submit" size="sm" className="justify-self-end" disabled={disabled || !content}>
+        <ArrowUp aria-hidden="true" />{t("Send answer")}
+      </Button>
+    </> : <Button type="button" variant="ghost" size="xs" className="justify-self-start text-muted-foreground" disabled={disabled}
+      onClick={() => { setShowCustom(true); requestAnimationFrame(() => customInput.current?.focus()); }}>{t("Type your own answer")}</Button>}
   </form>;
 }
 
@@ -202,9 +214,10 @@ type WorkspaceAiAssistantProps = {
   presentation?: "sidebar" | "page";
   homeComposerTarget?: HTMLElement | null;
   onHomeModeChange?: (mode: Mode) => void;
+  onHomePartnerStateChange?: (state: AiPartnerState) => void;
 };
 
-export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presentation = "sidebar", homeComposerTarget, onHomeModeChange }: WorkspaceAiAssistantProps) {
+export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presentation = "sidebar", homeComposerTarget, onHomeModeChange, onHomePartnerStateChange }: WorkspaceAiAssistantProps) {
   const { language, t } = useLanguage();
   const pathname = usePathname();
   const router = useRouter();
@@ -225,6 +238,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const [historyContext, setHistoryContext] = useState<{ pathname: string; context: ReturnType<typeof savedPageContext> }>({ pathname: "", context: {} });
   const [approvalMode, setApprovalMode] = useState<"ask" | "auto">("ask");
   const [question, setQuestion] = useState(launchRequest?.prompt ?? "");
+  const [draftFocus, setDraftFocus] = useState<"assistant" | "overview" | null>(null);
+  const [engagedDraft, setEngagedDraft] = useState<"assistant" | "overview" | null>(null);
   const [queuedLaunch, setQueuedLaunch] = useState<QueuedAiRequest | null>(launchRequest?.submit ? launchRequest : null);
   const submittedLaunch = useRef<QueuedAiRequest | null>(null);
   const attachments = useAiImageAttachments();
@@ -244,10 +259,12 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const actionLock = useRef<PromiseWithResolvers<void> | null>(null);
   const proposalContexts = useRef(new Map<string, ReturnType<typeof readAssistantPageContext>>());
   const [animation, setAnimation] = useState<{ id: string; run: number } | null>(null);
+  const [freshChatReply, setFreshChatReply] = useState<{ chatKey: string; id: string } | null>(null);
   const liveTurns = useRef(new Map<string, AssistantTurn>());
   const autoApprovals = useRef(Promise.resolve());
   const log = useRef<HTMLDivElement>(null);
   const historyScroll = useRef<{ chatKey: string; height: number; top: number } | null>(null);
+  const clarificationDock = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const homeInput = useRef<HTMLTextAreaElement>(null);
   const visibleInput = open ? input : homeInput;
@@ -289,6 +306,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     }
     setActionResults((current) => ({ ...current, ...detail.actionResults }));
     if (selected && !prepend) {
+      setFreshChatReply(null);
+      setEngagedDraft(null);
       setAnimation(null); setError(null);
       if (!preserveDraft) {
         const draft = requestViews[targetKey]?.failure?.draft;
@@ -341,6 +360,34 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     return pdf ? [{ id: message.id, pdf }] : [];
   }) : [], [pdfPaneOpen, messages, conversationId]);
   const showRequestStatus = !openingHistory && !historyAccessLost;
+  const latestMessage = messages.at(-1);
+  const clarification = latestMessage?.role === "assistant" ? latestMessage.clarification : undefined;
+  const activeClarificationId = showRequestStatus && clarification ? latestMessage?.id : undefined;
+  const submittedQuestion = messages.at(-2);
+  // Keep the draft mounted during the request so Stop or a failed send restores it.
+  const dockQuestion = activeClarificationId ? latestMessage : showRequestStatus && requestView?.pending && requestView.clarificationId === submittedQuestion?.id ? submittedQuestion : undefined;
+  const isFreshChatReply = Boolean(open && showRequestStatus && freshChatReply?.chatKey === chatKey && freshChatReply.id === latestMessage?.id);
+  if (freshChatReply && !isFreshChatReply) setFreshChatReply(null);
+  const draftSurface = open ? "assistant" : "overview";
+  const { state: partnerState, label: partnerLabel } = aiPartnerActivity({
+    role: activeMode,
+    readyForDisplay: showRequestStatus,
+    hasDraft: draftFocus === draftSurface && (Boolean(question.trim()) || activeMode === "chat" && engagedDraft === draftSurface),
+    pending,
+    reconnecting: requestView?.reconnecting,
+    writing: Boolean(animation && latestMessage?.id === animation.id),
+    needsClarification: Boolean(activeClarificationId),
+    replyComplete: isFreshChatReply,
+    failed: Boolean(failure || imageMode && imageGeneration.error),
+    imageBusy: imageGeneration.busy,
+    workLabel: applying ? activeWork?.label : undefined,
+    researchPhase: requestView?.research?.progress?.phase,
+    steps: requestView?.steps,
+    actions: agentMode && showRequestStatus ? latestMessage?.actions?.map(proposal => ({ proposal, result: currentActionResult(proposal.id) })) : undefined,
+  });
+  useLayoutEffect(() => {
+    if (homeComposerTarget) onHomePartnerStateChange?.(partnerState);
+  }, [homeComposerTarget, onHomePartnerStateChange, partnerState]);
   const composerBusy = busy || imageGeneration.busy || Boolean(queuedLaunch);
   const activeComposerPanel = composerPanel?.chatKey === chatKey && !openingHistory && !historyAccessLost ? composerPanel.tool : null;
   const hasAttachments = Boolean(attachments.images.length + (attachments.files?.length ?? 0));
@@ -447,7 +494,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   async function send(value = question, clarificationId?: string) {
     const content = value.trim();
     if (busy || loadingHistory || liveTurns.current.has(chatKey)) return;
-    if (clarificationId && (!content || messages.at(-1)?.id !== clarificationId)) return;
+    if (clarificationId && (!content || clarificationId !== activeClarificationId || composerBusy)) return;
     if (!clarificationId && ((!content && !(attachments.images.length + (attachments.files?.length ?? 0))) || attachments.processing)) return;
     const requestWebSearch = webSearchForRequest(webSearchPreference, content);
     if (requestWebSearch && webSearchPreference === "auto") setWebSearchPreference("on");
@@ -469,13 +516,14 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const { signal } = turn.controller;
     liveTurns.current.set(requestChatKey, turn);
     setChats((current) => ({ ...current, [requestChatKey]: next }));
+    setEngagedDraft(null);
     if (!clarificationId) {
       setQuestion("");
       attachments.clear();
     }
     setError(null);
     const work = activeMode === "agent" ? requestedWorkProgress(content, requestPageLabel) : undefined;
-    setRequestViews(current => ({ ...current, [requestChatKey]: { pending: true, pageLabel: requestPageLabel, steps: [], work, research: requestWebSearch ? {} : undefined } }));
+    setRequestViews(current => ({ ...current, [requestChatKey]: { pending: true, clarificationId, pageLabel: requestPageLabel, steps: [], work, research: requestWebSearch ? {} : undefined } }));
     let activity: AssistantActivity[] = [];
     const started = performance.now();
     let openingSavedRequest = true;
@@ -538,7 +586,10 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         ...current,
         [requestChatKey]: [...(current[requestChatKey] ?? next), { id, role: "assistant", content: result.output, clarification: result.clarification, agentHandoffBlocked: result.agentHandoffBlocked, actions: result.actions, durationMs: performance.now() - started, work, activity: result.activity ?? activity, research: result.research, presentation: parseResponsePresentation(result.presentation), ...(replyFiles ? { replyFiles, ...(replyFiles.requestId ? {} : { inlineReplyFiles: result.inlineReplyFiles }) } : {}) }],
       }));
-      if (assistantVisible.current && visibleChatKey.current === requestChatKey && !result.clarification) setAnimation({ id, run: 1 });
+      if (assistantVisible.current && visibleChatKey.current === requestChatKey && !result.clarification) {
+        setAnimation({ id, run: 1 });
+        if (activeMode === "chat" && !result.error && result.output.trim()) setFreshChatReply({ chatKey: requestChatKey, id });
+      }
       // Auto approval applies only to proposals created by this request. Changing
       // the selector never executes older proposals waiting for review.
       if (activeMode === "agent" && approvalMode === "auto") {
@@ -649,6 +700,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     if (!canSendFromComposer) return;
     setComposerPanel(null);
     if (!imageMode) return send(value);
+    setEngagedDraft(null);
     if (await imageGeneration.generate(value) && visibleChatKey.current === chatKey) {
       setQuestion(current => current === value ? "" : current);
     }
@@ -672,6 +724,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     startDraft(modeKey);
     setQueuedLaunch(null);
     setAnimation(null);
+    setEngagedDraft(null);
     setQuestion("");
     attachments.clear();
     setError(null);
@@ -813,6 +866,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   function beginAction(id: string, key: string) {
     const done = Promise.withResolvers<void>();
     actionLock.current = done;
+    setActiveWork(null);
     setRunningAction({ id, chatKey: key });
     return () => {
       setRunningAction(null);
@@ -894,7 +948,30 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const searchShortcut = !imageMode ? <WebSearchOption enabled={webSearch} onChange={setWebSearch} disabled={composerBusy} /> : null;
   const approvalMenu = activeMode === "agent" && !imageMode ? <AgentApprovalMenu value={approvalMode} onChange={setApprovalMode} disabled={composerBusy} iconOnly /> : null;
   const attachmentPreviews = <><AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={composerBusy || attachments.processing} /><AiImageFeedback attachments={attachments} /></>;
-  const agentProgress = agentMode && applying && activeWork ? <div className="mb-3 rounded-xl border border-ai-border bg-ai-soft px-3 py-2"><ThinkingState key={applying} working scope={t(workPage)} activity={activeWork} /></div> : null;
+  const agentProgress = showRequestStatus && agentMode && applying && activeWork ? <ThinkingState key={applying} working scope={t(workPage)} activity={activeWork} /> : null;
+  const showPartnerActivity = showRequestStatus && !pageWelcome && Boolean(messages.length || pending || failure || imageGeneration.busy || imageGeneration.image || imageGeneration.error);
+  const animateChatPartner = open && showRequestStatus && !agentMode;
+  const replyAnimationKey = partnerState === "clarifying" || partnerState === "complete" ? latestMessage?.id : undefined;
+  const showChatDockActivity = fullPage && !agentMode && showPartnerActivity;
+  const partnerStatus = <p role={!showAdvancedControls && !requestView?.reconnecting ? "status" : undefined}
+    className="mt-0.5 break-words text-xs text-muted-foreground">{t(partnerLabel)}</p>;
+  const partnerActivity = showPartnerActivity && !showChatDockActivity ? <div className="mb-2.5 flex min-w-0 items-center gap-3 rounded-2xl border border-border/75 bg-card py-1.5 pl-1.5 pr-3">
+    <AiPartner role={activeMode} state={partnerState} animate={animateChatPartner} animationKey={replyAnimationKey} className="size-[4.25rem]" />
+    <div className="min-w-0 flex-1">
+      <p className="text-xs font-semibold text-foreground">{agentMode ? "Agent" : "Chat"}</p>
+      {agentProgress ?? partnerStatus}
+    </div>
+  </div> : null;
+  const clarificationPanel = <div ref={clarificationDock} tabIndex={-1} className="outline-none">
+    <p role="status" data-no-translate className="sr-only">{activeClarificationId ? clarification?.question : ""}</p>
+    {dockQuestion?.clarification ? <div hidden={!activeClarificationId}>
+      <AiClarification key={`${chatKey}:${dockQuestion.id}`} question={dockQuestion.clarification.question} options={dockQuestion.clarification.options}
+        disabled={composerBusy || loadingHistory} onAnswer={value => {
+          clarificationDock.current?.focus({ preventScroll: true });
+          void send(value, dockQuestion.id);
+        }} />
+    </div> : null}
+  </div>;
 
   function renderAttachmentPicker(overview = false) {
     return <AiImagePicker attachments={attachments} disabled={composerBusy}
@@ -908,7 +985,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   function renderModeSwitch(onChange: (mode: Mode) => void, disabled = false) {
     return <div className="workspace-ai-page-modes" role="group" aria-label="AI assistant mode">
       {(["chat", "agent"] as const).map(value => <button key={value} type="button" aria-pressed={activeMode === value} disabled={disabled} onClick={() => onChange(value)}>
-        {value === "chat" ? <AiIcon aria-hidden="true" className="size-4" /> : <AgentIcon aria-hidden="true" className="size-4" />}
+        <AiPartner role={value} compact className="size-5" />
         {value === "chat" ? "Chat" : "Agent"}
       </button>)}
     </div>;
@@ -927,6 +1004,9 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const panelId = `${id}-tools`;
     const inputRef = overview ? homeInput : input;
     const welcome = overview ? agentMode : agentWelcome;
+    const chatWelcome = !overview && pageWelcome && !agentMode;
+    const chatActivity = !overview && showChatDockActivity;
+    const showChatDock = chatWelcome || chatActivity;
     const panel = renderComposerPanel(panelId);
     return <>
       {overview && panel ? <div className="workspace-ai-overview-panel">{panel}</div> : null}
@@ -935,14 +1015,22 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         <span className="truncate" data-no-translate>{activeProject.name}</span>
         <span className="sr-only">{t("Change project")}</span>
       </Button> : null}
-      {agentProgress}
-      <HomeAiInput compact welcome={welcome} id={id} inputRef={inputRef} mode={activeMode} onModeChange={changeMode} value={question} onChange={setQuestion}
-        onSend={value => { if (overview) onOpenChange(true); void submitComposer(value); }} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} onStop={stopFromComposer} onPaste={composerBusy ? undefined : attachments.onPaste}
-        inputLabel={imageMode ? "Image description" : undefined} placeholder={imagePlaceholder} maxLength={composerMaxLength} sendLabel={imageSendLabel}
-        leadingTools={renderAttachmentPicker(overview)} tools={<>{approvalMenu}{searchShortcut}</>}>
-        {imageChip}
-        {attachmentPreviews}
-      </HomeAiInput>
+      {overview && agentProgress ? <div className="mb-3 rounded-xl border border-ai-border bg-ai-soft px-3 py-2">{agentProgress}</div> : null}
+      <div className={showChatDock ? "workspace-ai-chat-welcome" : undefined}>
+        {showChatDock ? <div className="workspace-ai-chat-welcome-intro" data-chat-activity={chatActivity || undefined}>
+          <AiPartner role="chat" state={partnerState} welcome={chatWelcome && showRequestStatus} animate={animateChatPartner} animationKey={replyAnimationKey} className="workspace-ai-chat-welcome-partner" />
+          {chatWelcome ? <h1 className="workspace-ai-welcome-title">What are you working on?</h1>
+            : <div className="workspace-ai-chat-dock-status">{partnerStatus}</div>}
+        </div> : null}
+        {!overview ? clarificationPanel : null}
+        <HomeAiInput compact welcome={welcome} id={id} inputRef={inputRef} mode={activeMode} onModeChange={changeMode} value={question} onChange={setQuestion}
+          onSend={value => { if (overview) onOpenChange(true); void submitComposer(value); }} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} onStop={stopFromComposer} onPaste={composerBusy ? undefined : attachments.onPaste}
+          inputLabel={imageMode ? "Image description" : undefined} placeholder={imagePlaceholder} maxLength={composerMaxLength} sendLabel={imageSendLabel}
+          leadingTools={renderAttachmentPicker(overview)} tools={<>{approvalMenu}{searchShortcut}</>}>
+          {imageChip}
+          {attachmentPreviews}
+        </HomeAiInput>
+      </div>
       {welcome ? <div role="group" aria-label={t("Composer shortcuts")} className="workspace-ai-welcome-shortcuts">
         {welcomeShortcuts.map(({ tool, label, icon: Icon, disabled }) => {
           const expanded = activeComposerPanel === tool;
@@ -960,7 +1048,11 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   }
 
   const overviewComposer = fullPage && !open && homeComposerTarget ? createPortal(
-    <div className="workspace-ai-overview-composer" data-ai-agent-welcome={agentMode || undefined}>
+    <div className="workspace-ai-overview-composer" data-ai-agent-welcome={agentMode || undefined}
+      onPointerDownCapture={event => { if (event.target === homeInput.current) setEngagedDraft("overview"); }}
+      onKeyDownCapture={event => { if (event.target === homeInput.current) setEngagedDraft("overview"); }}
+      onFocusCapture={(event: FocusEvent) => { if (event.target === homeInput.current) setDraftFocus("overview"); }}
+      onBlurCapture={(event: FocusEvent) => { if (event.target === homeInput.current) { setDraftFocus(null); setEngagedDraft(null); } }}>
       <RecheckPageConversation recheckAccess={history.recheckAccess} />
       <div className="workspace-ai-overview-toolbar">
         {renderModeSwitch(value => { changeMode(value); homeInput.current?.focus(); }, composerBusy)}
@@ -1006,21 +1098,25 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           <HistoryFailure message={history.error} signIn={history.errorStatus === 401} disabled={busy || loadingHistory} onRetry={() => { setError(null); history.retry(); }} />
           {history.errorStatus !== 401 ? <Button type="button" variant="outline" size="sm" onClick={newChat}>Start a new conversation</Button> : null}
         </div> : null}
-        {pageWelcome ? <h1 className="workspace-ai-welcome-title">{activeMode === "agent" ? "What should the agent handle?" : "What are you working on?"}</h1> : <div className="relative isolate min-h-0 flex-1">
+        {agentWelcome ? <div className="flex shrink-0 flex-col items-center">
+          <AiPartner role="agent" state={partnerState} className="mb-4 size-24 sm:size-28" />
+          <h1 className="workspace-ai-welcome-title">What should the agent handle?</h1>
+        </div> : null}
+        {!pageWelcome ? <div className="relative isolate min-h-0 flex-1">
           {presentation === "sidebar" ? <div className="workspace-ai-mode-tabs absolute top-2 left-1/2 z-10 inline-flex -translate-x-1/2 gap-0.5 rounded-lg bg-muted/85 p-0.5" role="tablist" aria-label="AI mode">
             {(["chat", "agent"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={activeMode === value} onClick={() => changeMode(value)} className={`flex min-h-8 items-center gap-2 rounded-md px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${activeMode === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}>
-              {value === "chat" ? <AiIcon aria-hidden="true" className="size-4" /> : <AgentIcon aria-hidden="true" className="size-5" />}{value === "chat" ? "Chat" : "Agent"}
+              <AiPartner role={value} compact className="size-5" />{value === "chat" ? "Chat" : "Agent"}
             </button>)}
           </div> : null}
         <div ref={log} role="log" aria-live="polite" aria-busy={busy || openingHistory} className={`relative h-full min-h-0 overflow-y-auto overscroll-y-contain px-5 pb-6 ${fullPage ? "workspace-ai-page-log pt-6" : "pt-16"}`}>
           {fullPage && !openingHistory && !historyAccessLost && (history.hasMore || history.conversation?.summary) ? <AiHistoryThreadTools history={history} disabled={busy || loadingHistory} /> : null}
-          {openingHistory ? <p role="status" className="text-sm text-muted-foreground">Loading conversation…</p> : (fullPage && historyAccessLost) || (!messages.length && (fullPage || pending || failure)) ? null : !messages.length ? activeMode === "agent" ? <div className="flex min-h-full flex-col items-center justify-center py-4 text-center">
-            <div className="w-full max-w-sm"><OrbitingCirclesGlobe active={open} /></div>
+          {openingHistory ? <p role="status" className="text-sm text-muted-foreground">Loading conversation…</p> : historyAccessLost || (!messages.length && (fullPage || pending || failure)) ? null : !messages.length ? activeMode === "agent" ? <div className="flex min-h-full flex-col items-center justify-center py-4 text-center">
+            <AiPartner role="agent" state={partnerState} className="size-32" />
             <h2 className="mt-5 text-lg font-semibold tracking-tight text-balance">What should I take care of?</h2>
             <p className="mt-2 max-w-xs text-sm leading-6 text-pretty text-muted-foreground">Create invoices, draft emails, and update customers.</p>
           </div> : <div className="relative flex min-h-full flex-col items-center justify-center overflow-hidden rounded-3xl py-8 before:pointer-events-none before:absolute before:inset-x-8 before:top-[18%] before:h-56 before:rounded-full before:bg-ai-accent/5 before:blur-3xl">
             <div className="mx-auto flex w-full max-w-sm flex-col items-center text-center">
-              <motion.div animate={{ y: [0, -5, 0] }} transition={{ duration: 3, ease: "easeInOut", repeat: Infinity }} className="relative z-10 mb-5 flex items-center justify-center"><AiIcon className="size-12" /></motion.div>
+              <AiPartner role="chat" state={partnerState} welcome={showRequestStatus} animate={animateChatPartner} className="z-10 mb-5 size-36" />
               <h2 className="relative z-10 text-lg font-semibold tracking-tight text-balance">What would you like to know?</h2>
               <p className="relative z-10 mt-2 max-w-xs text-pretty text-sm leading-6 text-muted-foreground">{`Ask about ${pageLabel}, find patterns, or get a concise recommendation.`}</p>
             </div>
@@ -1035,6 +1131,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
             </div>
             {activeMode === "chat" ? <motion.button type="button" aria-label="Focus the AI message box" onClick={() => input.current?.focus()} animate={{ y: [0, 5, 0], opacity: [0.45, 1, 0.45] }} transition={{ duration: 1.8, ease: "easeInOut", repeat: Infinity }} className="mt-7 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"><ChevronDown className="size-5" /></motion.button> : null}
           </div> : <div className="space-y-5">{messages.map((message, index) => {
+            if (message.id === activeClarificationId) return null;
             const request = messages[index - 1];
             const canOpenInAgent = message.role === "assistant" && request?.role === "user" && activeMode === "chat" && !restoredElsewhere && !message.agentHandoffBlocked;
             const prepareCustomer = canOpenInAgent && isCustomerCreationRequest(request.content);
@@ -1050,7 +1147,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
               return format && format !== "pdf" && inlineFile ? <FileEditorButton iconOnly source={{ kind: "inline", name: file.name, format, inlineFile }} /> : null;
             }} />{message.attachmentNames?.length ? <p className="mb-2 text-xs text-muted-foreground">Attached: {message.attachmentNames.join(", ")}. Files are not retained; reattach to inspect them again.</p> : null}<p data-no-translate className="whitespace-pre-wrap text-sm leading-6">{message.content}</p></> : <>
               {showAdvancedControls ? <ThinkingState working={false} writing={animation?.id === message.id} durationMs={message.durationMs} scope={t(pageLabel)} steps={message.activity} activity={message.work} className="mb-2" /> : null}
-              {message.clarification ? <AiClarification question={message.clarification.question} disabled={busy || loadingHistory} onAnswer={index === messages.length - 1 ? value => void send(value, message.id) : undefined} /> : <StreamingText key={`${message.id}-${animation?.id === message.id ? animation.run : 0}`} text={message.content} onFollowUp={value => void send(value)} followUpsDisabled={busy || loadingHistory || attachments.processing} sources={message.research?.sources} animate={animation?.id === message.id} onProgress={() => { const viewport = log.current; if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120) viewport.scrollTop = viewport.scrollHeight; }} onComplete={() => setAnimation((current) => current?.id === message.id ? null : current)} />}
+              {message.clarification ? <p data-no-translate className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">{message.clarification.question}</p> : <StreamingText key={`${message.id}-${animation?.id === message.id ? animation.run : 0}`} text={message.content} onFollowUp={value => void send(value)} followUpsDisabled={busy || loadingHistory || attachments.processing} sources={message.research?.sources} animate={animation?.id === message.id} onProgress={() => { const viewport = log.current; if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120) viewport.scrollTop = viewport.scrollHeight; }} onComplete={() => setAnimation((current) => current?.id === message.id ? null : current)} />}
               <CustomerResearchSources research={message.research} />
               <AiResponsePresentation presentation={message.presentation} legacyText={message.content} />
               {downloads ? <AiReplyFiles files={downloads} conversationId={conversationId} inlineFiles={message.inlineReplyFiles} onAccessLost={history.recheckAccess}
@@ -1064,9 +1161,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
             </>}
           </div>;
           })}</div>}
-          {failure && !openingHistory ? <AiFailure diagnostic={failure.diagnostic} className="mt-3" signInHref={failure.diagnostic.code === "sign_in" ? `/login?next=${encodeURIComponent(pathname)}` : undefined} note={t(failure.recoveryNote ?? (failure.inline ? "Your answer is preserved in the question above." : "Your prompt is preserved in the message box."))} onRetry={failure.retry ? () => void send() : undefined} retryDisabled={imageMode || composerBusy || loadingHistory || attachments.processing || (!question.trim() && !hasAttachments)} /> : null}
+          {failure && !openingHistory ? <AiFailure diagnostic={failure.diagnostic} className="mt-3" signInHref={failure.diagnostic.code === "sign_in" ? `/login?next=${encodeURIComponent(pathname)}` : undefined} note={t(failure.recoveryNote ?? (failure.inline ? "Your answer is preserved in the question panel." : "Your prompt is preserved in the message box."))} onRetry={failure.retry ? () => void send() : undefined} retryDisabled={imageMode || composerBusy || loadingHistory || attachments.processing || (!question.trim() && !hasAttachments)} /> : null}
           {showAdvancedControls && showRequestStatus && (pending || failure) ? <div className="mt-3"><ThinkingState key={messages.at(-1)?.id} working={pending} failed={!pending && Boolean(failure)} scope={t(requestView?.pageLabel ?? pageLabel)} steps={requestView?.steps} activity={requestView?.work} /></div> : null}
-          {!showAdvancedControls && showRequestStatus && pending && !requestView?.reconnecting ? <p role="status" className="mt-3 text-sm text-muted-foreground">{t(requestView?.research ? "Searching Google" : "Thinking…")}</p> : null}
           {requestView?.reconnecting ? <p role="status" className="mt-3 text-sm text-muted-foreground">Reconnecting to your workspace… Your request will continue automatically.</p> : null}
           {showAdvancedControls && pending && requestView?.research ? <ResearchSearching progress={requestView.research.progress} /> : null}
           {!openingHistory && !historyAccessLost && imageGeneration.busy ? <p role="status" className="mt-4 text-sm text-muted-foreground">Generating image…</p> : null}
@@ -1074,17 +1170,22 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           {!openingHistory && !historyAccessLost && imageGeneration.image ? <div className="mt-4"><AiGeneratedImageResult image={imageGeneration.image} onAdd={attachGeneratedImage} disabled={composerBusy || attachments.processing} /></div> : null}
           {error && error !== history.error ? <NotificationToast>{error}</NotificationToast> : null}
         </div>
-        </div>}
+        </div> : null}
 
-        <div className={fullPage ? "workspace-ai-page-input" : "shrink-0 bg-background px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"}>
+        <div className={fullPage ? "workspace-ai-page-input" : "shrink-0 bg-background px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"}
+          onPointerDownCapture={event => { if (event.target === input.current) setEngagedDraft("assistant"); }}
+          onKeyDownCapture={event => { if (event.target === input.current) setEngagedDraft("assistant"); }}
+          onFocusCapture={(event: FocusEvent) => { if (event.target === input.current) setDraftFocus("assistant"); }}
+          onBlurCapture={(event: FocusEvent) => { if (event.target === input.current) { setDraftFocus(null); setEngagedDraft(null); } }}>
+          {partnerActivity}
           {fullPage ? renderPageComposer() : <>
-          {agentProgress}
           <div className="mb-2.5 flex min-h-7 min-w-0 items-center justify-between gap-3 px-1">
             <div id={`${composerId}-context`} className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
               <AgentWorkIcon area={pageWorkArea(pageLabel)} className="size-3.5 shrink-0" />
               <span className="truncate font-medium">{pageLabel}</span>
             </div>
           </div>
+          {clarificationPanel}
           {agentMode ? <AiMascotInput key={`${chatKey}:${open}`} id={composerId} value={question} onChange={setQuestion} onSend={() => void submitComposer()} onCancel={stopFromComposer}
             inputRef={input} attachments={attachments} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} active={open} language={language}
             label={imageMode ? "Image description" : "Instructions for the NewAI agent"} placeholder={imagePlaceholder ?? "Tell the agent what to do…"}

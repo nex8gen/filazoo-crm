@@ -6,11 +6,13 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export function ConfirmActionDialog({ open, onOpenChange, title, description, onConfirm }: {
+export function ConfirmActionDialog({ open, onOpenChange, title, description, confirmLabel = "Delete", pendingLabel = "Deleting…", onConfirm }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  confirmLabel?: string;
+  pendingLabel?: string;
   onConfirm: () => Promise<void>;
 }) {
   const busy = useRef(false);
@@ -35,7 +37,7 @@ export function ConfirmActionDialog({ open, onOpenChange, title, description, on
     <DialogContent showCloseButton={!pending}>
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
       {error ? <NotificationToast>{error}</NotificationToast> : null}
-      <DialogFooter><Button type="button" variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="destructive" disabled={pending} onClick={() => void confirm()}>{pending ? "Deleting…" : "Delete"}</Button></DialogFooter>
+      <DialogFooter><Button type="button" variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="destructive" disabled={pending} onClick={() => void confirm()}>{pending ? pendingLabel : confirmLabel}</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }

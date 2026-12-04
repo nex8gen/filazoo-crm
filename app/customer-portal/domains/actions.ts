@@ -6,6 +6,12 @@ import { portalDomainInput } from "@/lib/portal-domains";
 import { connectPortalDomain, disconnectPortalDomain, verifyPortalDomain, portalDomainSettings } from "@/lib/data/portal-domains";
 import { revalidatePath } from "next/cache";
 
+function revalidateDomainSettings() {
+  revalidatePath("/customer-portal");
+  revalidatePath("/customer-portal/domains");
+  revalidatePath("/settings/website");
+}
+
 export async function updatePortalDomain(action: "connect" | "verify" | "disconnect", hostname?: string) {
   const viewer = await requireWorkspaceMember(["admin"]);
   await requireWorkspaceFeature(viewer.workspaceId, "website");
@@ -20,10 +26,11 @@ export async function updatePortalDomain(action: "connect" | "verify" | "disconn
       if (action === "disconnect") { await disconnectPortalDomain(); return null; }
       throw new Error("Choose a valid domain action.");
     });
-    revalidatePath("/customer-portal/domains");
+    revalidateDomainSettings();
     return { domain };
   } catch (error) {
     const settings = await withWorkspaceViewer(viewer, portalDomainSettings).catch(() => null);
+    if (settings) revalidateDomainSettings();
     return { error: error instanceof Error ? error.message : "Unable to update the portal domain.", ...(settings ? { domain: settings.domain } : {}) };
   }
 }

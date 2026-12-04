@@ -4,6 +4,13 @@
   max-width: calc(100vw - 32px);
 }
 
+@media (max-width: 600px) {
+  .toaster[data-sonner-toaster][data-x-position="center"] {
+    width: var(--width);
+    margin-inline: auto;
+  }
+}
+
 .toaster[data-sonner-toaster] [data-sonner-toast].cn-toast {
   width: var(--width);
   min-height: 63px;

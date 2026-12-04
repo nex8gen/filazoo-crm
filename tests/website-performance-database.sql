@@ -33,6 +33,42 @@ begin
     or stats.inp_ms is not null or stats.cls is distinct from 0::double precision then
     raise exception 'Incorrect workspace percentile, deduplication, or 30-day filtering: %', stats;
   end if;
+
+  insert into public.workspace_website_performance(workspace_id, kind, sample_id, value, recorded_at)
+    values (site_a, 'LCP', 'cutoff-page', 0, now() - interval '168 hours'),
+      (site_a, 'session', 'cutoff-visit', null, now() - interval '168 hours'),
+      (site_a, 'INP', 'before-cutoff', 80, now() - interval '168 hours' - interval '1 microsecond'),
+      (site_a, 'session', 'previous-visit', null, now() - interval '240 hours'),
+      (site_a, 'session', 'older-visit', null, now() - interval '600 hours'),
+      (site_a, 'INP', 'future-page', 1000, now() + interval '1 hour');
+
+  select * into stats from public.read_workspace_website_performance_period(7);
+  if stats.sessions <> 3 or stats.lcp_ms is distinct from 300::double precision
+    or stats.inp_ms is not null or stats.cls is distinct from 0::double precision
+    or jsonb_array_length(stats.trend) <> 7
+    or (stats.trend -> 0) is distinct from '{"lcp_ms":0,"inp_ms":null,"cls":null,"sessions":1}'::jsonb
+    or (stats.trend -> 1) is distinct from '{"lcp_ms":null,"inp_ms":null,"cls":null,"sessions":0}'::jsonb
+    or (stats.trend -> 6) is distinct from '{"lcp_ms":350,"inp_ms":null,"cls":0,"sessions":2}'::jsonb then
+    raise exception 'Incorrect seven-day range, percentiles, or trend buckets: %', stats;
+  end if;
+
+  select * into stats from public.read_workspace_website_performance_period(14);
+  if stats.sessions <> 4 or stats.inp_ms is distinct from 80::double precision
+    or jsonb_array_length(stats.trend) <> 14 or (stats.trend -> 4 -> 'sessions') is distinct from '1'::jsonb then
+    raise exception 'Incorrect fourteen-day range or trend buckets: %', stats;
+  end if;
+
+  select * into stats from public.read_workspace_website_performance_period(30);
+  if stats.sessions <> 5 or stats.inp_ms is distinct from 80::double precision
+    or jsonb_array_length(stats.trend) <> 30 or (stats.trend -> 5 -> 'sessions') is distinct from '1'::jsonb then
+    raise exception 'Incorrect thirty-day range or trend buckets: %', stats;
+  end if;
+
+  begin
+    perform public.read_workspace_website_performance_period(90);
+    raise exception 'Accepted an unsupported website performance period';
+  exception when invalid_parameter_value then null; end;
+
   if exists (select 1 from public.workspace_website_performance where workspace_id = site_b) then
     raise exception 'Direct read crossed workspace boundary';
   end if;
@@ -56,6 +92,11 @@ begin
   if stats.sessions <> 0 or stats.inp_ms is distinct from 2000::double precision or stats.lcp_ms is not null then
     raise exception 'Metrics were not isolated between workspaces: %', stats;
   end if;
+  select * into stats from public.read_workspace_website_performance_period(7);
+  if stats.sessions <> 0 or stats.inp_ms is distinct from 2000::double precision or stats.lcp_ms is not null
+    or (stats.trend -> 6) is distinct from '{"lcp_ms":null,"inp_ms":2000,"cls":null,"sessions":0}'::jsonb then
+    raise exception 'Trend metrics were not isolated between workspaces: %', stats;
+  end if;
   if public.record_workspace_website_performance('session', 'unpublished', null, source_key) then
     raise exception 'Accepted traffic for an unpublished site';
   end if;
@@ -67,7 +108,9 @@ begin
   if has_table_privilege('anon', 'public.workspace_website_performance', 'select')
     or has_table_privilege('authenticated', 'public.workspace_website_performance', 'insert')
     or has_function_privilege('anon', 'public.record_workspace_website_performance(text,text,double precision,text)', 'execute')
-    or has_function_privilege('authenticated', 'public.read_workspace_website_performance()', 'execute') then
+    or has_function_privilege('authenticated', 'public.read_workspace_website_performance()', 'execute')
+    or has_function_privilege('anon', 'public.read_workspace_website_performance_period(integer)', 'execute')
+    or has_function_privilege('authenticated', 'public.read_workspace_website_performance_period(integer)', 'execute') then
     raise exception 'Unexpected direct Data API privileges';
   end if;
 end $$;

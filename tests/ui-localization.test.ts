@@ -108,3 +108,32 @@ test("rich text editor labels and empty hints translate while their content stay
   assert.equal(editor.innerHTML, "Products <b>产品</b>");
   dom.window.close();
 });
+
+test("website textarea copy survives localization while field labels and hints translate", async () => {
+  const dom = new JSDOM("<textarea aria-label='Section text' placeholder='Description'>Contact</textarea>");
+  const { document } = dom.window;
+  const textarea = document.querySelector("textarea")!;
+  const localizer = createUiLocalizer(translateUiText);
+  const stop = localizer.observe(document, "zh-CN");
+  try {
+    assert.equal(textarea.value, "Contact");
+    assert.equal(textarea.getAttribute("aria-label"), translateUiText("Section text", "zh-CN"));
+    assert.equal(textarea.placeholder, translateUiText("Description", "zh-CN"));
+
+    textarea.firstChild!.nodeValue = "Products";
+    textarea.setAttribute("aria-label", "Footer text");
+    await flush();
+    assert.equal(textarea.value, "Products");
+    assert.equal(textarea.defaultValue, "Products");
+    assert.equal(textarea.getAttribute("aria-label"), translateUiText("Footer text", "zh-CN"));
+
+    stop();
+    localizer.localize(document.body, "en");
+    assert.equal(textarea.value, "Products");
+    assert.equal(textarea.getAttribute("aria-label"), "Footer text");
+    assert.equal(textarea.placeholder, "Description");
+  } finally {
+    stop();
+    dom.window.close();
+  }
+});

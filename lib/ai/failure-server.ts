@@ -129,7 +129,8 @@ export function aiFailure(error: unknown, feature: string, options: AiFailureOpt
   const identified = identifyFailure(error);
   const diagnostic = createAiFailureDiagnostic(options.code ?? identified.code, randomUUID());
   const status = options.status ?? identified.status ?? 502;
-  console.error("AI request failed", {
+  // The Next development log can discard object arguments, including the support reference.
+  console.error(`AI request failed ${JSON.stringify({
     reference: diagnostic.reference,
     feature,
     code: diagnostic.code,
@@ -137,7 +138,7 @@ export function aiFailure(error: unknown, feature: string, options: AiFailureOpt
     providerStatus: identified.status,
     providerReference: identified.providerReference,
     frames: failureFrames(error),
-  });
+  })}`);
   return { error: `${diagnostic.message} ${diagnostic.action}`, diagnostic, status };
 }
 

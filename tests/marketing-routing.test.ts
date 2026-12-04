@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import { NextRequest, NextResponse } from "next/server.js";
+import { chatPartnerClips, chatPartnerMediaDirectory, isChatPartnerVideoPath } from "../lib/ai/chat-partner-media.ts";
 import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "../lib/marketing.ts";
 import { isPlatformHost, portalRequestHost } from "../lib/portal-domains.ts";
 
@@ -13,6 +14,7 @@ function fixture() {
   const calls = { session: 0, portal: 0 };
   const exports: { proxy?: (request: NextRequest) => Promise<Response> } = {};
   const dependencies: Record<string, unknown> = {
+    "@/lib/ai/chat-partner-media": { isChatPartnerVideoPath },
     "@/lib/marketing": { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH },
     "@/lib/portal-domains": { isPlatformHost: (host: string) => isPlatformHost(host, {}), portalRequestHost },
     "@/lib/supabase/proxy": { updateSession: async (request: NextRequest) => { calls.session++; return NextResponse.next({ request: { headers: request.headers } }); } },
@@ -52,6 +54,21 @@ test("the Windows installer downloads publicly without opening other download pa
   const customer = await proxy(request("customer.example.com", WINDOWS_DOWNLOAD_PATH));
   assert.equal(customer.status, 404);
   assert.equal(calls.portal, 1);
+});
+
+test("only the bundled Chat videos bypass staff-session checks on the CRM host", async () => {
+  const { calls, proxy } = fixture();
+  for (const clip of chatPartnerClips) {
+    const response = await proxy(request("localhost:3000", `${chatPartnerMediaDirectory}/${clip}.webm`, { Range: "bytes=0-63" }));
+    assert.equal(response.headers.get("x-middleware-next"), "1");
+  }
+  assert.deepEqual(calls, { session: 0, portal: 0 });
+  const path = `${chatPartnerMediaDirectory}/greeting.webm`;
+  assert.equal((await proxy(request("www.newai.xin", path))).status, 404);
+  assert.equal((await proxy(request("customer.example.com", path))).status, 404);
+  await proxy(request("localhost:3000", "/api/recordings/private.webm"));
+  await proxy(request("localhost:3000", `${chatPartnerMediaDirectory}/unknown.webm`));
+  assert.deepEqual(calls, { session: 2, portal: 1 });
 });
 
 test("pricing is public on marketing and platform hosts", async () => {

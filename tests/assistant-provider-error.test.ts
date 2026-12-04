@@ -12,13 +12,15 @@ test("failure responses share a support reference with sanitized server logs", a
   });
   const response = aiFailureResponse(error, "workspace_assistant");
   const body = await response.json();
-  const logged = log.mock.calls[0].arguments[1] as { reference: string; code: string; frames: string[] };
+  const line = String(log.mock.calls[0].arguments[0]);
+  assert.match(line, /^AI request failed /);
+  const logged = JSON.parse(line.slice("AI request failed ".length));
   assert.equal(response.status, 400);
   assert.equal(body.diagnostic.code, "invalid_input");
   assert.equal(body.diagnostic.reference, logged.reference);
   assert.equal(logged.code, "invalid_input");
   assert.match(logged.frames[0], /assistant-provider-error\.test\.ts:\d+:\d+/);
-  assert.doesNotMatch(JSON.stringify({ body, logged }), /secret-token|PRIVATE CUSTOMER CONTENT|responseBody|requestBodyValues/);
+  assert.doesNotMatch(`${JSON.stringify(body)}\n${line}`, /secret-token|PRIVATE CUSTOMER CONTENT|responseBody|requestBodyValues/);
 });
 
 test("timeout and provider-authentication failures keep an actionable public reason", () => {

@@ -1,13 +1,9 @@
 import "server-only";
 import { createSupabaseAdmin } from "../supabase/admin";
+import { DEFAULT_WEBSITE_PERFORMANCE_PERIOD, type WebsitePerformancePeriod, type WebsitePerformanceSummary } from "../website-performance";
 import { withWorkspaceContext } from "../workspace-context";
 
-export type WebsitePerformanceSummary = {
-  lcp_ms: number | null;
-  inp_ms: number | null;
-  cls: number | null;
-  sessions: number;
-};
+export type { WebsitePerformanceSummary } from "../website-performance";
 
 type PerformanceEvent = { kind: "session" | "LCP" | "INP" | "CLS"; id: string; value?: number };
 
@@ -25,8 +21,17 @@ export async function recordWebsitePerformance(workspaceId: string, event: Perfo
 }
 
 /** Run under the authenticated viewer's workspace context. */
-export async function readWebsitePerformance(): Promise<WebsitePerformanceSummary> {
-  const { data, error } = await createSupabaseAdmin().rpc("read_workspace_website_performance").single<WebsitePerformanceSummary>();
-  if (error) throw error;
-  return data;
+export async function readWebsitePerformance(days: WebsitePerformancePeriod = DEFAULT_WEBSITE_PERFORMANCE_PERIOD): Promise<WebsitePerformanceSummary> {
+  const db = createSupabaseAdmin();
+  const { data, error } = await db
+    .rpc("read_workspace_website_performance_period", { p_days: days })
+    .single<WebsitePerformanceSummary>();
+  if (!error) return data;
+  if (error.code !== "PGRST202" || days !== DEFAULT_WEBSITE_PERFORMANCE_PERIOD) throw error;
+
+  // Keep the existing totals available while the new RPC rolls out.
+  const { data: totals, error: totalsError } = await db.rpc("read_workspace_website_performance")
+    .single<Omit<WebsitePerformanceSummary, "trend">>();
+  if (totalsError) throw totalsError;
+  return { ...totals, trend: [] };
 }

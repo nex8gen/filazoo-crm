@@ -13,11 +13,25 @@ import * as themeTools from "../lib/portal-themes.ts";
 import * as domainTools from "../lib/portal-domains.ts";
 import * as websiteTools from "../lib/portal-website-design.ts";
 import * as blockTools from "../lib/portal-website-blocks.ts";
+import * as failures from "../lib/ai/failure.ts";
+import * as websiteImageTools from "../lib/website-image.ts";
+import * as websiteBuilderImageTools from "../lib/ai/website-builder-image.ts";
+import * as creditEvents from "../lib/billing/credit-events.ts";
+import { MAX_IMAGE_PROMPT_LENGTH } from "../lib/ai/image-generation.ts";
+import { applyWebsiteBuilderResult, type WebsiteAiSelection } from "../lib/ai/website-builder.ts";
+import type { WebsiteAiImageSource } from "../components/portal-ai-sidebar.tsx";
+import type { WebsitePerformanceSummary } from "../lib/website-performance.ts";
+import { createUiLocalizer } from "../lib/ui-localization.ts";
+import { translateUiText } from "../lib/i18n.ts";
 
-const dom = new JSDOM("<!doctype html><body></body>", { url: "https://crm.test/customer-portal" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLInputElement", "Node", "Event", "MouseEvent", "KeyboardEvent"] as const) {
+const dom = new JSDOM("<!doctype html><body></body>", { url: "https://crm.test/customer-portal", pretendToBeVisual: true });
+for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLInputElement", "Element", "Node", "ShadowRoot", "Event", "MouseEvent", "KeyboardEvent"] as const) {
   Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? dom.window : dom.window[key] });
 }
+Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: dom.window.getComputedStyle.bind(dom.window) });
+Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: dom.window.requestAnimationFrame.bind(dom.window) });
+Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: dom.window.cancelAnimationFrame.bind(dom.window) });
+dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
 const { createRoot } = await import("react-dom/client");
 const require = createRequire(import.meta.url);
@@ -45,16 +59,39 @@ const controls = {
   "@/components/ui/textarea": { Textarea: native("textarea") },
   "@/components/ui/switch": { Switch: ({ checked, onCheckedChange, ...props }: { checked: boolean; onCheckedChange: (value: boolean) => void }) => React.createElement("input", { ...props, type: "checkbox", checked, onChange: (event: React.ChangeEvent<HTMLInputElement>) => onCheckedChange(event.target.checked) }) },
 };
-function load(file: string, deps: Record<string, unknown>) {
+function load(file: string, deps: Record<string, unknown>, request = fetch) {
   const exports = {} as Record<string, React.ComponentType<Record<string, unknown>>>;
   const code = ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  vm.runInNewContext(code, { exports, window, document, navigator, crypto, console, URL, require: (name: string) => name.endsWith(".css") ? {} : deps[name] ?? controls[name as keyof typeof controls] ?? require(name) });
+  vm.runInNewContext(code, { exports, window, document, navigator, crypto, console, URL, URLSearchParams, Error, FormData, fetch: request, require: (name: string) => name.endsWith(".css") ? {} : deps[name] ?? controls[name as keyof typeof controls] ?? require(name) });
   return exports;
 }
-const websitePerformanceStrip = load("components/website-performance-strip.tsx", {
-  "@/components/language-provider": { useLanguage: () => ({ language: "en" }) },
-});
 const { PortalLocalTime } = load("components/portal-local-time.tsx", {});
+const websitePerformanceStrip = load("components/website-performance-strip.tsx", {
+  "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (text: string) => text }) },
+  "@/components/ui/select": load("components/ui/select.tsx", {}),
+  "@/components/ui/sparkline": load("components/ui/sparkline.tsx", {}),
+  "@/lib/website-performance": load("lib/website-performance.ts", {}),
+});
+const aiFailure = load("components/ui/ai-failure.tsx", {
+  cn: { cn: (...values: string[]) => values.filter(Boolean).join(" ") },
+  "@/components/language-provider": { useLanguage: () => ({ language: "en" }) },
+  "@/lib/ai/failure": failures,
+});
+const portalAiSidebar = load("components/portal-ai-sidebar.tsx", {
+  "next/image": { default: native("img") },
+  "next/dynamic": { default: () => function TestMediaPicker({ onAdd, onOpenChange }: {
+    onAdd: (urls: string[]) => void; onOpenChange: (open: boolean) => void;
+  }) {
+    return React.createElement("button", { onClick: () => {
+      onAdd(["/api/product-media/ae8e8849-3b64-4192-9f13-7fb5b7c48f22/media.png"]);
+      onOpenChange(false);
+    } }, "Use company image");
+  } },
+  "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (text: string) => text }) },
+  "@/components/ui/ai-failure": aiFailure,
+  "@/lib/ai/image-generation": { MAX_IMAGE_PROMPT_LENGTH },
+  "@/lib/website-image": websiteImageTools,
+});
 const { PortalExperience } = load("components/portal-experience.tsx", {
   "@/components/portal-local-time": { PortalLocalTime },
   "next/link": { default: native("a") },
@@ -84,31 +121,58 @@ const { PortalWebsite } = load("components/portal-website.tsx", {
 
 test("custom domain settings connect, show DNS records, verify HTTPS, and require disconnect confirmation", async () => {
   const calls: string[] = [];
+  const notices: string[] = [];
+  const copied: string[] = [];
   let removalFails = true;
   const pending: domainTools.PortalDomain = { hostname: "portal.example.com", status: "pending_dns", records: [{ type: "TXT", name: "_filazoo-portal.portal.example.com", value: "proof" }, { type: "CNAME", name: "portal.example.com", value: "tenant.vercel-dns-017.com" }], checkedAt: null, message: null };
   const { PortalDomainSettings } = load("components/portal-domain-settings.tsx", {
     "next/link": { default: native("a") }, "@/lib/portal-domains": domainTools,
+    sonner: { toast: { success: (message: string) => notices.push(message) } },
     "@/components/confirm-action-dialog": { ConfirmActionDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) => open ? React.createElement("button", { onClick: onConfirm }, "Confirm disconnect") : null },
     "@/app/customer-portal/domains/actions": { updatePortalDomain: async (action: string) => { calls.push(action); if (action === "disconnect" && removalFails) return { error: "Please retry disconnecting.", domain: { ...pending, status: "disconnecting" } }; return { domain: action === "disconnect" ? null : { ...pending, status: action === "verify" ? "connected" : "pending_dns" } }; } },
   });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { copied.push(value); } } });
   const click = async (text: string) => { const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text); assert.ok(button, text); await React.act(async () => button.click()); };
   try {
     await React.act(async () => root.render(React.createElement(PortalDomainSettings, { domain: null, hostingReady: true, canWrite: true })));
     const input = host.querySelector<HTMLInputElement>("#portal-custom-domain")!;
     await React.act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "portal.example.com"); input.dispatchEvent(new Event("input", { bubbles: true })); });
     await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    assert.deepEqual(calls, ["connect"]); assert.equal(host.querySelectorAll("tbody tr").length, 2);
+    assert.deepEqual(calls, ["connect"]);
+    assert.equal(host.querySelectorAll('[aria-label="Required custom domain DNS records"] li').length, 2);
+    assert.equal(host.querySelector<HTMLDetailsElement>("details")?.open, true);
+    await React.act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Copy TXT value"]')!.click());
+    assert.deepEqual(copied, ["proof"]);
+    assert.equal(notices.at(-1), "Copied to clipboard.");
+    assert.equal(host.textContent?.includes("Copied to clipboard."), false);
     await click("Check connection");
-    assert.deepEqual(calls, ["connect", "verify"]); assert.equal(host.querySelector('a[href="https://portal.example.com"]')?.textContent, "Open portal");
+    assert.deepEqual(calls, ["connect", "verify"]);
+    assert.equal(host.querySelector('a[href="https://portal.example.com"]')?.textContent, "View website");
+    assert.equal(host.querySelector<HTMLDetailsElement>("details")?.open, false);
     await click("Disconnect domain"); assert.equal(calls.length, 2);
     await click("Confirm disconnect"); assert.deepEqual(calls, ["connect", "verify", "disconnect"]); assert.ok(host.textContent?.includes("Disconnecting")); assert.ok(host.querySelector('[role="alert"]'));
     removalFails = false;
     await click("Disconnect domain"); await click("Confirm disconnect"); assert.ok(host.querySelector("#portal-custom-domain"));
-  } finally { await React.act(async () => root.unmount()); host.remove(); }
+
+    await React.act(async () => root.render(React.createElement(PortalDomainSettings, { key: "settings", domain: { ...pending, status: "connected" }, hostingReady: true, canWrite: false, embedded: true })));
+    assert.equal(host.querySelector("h1"), null);
+    assert.equal(host.querySelector("h2")?.textContent, "Website domain");
+    assert.equal(host.querySelector('a[href="/customer-portal"]')?.textContent, "Manage website");
+    for (const name of ["Check connection", "Disconnect domain"]) {
+      const action = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === name);
+      assert.equal(action?.disabled, true);
+    }
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    await React.act(async () => root.unmount());
+    host.remove();
+  }
 });
-async function mount(canWrite = true, options: { saveError?: string } = {}) {
-  let state: designTools.PortalDesignView = { draft: designTools.defaultPortalDesign(), published: null, revision: 0, updatedAt: null, publishedAt: null };
+async function mount(canWrite = true, options: { saveError?: string; aiRequest?: typeof fetch; draft?: designTools.PortalDesign } = {}) {
+  let state: designTools.PortalDesignView = { draft: options.draft ?? designTools.defaultPortalDesign(), published: null, revision: 0, updatedAt: null, publishedAt: null };
   const calls: { publish: boolean; design: designTools.PortalDesign; revision: number }[] = [];
   const { PortalBuilder } = load("components/portal-builder.tsx", {
     "next/link": { default: native("a") },
@@ -118,22 +182,27 @@ async function mount(canWrite = true, options: { saveError?: string } = {}) {
     "@/components/portal-element-settings": { PortalElementSettings },
     "@/components/portal-section-appearance": { PortalSectionAppearance },
     "@/components/portal-section-library": { PortalSectionLibrary },
+    "@/components/portal-ai-sidebar": portalAiSidebar,
     "@/components/portal-editor-fields": editorFields,
     "@/lib/portal-website-blocks": blockTools,
     "@/lib/portal-website-design": websiteTools,
     "@/lib/portal-preview": { portalPreviewData },
     "@/lib/portal-design": designTools,
     "@/lib/portal-themes": themeTools,
+    "@/lib/ai/failure": failures,
+    "@/lib/website-image": websiteImageTools,
+    "@/lib/ai/website-builder-image": websiteBuilderImageTools,
+    "@/lib/billing/credit-events": creditEvents,
     "@/app/customer-portal/actions": { updatePortalDesign: async (input: typeof calls[number]) => {
       calls.push(structuredClone(input));
       if (options.saveError) return { error: options.saveError };
       state = { draft: input.design, published: input.publish ? input.design : state.published, revision: input.revision + 1, updatedAt: "2026-11-16T08:00:00Z", publishedAt: input.publish ? "2026-11-16T08:00:00Z" : state.publishedAt };
       return { saved: state };
     } },
-  });
+  }, options.aiRequest);
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  await React.act(async () => root.render(React.createElement(PortalBuilder, { initial: state, canWrite, workspaceName: "Test workspace" })));
+  await React.act(async () => root.render(React.createElement(PortalBuilder, { initial: state, canWrite, workspaceName: "Test workspace", withAi: Boolean(options.aiRequest) })));
   const button = (label: string) => {
     const node = [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === label || item.getAttribute("aria-label") === label);
     assert.ok(node, label); return node;
@@ -164,11 +233,261 @@ async function toggleSetting(host: HTMLElement, text: string) {
   assert.ok(control, text);
   await React.act(async () => control.click());
 }
+
+test("the image question offers upload, company storage and generation for its original target", async () => {
+  const { PortalAiSidebar } = portalAiSidebar;
+  const first: WebsiteAiSelection = { kind: "section", pageId: "home", sectionId: "hero" };
+  const second: WebsiteAiSelection = { kind: "section", pageId: "home", sectionId: "intro" };
+  const requests: { source: WebsiteAiImageSource; target: WebsiteAiSelection; placement: string }[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (selection: WebsiteAiSelection, label: string) => React.act(async () => root.render(React.createElement(PortalAiSidebar, {
+    hidden: false, working: false, disabled: false, isLive: true, mention: { selection, label },
+    onClearMention() {}, onPreview() {},
+    onPrompt: async () => ({ message: "Where should the image come from?", imageQuestion: { selection: first, label: "Hero", placement: "background" } }),
+    onImageSource: async (source: WebsiteAiImageSource, target: WebsiteAiSelection, placement: string) => {
+      requests.push({ source: { ...source }, target, placement });
+      return { message: "Image applied." };
+    },
+  })));
+  const button = (label: string) => {
+    const node = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label || item.getAttribute("aria-label") === label);
+    assert.ok(node, label);
+    return node;
+  };
+  const click = (label: string) => React.act(async () => button(label).click());
+  const ask = async () => {
+    await editField(host, "form.pb-ai-composer textarea", "Add a background image");
+    await click("Send to AI developer");
+    assert.match(host.textContent ?? "", /Where should the image come from/);
+    assert.ok(button("Upload from computer"));
+    assert.ok(button("Choose company file"));
+    assert.ok(button("Generate image"));
+  };
+  try {
+    await render(first, "Hero");
+    await ask();
+    await render(second, "Introduction");
+    await click("Generate image");
+    assert.equal(button("Generate image").disabled, true);
+    assert.equal(requests.length, 0);
+    await editField(host, "form.pb-ai-image-form textarea", "Spools on a workbench");
+    await click("Generate image");
+    assert.deepEqual(requests[0], { source: { source: "generate", prompt: "Spools on a workbench" }, target: first, placement: "background" });
+
+    await ask();
+    await click("Choose company file");
+    await click("Use company image");
+    assert.equal(requests[1].source.source, "library");
+    assert.deepEqual(requests[1].target, first);
+
+    await ask();
+    const file = new File(["image"], "hero.png", { type: "image/png" });
+    const upload = host.querySelector<HTMLInputElement>('.pb-ai-image-card input[type="file"]')!;
+    Object.defineProperty(upload, "files", { configurable: true, value: [file] });
+    await React.act(async () => upload.dispatchEvent(new Event("change", { bubbles: true })));
+    assert.deepEqual(requests[2], { source: { source: "upload", file }, target: first, placement: "background" });
+    assert.equal(host.querySelector(".pb-ai-image-card"), null);
+  } finally {
+    await React.act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 async function clickElement(host: HTMLElement, section: string, id: string) {
   const button = host.querySelector<HTMLButtonElement>(`.pws-${section} [data-element-id="${id}"] > .pws-element-edit`)!;
   assert.ok(button, `${section} ${id}`);
   await React.act(async () => button.click());
 }
+
+async function clickCanvas(host: HTMLElement, selector: string) {
+  const target = host.querySelector<HTMLElement>(`.pb-preview ${selector}`);
+  assert.ok(target, selector);
+  await React.act(async () => target.click());
+}
+
+test("a direct background request opens the chooser and applies the image to its original draft section", async () => {
+  const imageUrl = "/api/customer/website-image/ae8e8849-3b64-4192-9f13-7fb5b7c48f22/b0d772ec-e268-41d9-a24c-e627573eadf4";
+  const imageRequests: FormData[] = [];
+  const ui = await mount(true, { aiRequest: async (url, init) => {
+    assert.equal(url, "/api/customer-portal/ai/image");
+    assert.ok(init?.body instanceof FormData);
+    imageRequests.push(init.body);
+    return Response.json({ imageUrl });
+  } });
+  try {
+    await clickCanvas(ui.host, ".pws-hero");
+    await editField(ui.host, "form.pb-ai-composer textarea", "can you add image on this bg");
+    await ui.click("Send to AI developer");
+    const chooser = ui.host.querySelector(".pb-ai-image-card");
+    assert.match(chooser?.textContent ?? "", /Upload from computer.*Choose company file.*Generate image/);
+    assert.equal(imageRequests.length, 0);
+    await clickCanvas(ui.host, ".pws-links");
+    await ui.click("Generate image");
+    await editField(ui.host, "form.pb-ai-image-form textarea", "Filament spools on a workbench");
+    await ui.click("Generate image");
+    assert.equal(imageRequests[0].get("source"), "generate");
+    assert.equal(imageRequests[0].get("placement"), "background");
+    assert.equal(imageRequests[0].get("prompt"), "Filament spools on a workbench");
+    assert.equal(ui.host.querySelector(".pws-hero .pws-section-image img")?.getAttribute("src"), imageUrl);
+    assert.equal(ui.host.querySelector(".pws-links img"), null);
+    assert.equal(ui.calls.length, 0);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("AI keeps the draft and shows a troubleshooting reference if a follow-up fails", async () => {
+  const before = designTools.defaultPortalDesign();
+  const website = websiteTools.portalWebsiteDesign(before);
+  const heading = "Custom packaging for independent brands";
+  const reference = "b66bc611-ba37-4df3-baae-745c7f80ca96";
+  const originalHeading = website.pages[0].sections[0].title;
+  const draft = {
+    ...before,
+    website: { ...website, pages: website.pages.map(page => page.id === "home" ? {
+      ...page, sections: page.sections.map(section => section.id === "hero" ? { ...section, title: heading } : section),
+    } : page) },
+  };
+  const requests: { prompt: string; design: designTools.PortalDesign; history: { role: string; content: string }[]; pageId: string }[] = [];
+  const ui = await mount(true, { aiRequest: async (url, init) => {
+    assert.equal(url, "/api/customer-portal/ai");
+    requests.push(JSON.parse(String(init?.body)));
+    if (requests.length > 1) return Response.json({
+      error: "AI could not complete the request.",
+      diagnostic: failures.createAiFailureDiagnostic("unknown", reference),
+    }, { status: 502 });
+    return Response.json({ design: draft, message: "I created a packaging website." });
+  } });
+
+  const previewHeading = () => ui.host.querySelector(".pb-preview h1")?.textContent;
+  const composer = 'textarea[aria-label="Message the AI developer"]';
+  try {
+    assert.ok(ui.host.querySelector('.pb-structure [aria-labelledby="pb-ai-developer"]'));
+    assert.equal(previewHeading(), originalHeading);
+    await editField(ui.host, composer, "Create a packaging website.");
+    await ui.click("Send to AI developer");
+    assert.equal(requests[0].pageId, "home");
+    assert.equal(requests[0].prompt, "Create a packaging website.");
+    assert.equal(previewHeading(), heading);
+    assert.equal(ui.calls.length, 0);
+
+    await ui.click("Undo edit");
+    assert.equal(previewHeading(), originalHeading);
+    await ui.click("Redo edit");
+    assert.equal(previewHeading(), heading);
+    await editField(ui.host, composer, "Make the heading shorter.");
+    await ui.click("Send to AI developer");
+    assert.equal(requests[1].design.website?.pages[0].sections[0].title, heading);
+    assert.equal(requests[1].history.at(-1)?.content, "I created a packaging website.");
+    assert.match(ui.host.querySelector('.pb-ai-thread [role="alert"]')?.textContent ?? "", /AI could not complete the request/);
+    assert.ok(ui.host.querySelector(".pb-ai-thread details")?.textContent?.includes(reference));
+    assert.equal(ui.host.querySelector<HTMLTextAreaElement>(composer)?.value, "Make the heading shorter.");
+    await ui.click("Save");
+    assert.equal(ui.calls[0].publish, false);
+    assert.equal(ui.calls[0].design.website?.pages[0].sections[0].title, heading);
+  } finally { await ui.close(); }
+});
+
+test("the AI composer scopes requests to the selected section or nested component until the tag is removed", async () => {
+  const requests: { design: designTools.PortalDesign; prompt: string; selection?: WebsiteAiSelection }[] = [];
+  const ui = await mount(true, { aiRequest: async (_url, init) => {
+    const input = JSON.parse(String(init?.body)) as typeof requests[number];
+    requests.push(input);
+    const patch = input.selection?.kind === "section" ? { title: "Built for independent businesses" }
+      : input.selection?.kind === "block" ? { remove: true } : undefined;
+    return Response.json(applyWebsiteBuilderResult(JSON.stringify({ message: "Updated the draft.", patch }), input.design, false, input.selection));
+  } });
+  const composer = 'textarea[aria-label="Message the AI developer"]';
+  const tag = () => ui.host.querySelector(".pb-ai-mention > span")?.textContent;
+  const originalHeadline = ui.host.querySelector(".pb-preview h1")?.textContent;
+  try {
+    assert.equal(tag(), undefined);
+    assert.equal(ui.host.querySelector(".pb-preview [data-selected=true]"), null);
+    await clickCanvas(ui.host, ".pws-hero");
+    assert.equal(tag(), `@${originalHeadline}`);
+    await editField(ui.host, composer, "Use a more specific headline.");
+    await ui.click("Send to AI developer");
+    assert.deepEqual(requests[0].selection, { kind: "section", pageId: "home", sectionId: "hero" });
+    assert.equal(ui.host.querySelector(".pb-preview h1")?.textContent, "Built for independent businesses");
+    assert.equal(tag(), "@Built for independent businesses");
+    assert.ok(ui.host.querySelector('.pws-hero[data-selected=true]'));
+    assert.ok(ui.host.querySelector(".pb-ai-turn-target")?.textContent?.startsWith("@Welcome"));
+
+    await clickCanvas(ui.host, ".pws-hero .pws-button");
+    assert.equal(tag(), "@Button");
+    assert.ok(ui.host.querySelector('.pws-hero [data-element-id="button"][data-selected=true]'));
+    await clickCanvas(ui.host, ".pws-links h2");
+    assert.equal(tag(), "@Heading");
+    assert.ok(ui.host.querySelector('.pws-links [data-element-id="heading"][data-selected=true]'));
+    assert.equal(ui.host.querySelector('.pws-hero [data-element-id="button"][data-selected=true]'), null);
+    await clickCanvas(ui.host, '.pws-links [data-element-id="page-about-heading"] h3');
+    assert.equal(tag(), "@Heading");
+    assert.ok(ui.host.querySelector('[data-element-id="page-about-heading"][data-selected=true]'));
+    await editField(ui.host, composer, "Remove this heading.");
+    await ui.click("Send to AI developer");
+    assert.deepEqual(requests[1].selection, { kind: "block", pageId: "home", sectionId: "explore", blockId: "page-about-heading" });
+    assert.equal(ui.host.querySelector('[data-element-id="page-about-heading"]'), null);
+    assert.ok(ui.host.querySelector('[data-element-id="page-about-button"]'));
+
+    await editField(ui.host, composer, "Refresh the whole website.");
+    assert.equal(ui.button("Send to AI developer").disabled, true);
+    assert.ok(ui.host.querySelector("#pb-ai-scope-status"));
+    await ui.click("Remove selected website target");
+    assert.equal(tag(), undefined);
+    assert.equal(ui.host.querySelector<HTMLTextAreaElement>(composer)?.value, "Refresh the whole website.");
+    await ui.click("Send to AI developer");
+    assert.equal(requests[2].selection, undefined);
+
+    await ui.click("Edit Header section");
+    assert.equal(tag(), "@Header");
+    await ui.click("Interact with preview");
+    await clickCanvas(ui.host, ".pws-hero .pws-button");
+    assert.equal(ui.host.querySelector<HTMLSelectElement>('select[aria-label="Select portal page"]')?.value, "website/pages/contact");
+    assert.equal(tag(), undefined);
+  } finally { await ui.close(); }
+});
+
+test("preview pointer gestures select exactly once after a click", async () => {
+  const selected: { id: string; path?: number[] }[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await React.act(async () => root.render(React.createElement(PortalWebsite, {
+      design: designTools.defaultPortalDesign(), preview: true,
+      onSectionSelect: (id: string) => selected.push({ id }),
+      onElementSelect: (id: string, path: number[]) => selected.push({ id, path: [...path] }),
+    })));
+    const button = host.querySelector<HTMLElement>(".pws-hero .pws-button");
+    assert.ok(button);
+    await React.act(async () => {
+      button.dispatchEvent(new dom.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+      button.dispatchEvent(new dom.window.PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" }));
+    });
+    assert.deepEqual(selected, []);
+
+    await React.act(async () => {
+      button.dispatchEvent(new dom.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+      button.dispatchEvent(new dom.window.PointerEvent("pointerup", { bubbles: true, pointerType: "mouse" }));
+      button.click();
+    });
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].id, "hero");
+    assert.ok(selected[0].path?.length);
+
+    const emptyButtonRow = button.closest<HTMLElement>('[data-element-id="button"]');
+    assert.ok(emptyButtonRow);
+    await React.act(async () => emptyButtonRow.click());
+    assert.deepEqual(selected.slice(1), [{ id: "hero" }]);
+
+    const sectionHandle = host.querySelector<HTMLButtonElement>(".pws-links .pws-edit-handle");
+    assert.ok(sectionHandle);
+    await React.act(async () => sectionHandle.click());
+    assert.deepEqual(selected.slice(2), [{ id: "explore" }]);
+  } finally { await React.act(async () => root.unmount()); host.remove(); }
+});
 
 test("sidebar expansion, nested actions and the section picker preserve selection and draft content", async () => {
   const ui = await mount();
@@ -387,12 +706,16 @@ test("builder previews styles and devices and saves a draft separately from publ
     assert.ok(ui.host.querySelector(".pb-device-mobile"));
     await ui.click("Save");
     assert.equal(ui.calls.length, 1); assert.equal(ui.calls[0].publish, false); assert.equal(ui.calls[0].design.theme, "soft");
-    assert.ok(ui.host.textContent?.includes("Theme saved."));
+    assert.equal(ui.button("Save").textContent?.trim(), "Saved");
+    assert.equal(ui.host.querySelector('.pb-toolbar-commands .sr-only[role="status"]')?.textContent, "Theme saved.");
     await ui.click("Publish");
     assert.equal(ui.calls.length, 1);
     await ui.click("Publish theme");
     assert.equal(ui.calls.length, 2); assert.equal(ui.calls[1].publish, true); assert.equal(ui.calls[1].revision, 1);
     assert.equal(ui.button("Publish").disabled, true);
+    assert.equal(ui.button("Publish").textContent?.trim(), "Published");
+    assert.equal(ui.host.querySelector('.pb-toolbar-commands .sr-only[role="status"]')?.textContent, "Theme published.");
+    assert.equal(ui.host.querySelector(".pb-feedback"), null);
   } finally { await ui.close(); }
 });
 
@@ -432,6 +755,7 @@ test("read-only workspace members can inspect the preview without editing or pub
   try {
     assert.equal(ui.button("Save").disabled, true);
     assert.equal(ui.button("Publish").disabled, true);
+    assert.equal(ui.host.querySelector('.pb-theme-title [title="Preview access. A workspace admin can edit and publish themes."]')?.textContent, "Read-only access");
     assert.equal(ui.host.querySelector("fieldset")?.disabled, true);
     for (const button of ui.host.querySelectorAll<HTMLButtonElement>('.pb-section-actions button')) assert.equal(button.disabled, true);
     await ui.click("Expand Welcome to Filazoo elements");
@@ -542,7 +866,11 @@ test("theme library separates the live theme, saved drafts and templates and per
   const adds: string[] = [];
   const publishes: string[] = [];
   const changes: string[] = [];
+  const notices: string[] = [];
+  const errors: { message: string; action?: { label: string; onClick: () => void } }[] = [];
   let failChange = false;
+  let addError = "";
+  let refreshes = 0;
   const { PortalThemeArtwork } = load("components/portal-theme-artwork.tsx", { "@/lib/portal-design": designTools, "@/lib/portal-design-defaults": designTools, "@/lib/portal-website-design": websiteTools, "@/lib/portal-website-blocks": blockTools });
   const dialogParts = { Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? React.createElement("div", null, children) : null,
     DialogContent: native("div"), DialogHeader: native("header"), DialogFooter: native("footer"), DialogTitle: native("h2"), DialogDescription: native("p") };
@@ -559,16 +887,24 @@ test("theme library separates the live theme, saved drafts and templates and per
     DropdownMenuTrigger: native("button"), DropdownMenuContent: native("div"), DropdownMenuItem: native("button"), DropdownMenuSeparator: native("hr"),
   };
   const { PortalThemeMenu } = load("components/portal-theme-menu.tsx", { "@/components/ui/dropdown-menu": menuParts });
+  const pageHeader = load("components/page-header.tsx", {});
+  const { PageHeader, PageHeaderProvider } = pageHeader;
   const { PortalThemeLibrary } = load("components/portal-theme-library.tsx", {
-    "@/components/website-performance-strip": websitePerformanceStrip,
-    "next/link": { default: native("a") }, "next/navigation": { useRouter: () => ({ refresh() {} }) }, "next/dynamic": { default: (loader: () => unknown) => loader.toString().includes("portal-website") ? PortalWebsite : loader.toString().includes("portal-library-dialog") ? PortalLibraryDialog : loader.toString().includes("portal-theme-menu") ? PortalThemeMenu : PortalThemePreview }, "@/components/ui/dialog": dialogParts,
+    "next/image": { default: native("img") },
+    "next/link": { default: native("a") }, "next/navigation": { useRouter: () => ({ refresh() { refreshes++; } }) }, "next/dynamic": { default: (loader: () => unknown) => loader.toString().includes("portal-website") ? PortalWebsite : loader.toString().includes("portal-library-dialog") ? PortalLibraryDialog : loader.toString().includes("portal-theme-menu") ? PortalThemeMenu : PortalThemePreview }, "@/components/ui/dialog": dialogParts,
+    sonner: { toast: { success: (message: string) => notices.push(message), error: (message: string, options?: { action?: { label: string; onClick: () => void } }) => errors.push({ message, action: options?.action }) } },
     "@/components/ui/dropdown-menu": { DropdownMenu: native("div"), DropdownMenuTrigger: native("button"), DropdownMenuContent: native("div"), DropdownMenuItem: native("button"), DropdownMenuSeparator: native("hr") },
+    "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
+    "@/components/page-header": pageHeader,
+    "@/components/website-performance-strip": websitePerformanceStrip,
     "@/components/portal-local-time": { PortalLocalTime },
+    "@/components/ui/grain-backdrop": { GrainBackdrop: () => null },
     "@/components/portal-theme-artwork": { PortalThemeArtwork }, "@/components/portal-experience": { PortalExperience },
     "@/components/portal-website": { PortalWebsite },
     "@/lib/portal-design": designTools, "@/lib/portal-themes": themeTools, "@/lib/portal-theme-model": themeTools, "@/lib/portal-domains": domainTools, "@/lib/portal-domain-status": { portalDomainLabels: domainTools.portalDomainLabels }, "@/lib/portal-preview": { portalPreviewData },
     "@/app/customer-portal/actions": {
       createPortalTheme: async ({ templateId }: { templateId: string }) => {
+        if (addError) return { error: addError };
         adds.push(templateId); const id = `saved-${templateId}`;
         const theme = { id, name: themeTools.portalTemplates.find(item => item.id === templateId)!.name, design: themeTools.createPortalTemplate(templateId), updatedAt: null };
         state = { ...state, revision: state.revision + 1, themes: [...themeTools.portalLibraryThemes(state), theme] };
@@ -576,7 +912,7 @@ test("theme library separates the live theme, saved drafts and templates and per
       },
       publishPortalTheme: async ({ themeId }: { themeId: string }) => {
         publishes.push(themeId); const theme = state.themes!.find(item => item.id === themeId)!;
-        state = { ...state, revision: state.revision + 1, published: theme.design, liveThemeId: themeId, publishedAt: "2026-11-16T10:00:00Z" };
+        state = { ...state, revision: state.revision + 1, published: theme.design, liveThemeId: themeId, publishedAt: "2026-11-16T10:00:00Z", updatedAt: "2026-11-17T10:00:00Z" };
         return { saved: state };
       },
       changePortalTheme: async ({ action, themeId, name }: { action: string; themeId: string; name?: string }) => {
@@ -589,43 +925,96 @@ test("theme library separates the live theme, saved drafts and templates and per
   });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
+  const publicPath = "/website/11111111-1111-4111-8111-111111111111";
+  const WebsiteIcon = native("svg");
+  const renderLibrary = (canWrite: boolean, publicWebsitePath?: string, performance?: WebsitePerformanceSummary | null) => React.act(async () => {
+    root.render(React.createElement(PageHeaderProvider, null,
+      React.createElement(PageHeader, { title: "Website", icon: WebsiteIcon }),
+      React.createElement(PortalThemeLibrary, { initial: state, canWrite, publicWebsitePath, performance, workspaceName: "Test brand" }),
+    ));
+  });
   try {
-    await React.act(async () => root.render(React.createElement(PortalThemeLibrary, { initial: state, canWrite: true, publicWebsitePath: "/website/11111111-1111-4111-8111-111111111111", workspaceName: "Test brand", performance: { lcp_ms: 1230, inp_ms: 54, cls: 0, sessions: 4 } })));
+    await renderLibrary(true, publicPath);
+    const header = host.querySelector(".workspace-page-header")!;
+    assert.equal(header.querySelector("h1")?.textContent, "Website");
+    assert.equal(host.querySelectorAll("h1").length, 1);
+    assert.ok(header.querySelector('[data-page-actions] a[href="/customer-portal/domains"]'));
     assert.ok(host.querySelector(".ptl-unpublished"));
     assert.equal(host.querySelector(".ptl-live-card"), null);
     assert.equal(host.querySelectorAll(".ptl-template-card").length, 0);
     assert.equal(host.querySelector(".portal-builder"), null);
-    const click = async (label: string) => { const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === label || item.getAttribute("aria-label") === label); assert.ok(button, label); await React.act(async () => button.click()); };
-    await click("Add theme");
+    const click = async (label: string, scope: ParentNode = host) => { const button = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === label || item.getAttribute("aria-label") === label); assert.ok(button, label); await React.act(async () => button.click()); };
+    assert.ok(host.querySelector('.ptl-builder-intro img[src="/ai-partners/website-builder.webp"]'));
+    assert.equal(host.querySelector(".ptl-builder-copy > span")?.textContent, "AI Developer");
+    assert.equal(host.querySelector("#ptl-builder-heading")?.textContent, "Hi, I’m Theo!");
+    const aiEditorLink = () => host.querySelector('.ptl-builder-intro a[href="/customer-portal/ai"]');
+    assert.equal(aiEditorLink()?.textContent, "Create with AI");
+    await click("Add theme", header);
     assert.equal(host.querySelectorAll(".ptl-template-card").length, 6);
     const studio = [...host.querySelectorAll(".ptl-template-card")].find(card => card.textContent?.includes("Studio"))!;
     await React.act(async () => studio.querySelector<HTMLButtonElement>(".ptl-template-actions button:last-child")!.click());
     assert.deepEqual(adds, ["studio"]);
-    assert.ok(host.querySelector('a[href="/customer-portal/themes/saved-studio"]'));
-    const row = [...host.querySelectorAll(".ptl-draft-card")].find(item => item.textContent?.includes("Studio"))!;
-    const publish = [...row.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Publish")!;
-    await React.act(async () => publish.click());
+    assert.equal(notices.at(-1), "Studio added as a draft.");
+    assert.equal(aiEditorLink()?.textContent, "Create with AI");
+    const row = [...host.querySelectorAll("ul.ptl-draft-list > li.ptl-draft-row")].find(item => item.querySelector("h3")?.textContent === "Studio")!;
+    assert.ok(row);
+    assert.equal(row.querySelector('a[href="/customer-portal/themes/saved-studio"]')?.textContent, "Edit theme");
+    assert.equal(row.querySelector(".ptl-draft-meta")?.textContent, "Ready to customize");
+    await click("Preview Studio", row);
+    assert.equal(host.querySelector(".ptl-preview-heading h2")?.textContent, "Studio");
+    await click("Close preview");
+    await click("Publish Studio", row);
     assert.deepEqual(publishes, []);
     await click("Publish theme");
     assert.deepEqual(publishes, ["saved-studio"]);
-    assert.ok(host.querySelector(".ptl-live-details p > span:first-child")?.textContent?.includes("Studio"));
-    assert.ok(host.querySelector(".ptl-live-site .portal-website"));
-    const publicPath = "/website/11111111-1111-4111-8111-111111111111";
-    assert.equal(host.querySelector('.ptl-header-actions a[target="_blank"]')?.getAttribute('href'), publicPath);
+    assert.equal(notices.at(-1), "Studio is now published.");
+    assert.equal(aiEditorLink()?.textContent, "Change with AI");
+    assert.equal(host.querySelector(".ptl-live-details h3")?.textContent, "Studio");
+    assert.equal(host.querySelector(".ptl-live-details time")?.getAttribute("datetime"), state.publishedAt);
+    assert.equal(host.querySelector('.ptl-live-actions a[href="/customer-portal/themes/saved-studio"]')?.textContent, "Edit theme");
+    const previews = [...host.querySelectorAll<HTMLElement>('.ptl-live-site[inert][aria-hidden="true"]')];
+    assert.deepEqual(previews.map(site => site.style.width), ["1120px", "390px"]);
+    assert.ok(previews.every(site => site.querySelector(".portal-website") && !site.querySelector("#website-content")));
+    const localizer = createUiLocalizer(translateUiText);
+    const stopLocalization = localizer.observe(document, "zh-CN");
+    try {
+      assert.equal(header.querySelector("h1")?.textContent, translateUiText("Website", "zh-CN"));
+      for (const site of previews) {
+        assert.equal(site.querySelector("nav button")?.textContent, "Home");
+        assert.equal(site.querySelector("nav")?.getAttribute("aria-label"), "Website pages");
+        assert.equal(site.querySelector(".pws-account span")?.textContent, "Customer account");
+      }
+      assert.equal(row.querySelector(".pta-website nav span")?.textContent, "Home");
+    } finally {
+      stopLocalization();
+      localizer.localize(document.body, "en");
+    }
+    assert.equal(header.querySelector('[data-page-actions] a[target="_blank"]')?.getAttribute('href'), publicPath);
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     let copied = "";
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { copied = value; } } });
-    try { await click("Copy public website link"); assert.equal(copied, new URL(publicPath, window.location.origin).href); }
+    try {
+      await click("Copy public website link", header);
+      assert.equal(copied, new URL(publicPath, window.location.origin).href);
+      assert.equal(notices.at(-1), "Website link copied.");
+    }
     finally { if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else Reflect.deleteProperty(navigator, "clipboard"); }
-    assert.ok(host.querySelector('.ptl-live-site[inert][aria-hidden="true"]'));
-    assert.equal(host.querySelectorAll('.ptl-performance-metric').length, 4);
-    assert.deepEqual([...host.querySelectorAll(".ptl-performance-metric dd")].map(metric => metric.textContent), ["1.23 s", "54 ms", "0", "4"]);
-    assert.equal(host.querySelector<HTMLButtonElement>('.ptl-update-theme')?.disabled, true);
-    await click("Preview published theme");
-    assert.ok(host.querySelector('.ptl-preview-frame .portal-website'));
+    const performanceValues = () => [...host.querySelectorAll(".ptl-performance-metric dd")].map(element => element.textContent);
+    await renderLibrary(true, publicPath, { lcp_ms: 1250, inp_ms: null, cls: 0, sessions: 1_026, trend: [] });
+    assert.deepEqual(performanceValues(), ["1.25 s", "—No data", "0", "1,026"]);
+    await renderLibrary(true, publicPath, { lcp_ms: null, inp_ms: 140.4, cls: null, sessions: 0, trend: [] });
+    assert.deepEqual(performanceValues(), ["—No data", "140 ms", "—No data", "0"]);
+    await renderLibrary(true, publicPath, null);
+    assert.deepEqual(performanceValues(), Array(4).fill("—Analytics unavailable"));
+    assert.equal(host.querySelector(".ptl-update-theme"), null);
+    await click("Desktop preview");
+    assert.ok(host.querySelector('.ptl-preview-frame[data-device="desktop"] .portal-website #website-content'));
+    await click("Close preview");
+    await click("Mobile preview");
+    assert.ok(host.querySelector('.ptl-preview-frame[data-device="mobile"] .portal-website'));
     await click("Close preview");
     assert.equal(host.querySelector(".ptl-unpublished"), null);
-    assert.equal(host.querySelectorAll(".ptl-draft-card").length, 1);
+    assert.equal(host.querySelectorAll(".ptl-draft-row").length, 1);
     await click("More actions for Studio");
     await click("Rename");
     await editField(host, ".ptl-name-field input", "Showcase");
@@ -637,10 +1026,13 @@ test("theme library separates the live theme, saved drafts and templates and per
     failChange = false;
     await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     assert.deepEqual(changes, ["rename"]);
-    assert.equal(host.querySelector(".ptl-live-details p > span:first-child")?.textContent, "Showcase");
-    state = { ...state, revision: state.revision + 1, themes: state.themes!.map(item => item.id === state.liveThemeId ? { ...item, design: { ...item.design, heading: "Unpublished" } } : item) };
-    await React.act(async () => root.render(React.createElement(PortalThemeLibrary, { initial: state, canWrite: true, publicWebsitePath: "/website/11111111-1111-4111-8111-111111111111", workspaceName: "Test brand" })));
-    assert.ok(host.textContent?.includes("Unpublished changes"));
+    assert.equal(notices.at(-1), "Theme renamed.");
+    assert.equal(host.textContent?.includes("Theme renamed."), false);
+    assert.equal(host.querySelector(".ptl-live-details h3")?.textContent, "Showcase");
+    const savedAt = "2026-11-18T10:00:00Z";
+    state = { ...state, revision: state.revision + 1, themes: state.themes!.map(item => item.id === state.liveThemeId ? { ...item, updatedAt: savedAt, design: { ...item.design, heading: "Unpublished" } } : item) };
+    await renderLibrary(true, publicPath);
+    assert.equal(host.querySelector(".ptl-live-details time")?.getAttribute("datetime"), savedAt);
     assert.equal(host.querySelector<HTMLButtonElement>('.ptl-update-theme')?.disabled, false);
     await click("Update");
     assert.deepEqual(publishes, ["saved-studio"]);
@@ -651,18 +1043,26 @@ test("theme library separates the live theme, saved drafts and templates and per
     assert.deepEqual(changes, ["rename"]);
     await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     assert.deepEqual(changes, ["rename", "restore"]);
-    assert.equal(host.textContent?.includes("Unpublished changes"), false);
+    assert.equal(host.querySelector(".ptl-update-theme"), null);
     await click("More actions for My website");
     await click("Remove draft");
     assert.deepEqual(changes, ["rename", "restore"]);
     await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     assert.deepEqual(changes, ["rename", "restore", "remove"]);
-    assert.equal(host.querySelectorAll(".ptl-draft-card").length, 0);
+    assert.equal(host.querySelectorAll(".ptl-draft-row").length, 0);
     assert.ok(host.querySelector(".ptl-empty-drafts"));
+    addError = "Someone else updated this theme library. Reload before adding a theme.";
+    await click("Duplicate live theme");
+    assert.equal(errors.at(-1)?.message, addError);
+    const refreshAction = errors.at(-1)?.action;
+    assert.equal(refreshAction?.label, "Refresh library");
+    await React.act(async () => refreshAction?.onClick());
+    assert.equal(refreshes, 1);
+    addError = "";
     await click("Browse templates");
     await React.act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Preview Bloom template"]')!.click());
     assert.ok(host.querySelector(".ptl-preview-frame .portal-website"));
-    await click("Mobile preview");
+    await click("Mobile preview", host.querySelector(".ptl-preview-dialog")!);
     assert.equal(host.querySelector(".ptl-preview-frame")?.getAttribute("data-device"), "mobile");
     assert.equal(host.querySelector(".ptl-preview-frame .cpa-sidebar"), null);
     await React.act(async () => host.querySelector<HTMLButtonElement>(".ptl-preview-frame .pws-account")!.click());
@@ -673,12 +1073,103 @@ test("theme library separates the live theme, saved drafts and templates and per
     assert.equal(host.querySelector(".ptl-preview-frame .cpa-metrics"), null);
     await click("Close preview");
     assert.equal(host.querySelectorAll(".ptl-template-card").length, 6);
-    await React.act(async () => root.render(React.createElement(PortalThemeLibrary, { initial: state, canWrite: false, workspaceName: "Test brand" })));
+    await renderLibrary(false);
+    assert.equal(aiEditorLink(), null);
     assert.equal([...host.querySelectorAll<HTMLButtonElement>("button")].some(button => button.textContent?.trim() === "Publish" || button.textContent?.trim() === "Add theme" || button.textContent?.trim() === "Rename"), false);
     assert.ok(host.textContent?.includes("preview access"));
   } finally { await React.act(async () => root.unmount()); host.remove(); }
 });
 
+
+test("website sessions refresh when the dashboard tab regains focus", async () => {
+  const { WebsitePerformanceStrip } = websitePerformanceStrip;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const workspaceId = "11111111-1111-4111-8111-111111111111";
+  const initial = { lcp_ms: null, inp_ms: null, cls: null, sessions: 0, trend: [] };
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  const browserFetch = Object.getOwnPropertyDescriptor(window, "fetch");
+  const requests: string[] = [];
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  Object.defineProperty(window, "fetch", { configurable: true, value: async (url: string) => {
+    requests.push(url);
+    return Response.json({ ...initial, sessions: 1 });
+  } });
+  try {
+    await React.act(async () => root.render(React.createElement(WebsitePerformanceStrip, { workspaceId, initial, published: true })));
+    const sessions = () => host.querySelector(".ptl-performance-metric:last-child dd")?.textContent;
+    assert.equal(sessions(), "0");
+    await React.act(async () => window.dispatchEvent(new Event("focus")));
+    assert.deepEqual(requests, [`/api/customer-portal/website-performance?workspace=${workspaceId}&days=30`]);
+    assert.equal(sessions(), "1");
+  } finally {
+    await React.act(async () => root.unmount());
+    host.remove();
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else Reflect.deleteProperty(document, "visibilityState");
+    if (browserFetch) Object.defineProperty(window, "fetch", browserFetch);
+    else Reflect.deleteProperty(window, "fetch");
+  }
+});
+
+test("changing the website analytics period refreshes the metrics and mini charts without stale results", async () => {
+  const { WebsitePerformanceStrip } = websitePerformanceStrip;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const workspaceId = "11111111-1111-4111-8111-111111111111";
+  const firstDay = { lcp_ms: 1000, inp_ms: 120, cls: 0, sessions: 0 };
+  const secondDay = { lcp_ms: 1500, inp_ms: 160, cls: 0, sessions: 3 };
+  const initial = { ...secondDay, trend: [firstDay, secondDay] };
+  const browserFetch = Object.getOwnPropertyDescriptor(window, "fetch");
+  const requests: Array<{ url: string; signal?: AbortSignal | null; resolve: (value: Response) => void }> = [];
+  Object.defineProperty(window, "fetch", { configurable: true, value: (url: string, init?: RequestInit) => new Promise<Response>(resolve => {
+    requests.push({ url, signal: init?.signal, resolve });
+  }) });
+  const periodTrigger = () => host.querySelector<HTMLButtonElement>('[aria-label="Website analytics period"]')!;
+  const periodLabel = () => periodTrigger().querySelector('[data-slot="select-value"]')?.textContent;
+  const values = () => [...host.querySelectorAll(".ptl-performance-metric dd")].map(element => element.textContent);
+  const trends = () => [...host.querySelectorAll("svg.ptl-performance-sparkline")].map(element => element.getAttribute("aria-label"));
+  const selectPeriod = async (label: string) => {
+    await React.act(async () => periodTrigger().click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(element => element.textContent?.trim() === label);
+    assert.ok(option, `Missing website analytics period option ${label}`);
+    await React.act(async () => option.click());
+    assert.equal(periodLabel(), label);
+  };
+  try {
+    await React.act(async () => root.render(React.createElement(WebsitePerformanceStrip, { workspaceId, initial, published: true })));
+    assert.equal(periodLabel(), "30 days");
+    assert.deepEqual(values(), ["1.5 s", "160 ms", "0", "3"]);
+    assert.deepEqual(trends(), ["Daily trend for LCP P75", "Daily trend for INP P75", "Daily trend for Cumulative Layout Shift", "Daily trend for Sessions"]);
+    assert.deepEqual(requests, []);
+
+    await selectPeriod("7 days");
+    assert.match(host.textContent ?? "", /Loading analytics…/);
+    assert.deepEqual(trends(), []);
+    await selectPeriod("14 days");
+    assert.deepEqual(requests.map(request => request.url), [
+      `/api/customer-portal/website-performance?workspace=${workspaceId}&days=7`,
+      `/api/customer-portal/website-performance?workspace=${workspaceId}&days=14`,
+    ]);
+    assert.ok(requests[0].signal?.aborted);
+    const emptyDay = { lcp_ms: null, inp_ms: null, cls: 0, sessions: 0 };
+    await React.act(async () => requests[1].resolve(Response.json({ ...emptyDay, trend: [emptyDay, emptyDay] })));
+    assert.deepEqual(values(), ["—No data", "—No data", "0", "0"]);
+    assert.deepEqual(trends(), ["Daily trend for Cumulative Layout Shift", "Daily trend for Sessions"]);
+    await React.act(async () => requests[0].resolve(Response.json({ ...initial, sessions: 12 })));
+    assert.equal(values().at(-1), "0");
+
+    await selectPeriod("30 days");
+    assert.equal(requests.at(-1)?.url, `/api/customer-portal/website-performance?workspace=${workspaceId}&days=30`);
+    await React.act(async () => requests[2].resolve(Response.json({ ...initial, sessions: 6 })));
+    assert.equal(values().at(-1), "6");
+  } finally {
+    await React.act(async () => root.unmount());
+    host.remove();
+    if (browserFetch) Object.defineProperty(window, "fetch", browserFetch);
+    else Reflect.deleteProperty(window, "fetch");
+  }
+});
 
 test("public website navigation, nested buttons and inline links stay under the workspace address", async () => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -858,52 +1349,70 @@ test("slideshow autoplay advances in preview and stops during element editing an
   } finally { await ui.close(); window.setInterval = originalSet; window.clearInterval = originalClear; }
 });
 
+test("a container limit is reported in the element settings that triggered it", async () => {
+  const design = designTools.defaultPortalDesign();
+  const website = websiteTools.portalWebsiteDesign(design);
+  const container = blockTools.createWebsiteBlock("group", "full-group");
+  container.children = Array.from({ length: 24 }, (_, index) => blockTools.createWebsiteBlock("text", `text-${index}`));
+  website.pages[0].sections[0].blocks = [container];
+  const ui = await mount(true, { draft: { ...design, website } });
+  try {
+    await clickElement(ui.host, "hero", container.id);
+    await ui.click("Add nested element");
+    assert.equal(ui.host.querySelector('.pb-inspector-mode [role="alert"]')?.textContent, "A container supports up to 24 elements. Add another group for more content.");
+    assert.equal(ui.host.querySelectorAll('.portal-builder [role="alert"]').length, 1);
+    await ui.click("Back to section");
+    assert.equal(ui.host.querySelector('.portal-builder [role="alert"]'), null);
+  } finally { await ui.close(); }
+});
+
 test("invalid input blocks saving and failed saves preserve editable drafts for retry", async () => {
   const options = { saveError: "Connection interrupted. Try again." };
   const ui = await mount(true, options);
   try {
     await ui.click("Theme settings");
-    await editField(ui.host, '[aria-label="Brand color hex code"]', "#nope");
-    await ui.click("Save"); assert.equal(ui.calls.length, 0); assert.ok(ui.host.querySelector('[role="alert"]'));
-    await editField(ui.host, '[aria-label="Brand color hex code"]', "#123456");
+    const themeName = ui.host.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!;
+    const originalName = themeName.value;
+    await editField(ui.host, themeName, " ");
+    await ui.click("Save");
+    assert.equal(ui.calls.length, 0);
+    const nameError = ui.host.querySelector('.pb-editor [role="alert"]');
+    assert.equal(nameError?.textContent, "Give this theme a name.");
+    assert.equal(themeName.getAttribute("aria-invalid"), "true");
+    assert.equal(themeName.getAttribute("aria-describedby"), nameError?.id);
+    await editField(ui.host, themeName, originalName);
+    const brandColor = ui.host.querySelector<HTMLInputElement>('input[aria-label="Brand color hex code"]')!;
+    await editField(ui.host, brandColor, "#nope");
+    await ui.click("Save");
+    assert.equal(ui.calls.length, 0);
+    const colorError = ui.host.querySelector('.pb-editor [role="alert"]');
+    assert.ok(colorError?.textContent);
+    assert.equal(brandColor.getAttribute("aria-invalid"), "true");
+    assert.equal(brandColor.getAttribute("aria-describedby"), colorError.id);
+    await editField(ui.host, brandColor, "#123456");
+    assert.equal(ui.host.querySelector('.pb-editor [role="alert"]'), null);
     await ui.click("Save"); assert.equal(ui.calls.length, 1);
-    assert.equal(ui.host.querySelector('[role="alert"]')?.textContent, options.saveError);
+    const saveError = ui.host.querySelector('.pb-toolbar-commands [role="alert"]');
+    assert.equal(saveError?.textContent, options.saveError);
+    assert.equal(ui.button("Save").getAttribute("aria-describedby"), saveError?.id);
+    assert.equal(ui.host.querySelectorAll('[role="alert"]').length, 1);
     assert.equal(ui.button("Save").disabled, false);
     options.saveError = ""; await ui.click("Save"); assert.equal(ui.calls.length, 2);
     assert.equal(ui.calls[1].revision, 0);
     assert.equal(ui.calls[1].design.accent, "#123456");
+    assert.equal(ui.host.querySelector('[role="alert"]'), null);
     assert.equal(ui.button("Save").disabled, true);
     assert.equal(ui.button("Discard edits").disabled, true);
-  } finally { await ui.close(); }
-});
 
-test("website sessions refresh when the dashboard tab regains focus", async () => {
-  const { WebsitePerformanceStrip } = websitePerformanceStrip;
-  const host = document.createElement("div"); document.body.append(host);
-  const root = createRoot(host);
-  const workspaceId = "11111111-1111-4111-8111-111111111111";
-  const initial = { lcp_ms: null, inp_ms: null, cls: null, sessions: 0 };
-  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
-  const browserFetch = Object.getOwnPropertyDescriptor(window, "fetch");
-  const requests: string[] = [];
-  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-  Object.defineProperty(window, "fetch", { configurable: true, value: async (url: string) => {
-    requests.push(url);
-    return Response.json({ ...initial, sessions: 1 });
-  } });
-  try {
-    await React.act(async () => root.render(React.createElement(WebsitePerformanceStrip, { workspaceId, initial, published: true })));
-    const sessions = () => host.querySelector(".ptl-performance-metric:last-child dd")?.textContent;
-    assert.equal(sessions(), "0");
-    await React.act(async () => window.dispatchEvent(new Event("focus")));
-    assert.deepEqual(requests, [`/api/customer-portal/website-performance?workspace=${workspaceId}`]);
-    assert.equal(sessions(), "1");
-  } finally {
-    await React.act(async () => root.unmount());
-    host.remove();
-    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
-    else Reflect.deleteProperty(document, "visibilityState");
-    if (browserFetch) Object.defineProperty(window, "fetch", browserFetch);
-    else Reflect.deleteProperty(window, "fetch");
-  }
+    options.saveError = "Publishing was interrupted. Try again.";
+    await ui.click("Publish");
+    await ui.click("Publish theme");
+    assert.equal(ui.calls.length, 3);
+    assert.equal(ui.calls[2].publish, true);
+    assert.equal(ui.host.querySelector('[role="dialog"] [role="alert"]')?.textContent, options.saveError);
+    assert.equal(ui.host.querySelectorAll('[role="alert"]').length, 1);
+    await ui.click("Keep editing");
+    assert.equal(ui.host.querySelector('[role="alert"]'), null);
+    assert.equal(ui.button("Publish").disabled, false);
+  } finally { await ui.close(); }
 });

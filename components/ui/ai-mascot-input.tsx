@@ -3,9 +3,7 @@ import { NotificationToast } from "@/components/ui/notification-toast";
 
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { ArrowUp, Mic, Square } from "lucide-react";
-import { AgentMascot } from "@/components/agent-mascot";
 import { AiImageFeedback, AiImagePreviews, type AiImageAttachments } from "@/components/ui/ai-image-attachments";
 import "./ai-composer.css";
 import { startVoiceInput, type VoiceRecognition } from "@/lib/ai/voice-input";
@@ -32,16 +30,10 @@ type AiMascotInputProps = {
   children?: ReactNode;
 };
 
-const popupMascotSize = 96;
-
 export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef, attachments, busy, canSend, canStop, active, language, label, placeholder, maxLength = 6000, sendLabel, beforeInput, optionalActions, children }: AiMascotInputProps) {
-  const reduceMotion = useReducedMotion();
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const recognition = useRef<ReturnType<typeof startVoiceInput> | null>(null);
-  const engaged = Boolean(value.length || (attachments.images.length + (attachments.files?.length ?? 0)) || busy || listening);
-  const mascotTransition = reduceMotion ? { duration: 0 } : { type: "spring" as const, stiffness: 230, damping: 26, mass: 1 };
-  const mascot = <AgentMascot style={{ width: popupMascotSize, height: popupMascotSize }} liveSize={active ? popupMascotSize : undefined} standalone />;
 
   useEffect(() => {
     return () => {
@@ -77,15 +69,7 @@ export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef,
     onSend();
   }
 
-  return <LayoutGroup id={id}><div className="relative min-w-0">
-    <AnimatePresence initial={false}>
-      {!engaged ? <motion.div key="welcome" initial={{ opacity: 0, height: 0, marginBottom: 0 }} animate={{ opacity: 1, height: "auto", marginBottom: 16 }} exit={{ opacity: 0, height: 0, marginBottom: 0 }} transition={{ duration: reduceMotion ? 0 : 0.3 }} className="flex items-center gap-3">
-        <motion.div layoutId="agent-composer-mascot" transition={mascotTransition} className="relative z-20 shrink-0">{mascot}</motion.div>
-      </motion.div> : null}
-    </AnimatePresence>
-    <motion.div initial={false} animate={{ paddingTop: engaged ? popupMascotSize - 12 : 0 }} transition={mascotTransition} className="relative">
-      {engaged ? <motion.div layoutId="agent-composer-mascot" transition={mascotTransition} className="pointer-events-none absolute top-0 right-4 z-20">{mascot}</motion.div> : null}
-    <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="ai-composer relative rounded-3xl border border-border/90 bg-card p-4 shadow-[0_12px_35px_rgba(0,0,0,.06)] transition-shadow focus-within:border-ring/60 focus-within:shadow-[0_16px_40px_rgba(0,0,0,.09)] motion-reduce:transition-none">
+  return <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="ai-composer relative min-w-0 rounded-3xl border border-border/90 bg-card p-4 shadow-[0_12px_35px_rgba(0,0,0,.06)] transition-shadow focus-within:border-ring/60 focus-within:shadow-[0_16px_40px_rgba(0,0,0,.09)] motion-reduce:transition-none">
       <label htmlFor={id} className="sr-only">{label}</label>
       <AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={busy || attachments.processing} />
       <AiImageFeedback attachments={attachments} />
@@ -105,7 +89,5 @@ export function AiMascotInput({ id, value, onChange, onSend, onCancel, inputRef,
       </div>
       {listening && active && !busy ? <p role="status" className="mt-2 text-xs text-muted-foreground">Listening…</p> : null}
       {voiceError ? <NotificationToast>{voiceError}</NotificationToast> : null}
-    </form>
-    </motion.div>
-  </div></LayoutGroup>;
+    </form>;
 }

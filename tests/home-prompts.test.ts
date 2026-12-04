@@ -70,16 +70,17 @@ test("response guidance covers payment, quotation, inventory and drafting edge c
 
 const promptClick = { currentTarget: { getBoundingClientRect: () => ({ left: 130, top: 130, width: 180, height: 48 }) } };
 
-function composerFixture({ reducedMotion = true }: { reducedMotion?: boolean } = {}) {
+function composerFixture({ reducedMotion = true, context = null }: { reducedMotion?: boolean; context?: { mode: "chat" | "agent"; partnerState: string; partnerMotionEnabled: boolean; register: () => void } | null } = {}) {
   const slots: unknown[] = [];
   let cursor = 0;
   const launches: unknown[] = [];
   const reports: unknown[] = [];
   const ReportText = () => null;
   const HomeOwnerReport = () => null;
+  const AiPartner = () => null;
   let answer: HomeOwnerAnswer | null = null;
   const react = {
-    useContext: () => null,
+    useContext: () => context,
     useEffect() {},
     useId: () => "answer-heading",
     useRef: () => ({ current: null }),
@@ -93,7 +94,7 @@ function composerFixture({ reducedMotion = true }: { reducedMotion?: boolean } =
   const dependencies: Record<string, unknown> = {
     react, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": ui,
     "next/image": { default: "img" }, "next/link": { default: "a" }, "next/dynamic": { default: () => ReportText },
-    "@/components/ai-icon": ui, "@/components/agent-icon": ui, "@/components/agent-mascot": ui,
+    "@/components/ai-partner": { AiPartner },
     "@/components/home-prompt-icon": ui,
     "@/components/home-ai-composer-context": { HomeAiComposerContext: {} },
     "@/components/home-owner-report": { HomeOwnerReport },
@@ -116,7 +117,7 @@ function composerFixture({ reducedMotion = true }: { reducedMotion?: boolean } =
     require: (name: string) => { if (!(name in dependencies)) throw new Error(name); return dependencies[name]; },
   });
   return {
-    launches, reports, ReportText, HomeOwnerReport, exports,
+    launches, reports, AiPartner, ReportText, HomeOwnerReport, exports,
     complete(output: string, report?: OwnerHomeReport) { if (answer) answer = { prompt: answer.prompt, status: "ready", output, report }; },
     progress(label: string) { if (answer?.status === "loading") answer = { ...answer, progress: label }; },
     render(isWorkspaceOwner = false, isBdManager = false) {
@@ -142,6 +143,7 @@ test("Home shortcuts match the role and submit once in the selected mode", () =>
       assert.equal(input.props?.quickPrompts, prompts);
       (input.props!.onModeChange as (mode: string) => void)(mode);
       tree = fixture.render(isWorkspaceOwner, isBdManager);
+      assert.equal(tree.find(element => element.type === fixture.AiPartner)?.props?.role, mode);
       const buttons = tree.filter(element => element.type === "button" && element.props?.className === "home-ai-prompt-chip");
       assert.equal(buttons.length, 8);
       for (let index = 0; index < buttons.length; index++) {
@@ -165,6 +167,37 @@ test("Home shortcuts match the role and submit once in the selected mode", () =>
   }
 });
 
+test("the dashboard portrait follows the registered composer's mode and state", () => {
+  const fixture = composerFixture({ context: { mode: "agent", partnerState: "working", partnerMotionEnabled: true, register() {} } });
+  const tree = fixture.render();
+  const portrait = tree.find(element => element.type === fixture.AiPartner);
+  assert.equal(portrait?.props?.role, "agent");
+  assert.equal(portrait?.props?.state, "working");
+  assert.equal(portrait?.props?.animate, false);
+  assert.equal(tree.find(element => element.type === fixture.exports.HomeAiInput), undefined);
+});
+
+test("Home opts in to Chat motion only on its currently visible report or prompt hub", () => {
+  const context = { mode: "chat" as const, partnerState: "listening", partnerMotionEnabled: true, register() {} };
+  const fixture = composerFixture({ context });
+  const render = () => fixture.render(true);
+  const portraits = (tree: Element[]) => tree.filter(element => element.type === fixture.AiPartner);
+  const tree = render();
+  assert.equal(portraits(tree)[0].props?.state, "listening");
+  assert.equal(portraits(tree)[0].props?.animate, true);
+
+  const prompt = tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)!;
+  (prompt.props!.onClick as (event: typeof promptClick) => void)(promptClick);
+  fixture.progress("Looking up saved records");
+  const [hub, report] = portraits(render());
+  assert.equal(hub.props?.animate, false);
+  assert.equal(report.props?.state, "searching");
+  assert.equal(report.props?.animate, true);
+
+  context.partnerMotionEnabled = false;
+  assert.ok(portraits(render()).every(portrait => portrait.props?.animate === false));
+});
+
 test("inline answers replace only the prompt network and can be stopped, retried, and dismissed", () => {
   const fixture = composerFixture();
   let tree = fixture.render(true);
@@ -179,6 +212,7 @@ test("inline answers replace only the prompt network and can be stopped, retried
   click(label);
   assert.ok(tree.some(element => element.type === "h3" && elements(element.props?.children).some(child => child.props?.children === label)));
   assert.ok(tree.some(element => element.props?.role === "status" && (element.props?.children as unknown[])?.includes("Connecting to assistant…")));
+  assert.ok(tree.some(element => element.type === fixture.AiPartner && element.props?.role === "chat" && element.props?.state === "thinking"));
   assert.equal(tree.find(element => element.props?.className === "home-owner-transition")?.props?.["data-entering"], undefined);
   assert.ok(tree.some(element => element.props?.className === "home-dashboard-sales" && element.props?.children === "Sales overview"));
   const composer = tree.find(element => element.type === fixture.exports.HomeAiInput);
@@ -203,10 +237,12 @@ test("inline answers replace only the prompt network and can be stopped, retried
   assert.equal(tree.find(element => element.type === fixture.HomeOwnerReport)?.props?.report, report);
   assert.ok(!tree.some(element => element.type === fixture.ReportText), "structured reports replace the Markdown fallback");
   const heading = tree.find(element => element.props?.className === "home-owner-answer-heading");
-  const [back, title] = heading?.props?.children as Element[];
+  const [back, portrait, title] = heading?.props?.children as Element[];
   assert.equal(back.type, "button");
   assert.equal(back.props?.["aria-label"], "Back to prompts");
   assert.equal((back.props?.children as Element).props?.["aria-hidden"], "true");
+  assert.equal(portrait.type, fixture.AiPartner);
+  assert.equal(portrait.props?.state, "complete");
   assert.equal(title.type, "h3");
 
   click("Back to prompts");
@@ -236,6 +272,7 @@ test("owner prompt travels from its measured position before even a fast answer 
   fixture.progress("Looking up saved records");
   tree = fixture.render(true);
   assert.ok((value("home-owner-transition-thinking")?.children as unknown[])?.includes("Looking up saved records"));
+  assert.ok(tree.some(element => element.type === fixture.AiPartner && element.props?.state === "searching"));
   fixture.complete("A fast result");
   tree = fixture.render(true);
   assert.equal(panel(), undefined, "a fast response waits for the chip to reach the center");

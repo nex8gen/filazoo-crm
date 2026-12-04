@@ -38,12 +38,14 @@ function setup({
   funded = true,
   providerStatus = 200,
   pricing = { image: "0.04" },
+  expectedAspectRatio = "1:1",
 }: {
   signedIn?: boolean;
   allowed?: boolean;
   funded?: boolean;
   providerStatus?: number;
   pricing?: Record<string, unknown>;
+  expectedAspectRatio?: "1:1" | "16:9";
 } = {}) {
   const viewer = { id: "trusted-member", workspaceId: "trusted-workspace" };
   let scoped = false;
@@ -83,7 +85,7 @@ function setup({
       const body = JSON.parse(String(init?.body));
       assert.equal(body.prompt, "Product photo");
       assert.equal(body.n, 1);
-      assert.equal(body.aspectRatio, "1:1");
+      assert.equal(body.aspectRatio, expectedAspectRatio);
       assert.equal(body.files, undefined);
       return providerStatus === 200
         ? Response.json({ images: [png] })
@@ -124,7 +126,17 @@ function setup({
     }));
   }
 
-  return { post, calls };
+  async function postLandscape(widthHeight: string) {
+    scoped = true;
+    try {
+      return await budgetServer.budgetedAiImageFetch(viewer.id, undefined, "16:9")("https://ai-gateway.vercel.sh/v4/ai/image-model", {
+        method: "POST", headers: { "ai-model-id": model },
+        body: JSON.stringify({ prompt: "Product photo", n: 1, aspectRatio: widthHeight }),
+      });
+    } finally { scoped = false; }
+  }
+
+  return { post, postLandscape, calls };
 }
 
 test("image generation sends a single prompt to Gateway and charges published image credits", async () => {
@@ -134,6 +146,14 @@ test("image generation sends a single prompt to Gateway and charges published im
   assert.equal(result.headers.get("content-type"), "image/png");
   assert.equal(result.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(Buffer.from(await result.arrayBuffer()), Buffer.from(png, "base64"));
+  assert.deepEqual(app.calls, ["catalog", "reserve", "provider", "settle:40000"]);
+});
+
+test("wide website images use the same fixed-price reservation for a single approved aspect ratio", async () => {
+  const app = setup({ expectedAspectRatio: "16:9" });
+  await assert.rejects(app.postLandscape("21:9"), /cannot be priced safely/);
+  assert.deepEqual(app.calls, []);
+  assert.equal((await app.postLandscape("16:9")).status, 200);
   assert.deepEqual(app.calls, ["catalog", "reserve", "provider", "settle:40000"]);
 });
 

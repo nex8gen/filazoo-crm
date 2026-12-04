@@ -80,6 +80,43 @@ test("a new workspace uses its own brand in the default theme and in added templ
   assert.equal(added.saved.themes!.find(item => item.id === "current")?.design.brandName, "Another business");
 });
 
+test("the AI editor starts and resumes a separate draft when unpublished and edits the live theme after publication", async () => {
+  const { api } = dataModule();
+  const first = await api.addPortalTheme(0, "admin", { templateId: "bloom" }, "Another business");
+  const manual = first.saved.themes!.find(theme => theme.id === first.themeId)!;
+  const ai = themeTools.websiteAiTheme(first.saved, "Another business")!;
+  assert.equal(ai.id, themeTools.websiteAiThemeId);
+  assert.equal(ai.design.brandName, "Another business");
+  assert.equal(ai.design.website, undefined);
+  const generated = { ...ai.design, website: portalWebsiteDesign(ai.design) };
+  const saved = await api.savePortalDesign(generated, first.saved.revision, false, "admin", ai.id);
+  assert.deepEqual(saved.themes!.find(theme => theme.id === manual.id), manual);
+  assert.equal(saved.published, null);
+  assert.deepEqual(themeTools.websiteAiTheme(saved)?.design, generated);
+
+  const live = await api.savePortalDesign(manual.design, saved.revision, true, "admin", manual.id);
+  assert.equal(themeTools.websiteAiTheme(live)?.id, manual.id);
+  await assert.rejects(api.savePortalDesign(generated, saved.revision, false, "admin", ai.id), /Someone else updated/);
+});
+
+test("the first AI draft replaces only the virtual starter theme and needs an available library slot", async () => {
+  const empty = dataModule().api;
+  const initial = await empty.getPortalDesign("Another business");
+  const ai = themeTools.websiteAiTheme(initial, "Another business")!;
+  const generated = { ...ai.design, website: portalWebsiteDesign(ai.design) };
+  const live = await empty.savePortalDesign(generated, initial.revision, true, "admin", ai.id);
+  assert.deepEqual(live.themes?.map(theme => theme.id), [ai.id]);
+  assert.equal(live.liveThemeId, ai.id);
+
+  const full = dataModule().api;
+  let revision = 0;
+  for (let i = 0; i < 19; i++) {
+    const result = await full.addPortalTheme(revision, "admin", { templateId: "studio" });
+    revision = result.saved.revision;
+  }
+  await assert.rejects(full.savePortalDesign(generated, revision, false, "admin", ai.id), /up to 20 themes/);
+});
+
 test("customer pages retain order, remove hidden destinations and generate scoped route URLs", () => {
   const design = designTools.defaultPortalDesign();
   design.sections.find(s => s.type === "invoice")!.enabled = false;

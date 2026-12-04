@@ -16,10 +16,12 @@ const PortalExperience = dynamic(() => import("@/components/portal-experience").
   loading: () => <div role="status" className="min-h-80 p-6 text-sm text-muted-foreground">Loading customer account…</div>,
 });
 
+export type PortalPreviewDevice = "desktop" | "mobile";
+
 /** Uses the actual website/account renderers; preview mode never creates a customer session. */
-export function PortalThemePreview({ name, design, onClose, children }: { name: string; design: PortalDesign; onClose: () => void; children?: ReactNode }) {
+export function PortalThemePreview({ name, design, initialDevice = "desktop", onClose, children }: { name: string; design: PortalDesign; initialDevice?: PortalPreviewDevice; onClose: () => void; children?: ReactNode }) {
   const [page, setPage] = useState("website/home");
-  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  const [device, setDevice] = useState(initialDevice);
   const website = portalWebsiteDesign(design);
   const options = [
     ...website.pages.filter(item => item.enabled).map(item => ({ value: `website/${item.id === "home" ? "home" : `pages/${item.id}`}`, label: item.title, group: "Website" })),

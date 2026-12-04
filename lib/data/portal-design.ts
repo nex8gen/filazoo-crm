@@ -2,7 +2,7 @@ import "server-only";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { defaultPortalDesign, portalDesignSchema, type PortalDesign, type PortalDesignView } from "../portal-design";
 import { requireProductionWebsiteSupport } from "../website-publication";
-import { createPortalTemplate, portalLibraryThemes, portalThemeListSchema, portalThemeNameSchema, livePortalThemeId, portalTemplates } from "../portal-themes";
+import { createPortalTemplate, portalLibraryThemes, portalThemeListSchema, portalThemeNameSchema, livePortalThemeId, portalTemplates, websiteAiTheme, websiteAiThemeId } from "../portal-themes";
 
 const fields = "draft,published,revision,updated_at,published_at,themes,live_theme_id";
 type SavedRow = { draft: unknown; published: unknown; revision: number; updated_at: string; published_at: string | null; themes: unknown; live_theme_id: string | null };
@@ -44,13 +44,18 @@ export async function savePortalDesign(design: PortalDesign, revision: number, p
   if (view.revision !== revision) throw new Error("Someone else updated this theme library. Reload before saving again.");
   const themes = portalLibraryThemes(view);
   const selected = themes.find(theme => theme.id === themeId);
-  if (!selected) throw new Error("This theme is no longer in your library.");
+  const liveId = livePortalThemeId(view);
+  const newAiTheme = !selected && themeId === websiteAiThemeId && !liveId ? websiteAiTheme(view) : undefined;
+  if (!selected && !newAiTheme) throw new Error("This theme is no longer in your library.");
+  if (newAiTheme && themes.length >= 20) throw new Error("Your library supports up to 20 themes.");
   const parsed = portalDesignSchema.parse(design);
   if (publish) await requireProductionWebsiteSupport(parsed);
-  const name = portalThemeNameSchema.parse(themeName ?? selected.name);
   const now = new Date().toISOString();
-  const saved = await persistPortal({ ...view, draft: parsed, themes: themes.map(theme => theme.id === themeId ? { ...theme, name, design: parsed, updatedAt: now } : theme),
-    published: publish ? parsed : view.published, publishedAt: publish ? now : view.publishedAt, liveThemeId: publish ? themeId : livePortalThemeId(view) }, revision, userId);
+  const updatedTheme = { id: themeId, name: portalThemeNameSchema.parse(themeName ?? selected?.name ?? newAiTheme?.name), design: parsed, updatedAt: now };
+  const existing = newAiTheme && view.revision === 0 ? [] : themes;
+  const nextThemes = newAiTheme ? [...existing, updatedTheme] : existing.map(theme => theme.id === themeId ? updatedTheme : theme);
+  const saved = await persistPortal({ ...view, draft: parsed, themes: nextThemes,
+    published: publish ? parsed : view.published, publishedAt: publish ? now : view.publishedAt, liveThemeId: publish ? themeId : liveId }, revision, userId);
   return { ...saved, draft: parsed };
 }
 export async function addPortalTheme(revision: number, userId: string, input: { templateId?: string; sourceId?: string }, brandName?: string) {

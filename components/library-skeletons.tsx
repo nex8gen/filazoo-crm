@@ -1,3 +1,4 @@
+import { PageActions } from "@/components/page-header";
 import { LoadingRegion } from "@/components/page-skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -26,10 +27,42 @@ export function CampaignsSkeleton() {
 }
 
 export function PortalLibrarySkeleton() {
-  return <LoadingRegion label="Loading website themes" className="portal-theme-library">
-    <div className="flex items-center justify-between gap-3 rounded-xl border p-4"><div className="min-w-0 space-y-2"><Skeleton className="h-4 w-32" /><Skeleton className="h-3 w-64 max-w-full" /></div><Skeleton className="h-8 w-28" /></div>
-    <div className="ptl-live-section"><div className="ptl-performance"><div className="ptl-performance-period"><Skeleton className="h-4 w-20" /></div><dl>{[0, 1, 2, 3].map(index => <div key={index} className="ptl-performance-metric"><dt><Skeleton className="h-3 w-20 max-w-full" /></dt><dd><Skeleton className="h-4 w-24 max-w-full" /></dd></div>)}</dl></div><div className="ptl-live-card"><Skeleton className="absolute inset-0 h-full w-full rounded-none" /><div className="ptl-live-info"><div className="ptl-live-details space-y-2"><Skeleton className="h-6 w-40" /><Skeleton className="h-3 w-56 max-w-full" /></div><div className="ptl-live-actions"><Skeleton className="h-8 w-20 rounded-full" /><Skeleton className="h-8 w-24 rounded-full" /></div></div></div></div>
-    <div className="ptl-library"><Skeleton className="mb-3 h-6 w-36" /><div className="ptl-draft-row rounded-xl border"><Skeleton className="ptl-draft-thumb" /><Skeleton className="h-5 min-w-0 flex-1" /><Skeleton className="h-8 w-24" /></div></div>
+  return <div className="portal-theme-page">
+    <div className="ptl-page-texture" aria-hidden="true" />
+    <PageActions>
+      <Skeleton className="size-9 sm:w-32" />
+      <Skeleton className="size-9 min-[400px]:w-28" />
+    </PageActions>
+    <LoadingRegion label="Loading website themes" className="portal-theme-library">
+    <div className="ptl-overview">
+      <div className="ptl-builder-intro" />
+      <div className="ptl-live-section">
+        <div className="ptl-performance"><div className="ptl-performance-period"><Skeleton className="h-4 w-20" /></div><dl>{[0, 1, 2, 3].map(index => <div key={index} className="ptl-performance-metric"><dt><Skeleton className="h-3 w-20 max-w-full" /></dt><dd><Skeleton className="h-4 w-24 max-w-full" /></dd></div>)}</dl></div>
+        <div className="ptl-live-card">
+          <div className="ptl-live-previews">{["desktop", "mobile"].map(device => <div key={device} className="ptl-live-art" data-device={device}>
+            <div className="flex h-7 items-center justify-center pb-1"><Skeleton className="h-3 w-16" /></div>
+            <div className="ptl-live-viewport"><Skeleton className="h-full w-full rounded-none" /></div>
+          </div>)}</div>
+          <div className="ptl-live-info"><div className="ptl-live-details space-y-1"><Skeleton className="h-5 w-32" /><Skeleton className="h-3 w-48 max-w-full" /></div><div className="ptl-live-actions"><Skeleton className="h-9 w-24" /><Skeleton className="size-9" /></div></div>
+        </div>
+      </div>
+    </div>
+    <div className="ptl-library">
+      <Skeleton className="mb-3 h-6 w-36" />
+      <div className="ptl-draft-row">
+        <Skeleton className="ptl-draft-thumb" />
+        <div className="ptl-draft-info space-y-1">
+          <Skeleton className="h-4 w-40 max-w-full" />
+          <Skeleton className="h-3 w-28 max-w-full" />
+        </div>
+        <div className="ptl-draft-actions">
+          <Skeleton className="h-7 w-20 rounded-full" />
+          <Skeleton className="h-7 w-24 rounded-full" />
+          <Skeleton className="size-8" />
+        </div>
+      </div>
+    </div>
     <div className="ptl-templates"><Skeleton className="mb-3 h-6 w-28" /><div className="ptl-template-grid">{[0, 1, 2].map(index => <Skeleton key={index} className="aspect-[1.5] w-full rounded-xl" />)}</div></div>
-  </LoadingRegion>;
+    </LoadingRegion>
+  </div>;
 }

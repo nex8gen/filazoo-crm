@@ -6,6 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { homePrompts } from "../lib/home-prompts.ts";
 import { recoverAgentAction } from "../lib/ai/action-recovery.ts";
+import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import * as history from "../lib/ai/chat-history.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
 
@@ -19,7 +20,7 @@ function find(value: unknown, component: unknown): Element | undefined {
 }
 
 for (const interruption of ["disconnect", "html-response"]) test(`approval recovers a committed action after ${interruption}, with one POST and the saved result shown`, async () => {
-  const proposal = { id: "saved-proposal", approvalMode: "ask", action: { type: "write_email" } };
+  const proposal = { id: "saved-proposal", approvalMode: "ask", expiresAt: "2099-01-01T00:00:00Z", action: { type: "write_email" } };
   const slots: unknown[] = [];
   let cursor = 0, seeded = false, writes = 0, reads = 0, refreshes = 0;
   const events: CustomEvent[] = [];
@@ -31,12 +32,12 @@ for (const interruption of ["disconnect", "html-response"]) test(`approval recov
         if (initial && typeof initial === "object" && "pathname" in initial) slots[index] = { pathname: "/email", context: {} };
         else if (initial && typeof initial === "object" && Object.keys(initial).length === 0 && !seeded) {
           seeded = true;
-          slots[index] = { "/email::agent": [{ id: "reply", role: "assistant", content: "Ready for review.", actions: [proposal] }] };
+          slots[index] = { "draft:/email::agent:0": [{ id: "reply", role: "assistant", content: "Ready for review.", actions: [proposal] }] };
         } else slots[index] = initial;
       }
       return [slots[index], (value: unknown) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
-    useMemo: (read: () => unknown) => read(), useEffect() {}, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
+    useMemo: (read: () => unknown) => read(), useEffect() {}, useLayoutEffect() {}, useEffectEvent: (callback: unknown) => callback, useId: () => "composer",
   };
   function Card() {}
   const ui = new Proxy({}, { get: () => () => null });
@@ -56,8 +57,11 @@ for (const interruption of ["disconnect", "html-response"]) test(`approval recov
     "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (text: string) => text }) },
     "@/components/use-ai-conversation": { useAiConversation: () => ({ scope: history.conversationScope({ mode: "agent", pathname: "/email" }), loading: false }) },
     "@/components/ui/ai-image-attachments": { useAiImageAttachments: () => ({ images: [], files: [], setFiles() {}, processing: false }) },
+    "@/components/ui/ai-image-generation": { useAiImageGeneration: () => ({ busy: false }) },
     "@/components/agent-action-card": { AgentActionCard: Card },
     "@/lib/ai/chat-history": history,
+    "@/lib/ai/research-request": { webSearchForRequest: () => false },
+    "@/lib/ai/partner-state": { aiPartnerActivity },
     "@/lib/ai/agent-progress": { actionWorkProgress: () => ({ area: "email", label: "Preparing draft…" }), pageWorkArea: () => "email" },
     "@/lib/ai/action-recovery": { recoverAgentAction: (id: string) => recoverAgentAction(id, { fetcher, pause: async () => {} }) },
   };
