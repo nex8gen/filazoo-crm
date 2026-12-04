@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { PortalInvoice, PortalMessage, PortalShipment } from "./customer-portal.ts";
 import { invoiceLabel } from "./invoices.ts";
+import { websiteImagePathPattern } from "./website-image.ts";
 
 export const portalSectionTypes = ["overview", "tracking", "invoice", "messages", "content"] as const;
 export const portalSectionSchema = z.object({
@@ -11,6 +12,7 @@ export const portalSectionSchema = z.object({
   enabled: z.boolean(),
 }).strict();
 export const websiteColorSchema = z.union([z.literal(""), z.string().regex(/^#[0-9a-fA-F]{6}$/)]);
+export const websiteImageUrlSchema = z.union([z.literal(""), z.url({ protocol: /^https$/ }).max(2000), z.string().regex(websiteImagePathPattern)]);
 export const websiteLinkSchema = z.string().max(2000).refine(value => {
   if (!value || /^(home|account|pages\/[A-Za-z0-9_-]{1,64}|#[A-Za-z][A-Za-z0-9_-]{0,63})$/.test(value)) return true;
   if (/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || /^tel:\+?[0-9 ()-]{3,30}$/.test(value)) return true;
@@ -35,7 +37,7 @@ export const websiteBlockStyleSchema = z.object({
 const websiteBlockFields = {
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), type: z.enum(websiteBlockTypes), enabled: z.boolean(),
   title: z.string().trim().max(120), text: z.string().trim().max(4000),
-  imageUrl: z.union([z.literal(""), z.url({ protocol: /^https$/ }).max(2000)]),
+  imageUrl: websiteImageUrlSchema,
   alt: z.string().trim().max(200), link: websiteLinkSchema,
   icon: z.enum(["building", "package", "truck", "shield", "check", "star", "mail", "globe"]).optional(),
   rating: z.number().int().min(0).max(5).optional(), newTab: z.boolean().optional(),
@@ -54,6 +56,7 @@ export const websiteSectionStyleSchema = z.object({
   paddingTop: z.number().int().min(0).max(160).optional(), paddingBottom: z.number().int().min(0).max(160).optional(),
   paddingX: z.number().int().min(0).max(120).optional(), maxWidth: z.number().int().min(320).max(1600).optional(),
   background: websiteColorSchema.optional(), color: websiteColorSchema.optional(),
+  backgroundImageUrl: websiteImageUrlSchema.optional(),
   headingSize: z.number().int().min(20).max(96).optional(), textSize: z.number().int().min(10).max(32).optional(),
   mobileHeight: z.number().int().min(160).max(900).optional(),
   imagePosition: z.enum(["left", "right"]).optional(), overlay: z.number().int().min(0).max(80).optional(),
@@ -68,7 +71,7 @@ export const portalWebsiteSectionSchema = z.object({
   title: z.string().trim().max(120),
   body: z.string().trim().max(4000),
   enabled: z.boolean(),
-  imageUrl: z.union([z.literal(""), z.url({ protocol: /^https$/ }).max(2000)]),
+  imageUrl: websiteImageUrlSchema,
   buttonLabel: z.string().trim().max(60),
   buttonPage: z.string().regex(/^(home|account|pages\/[A-Za-z0-9_-]{1,64})$/),
   height: z.number().int().min(160).max(900),
@@ -95,18 +98,30 @@ export const portalWebsitePageSchema = z.object({
   enabled: z.boolean(),
   sections: z.array(portalWebsiteSectionSchema).max(20).refine(sections => new Set(sections.map(section => section.id)).size === sections.length, "Section IDs must be unique."),
 }).strict();
+const portalBrandNameSchema = z.string().trim().min(1).max(80);
+const portalLogoUrlSchema = z.union([z.literal(""), z.url({ protocol: /^https$/ }).max(2000)]);
+const portalAnnouncementSchema = z.string().trim().max(300);
+const portalFooterTextSchema = z.string().trim().max(200);
+const portalSupportEmailSchema = z.union([z.literal(""), z.email().max(254)]);
+const websiteNavigationSchema = z.array(z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), label: z.string().trim().min(1).max(60), link: websiteLinkSchema, enabled: z.boolean(),
+}).strict()).max(16).refine(items => new Set(items.map(item => item.id)).size === items.length, "Navigation IDs must be unique.");
+
 export const portalWebsiteSchema = z.object({
   pages: z.array(portalWebsitePageSchema).min(1).max(12),
+  announcement: portalAnnouncementSchema.optional(),
   header: z.object({
     enabled: z.boolean().optional(), showBrand: z.boolean().optional(), showLogo: z.boolean().optional(),
+    brandName: portalBrandNameSchema.optional(), logoUrl: portalLogoUrlSchema.optional(), navigation: websiteNavigationSchema.optional(),
     showNavigation: z.boolean().optional(), showAccount: z.boolean().optional(),
     accountLabel: z.string().trim().max(60).optional(), logoWidth: z.number().int().min(40).max(240).optional(),
     sticky: z.boolean().optional(), background: websiteColorSchema.optional(), color: websiteColorSchema.optional(),
     padding: z.number().int().min(8).max(64).optional(),
   }).strict().optional(),
-  navigation: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), label: z.string().trim().min(1).max(60), link: websiteLinkSchema, enabled: z.boolean() }).strict()).max(16).refine(items => new Set(items.map(item => item.id)).size === items.length, "Navigation IDs must be unique.").optional(),
+  navigation: websiteNavigationSchema.optional(),
   footer: z.object({
     enabled: z.boolean().optional(), showBrand: z.boolean().optional(), showEmail: z.boolean().optional(), showNavigation: z.boolean().optional(),
+    brandName: portalBrandNameSchema.optional(), text: portalFooterTextSchema.optional(), supportEmail: portalSupportEmailSchema.optional(), navigation: websiteNavigationSchema.optional(),
     background: websiteColorSchema.optional(), color: websiteColorSchema.optional(), padding: z.number().int().min(8).max(100).optional(),
   }).strict().optional(),
 }).strict().superRefine((website, ctx) => {
@@ -119,16 +134,16 @@ export const portalWebsiteSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["pages"], message: "A website supports up to 1,000 elements." });
 });
 export const portalDesignSchema = z.object({
-  brandName: z.string().trim().min(1).max(80),
-  logoUrl: z.union([z.literal(""), z.url({ protocol: /^https$/ }).max(2000)]),
+  brandName: portalBrandNameSchema,
+  logoUrl: portalLogoUrlSchema,
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Choose a six-digit hex color."),
   theme: z.enum(["minimal", "soft", "bold"]),
   layout: z.enum(["columns", "stacked"]),
   heading: z.string().trim().max(120),
   welcome: z.string().trim().max(300),
-  announcement: z.string().trim().max(300),
-  footer: z.string().trim().max(200),
-  supportEmail: z.union([z.literal(""), z.email().max(254)]),
+  announcement: portalAnnouncementSchema,
+  footer: portalFooterTextSchema,
+  supportEmail: portalSupportEmailSchema,
   features: z.object({ downloadInvoice: z.boolean(), sendMessages: z.boolean(), languageSwitcher: z.boolean() }).strict(),
   sections: z.array(portalSectionSchema).min(1).max(12),
   website: portalWebsiteSchema.optional(),

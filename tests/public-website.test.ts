@@ -30,8 +30,9 @@ test("public website reader only returns the requested workspace's publication a
   const availableWorkspaces = new Set([tenantA, tenantB]);
   const reads: string[] = [];
   let fail = false;
-  const { getPublicWebsite, workspaceWebsitePath } = load<{
+  const { getPublicWebsite, readPublicWebsitePublication, workspaceWebsitePath } = load<{
     getPublicWebsite: (id: string) => Promise<websiteTools.PublicWebsiteDesign | null>;
+    readPublicWebsitePublication: (id: string) => Promise<{ status: string }>;
     workspaceWebsitePath: (id: string) => Promise<string | undefined>;
   }>("lib/data/public-website.ts", {
     "server-only": {}, "../workspaces": { workspaceIdSchema }, "../portal-design": designTools, "../portal-website-design": websiteTools,
@@ -62,9 +63,11 @@ test("public website reader only returns the requested workspace's publication a
   assert.equal((await getPublicWebsite(tenantB))?.brandName, "Public B");
   availableWorkspaces.add(tenantA);
   assert.equal((await getPublicWebsite(tenantA))?.brandName, "Public A");
-  records.set(tenantA, null); assert.equal(await getPublicWebsite(tenantA), null);
-  records.set(tenantA, { invalid: true }); assert.equal(await getPublicWebsite(tenantA), null);
-  records.delete(tenantA); assert.equal(await getPublicWebsite(tenantA), null);
+  records.set(tenantA, null); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unpublished");
+  records.set(tenantA, { invalid: true }); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unavailable");
+  assert.equal(await getPublicWebsite(tenantA), null);
+  records.set(tenantA, false); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unavailable");
+  records.delete(tenantA); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unpublished");
   fail = true; await assert.rejects(getPublicWebsite(tenantB), /Unable to load/);
 });
 

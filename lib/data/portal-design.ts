@@ -1,6 +1,7 @@
 import "server-only";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { defaultPortalDesign, portalDesignSchema, type PortalDesign, type PortalDesignView } from "../portal-design";
+import { requireProductionWebsiteSupport } from "../website-publication";
 import { createPortalTemplate, portalLibraryThemes, portalThemeListSchema, portalThemeNameSchema, livePortalThemeId, portalTemplates } from "../portal-themes";
 
 const fields = "draft,published,revision,updated_at,published_at,themes,live_theme_id";
@@ -45,6 +46,7 @@ export async function savePortalDesign(design: PortalDesign, revision: number, p
   const selected = themes.find(theme => theme.id === themeId);
   if (!selected) throw new Error("This theme is no longer in your library.");
   const parsed = portalDesignSchema.parse(design);
+  if (publish) await requireProductionWebsiteSupport(parsed);
   const name = portalThemeNameSchema.parse(themeName ?? selected.name);
   const now = new Date().toISOString();
   const saved = await persistPortal({ ...view, draft: parsed, themes: themes.map(theme => theme.id === themeId ? { ...theme, name, design: parsed, updatedAt: now } : theme),

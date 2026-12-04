@@ -8,6 +8,7 @@ import * as designTools from "../lib/portal-design.ts";
 import * as themeTools from "../lib/portal-themes.ts";
 import { portalWebsiteDesign } from "../lib/portal-website-design.ts";
 import { createWebsiteBlock, websiteSectionBlocks } from "../lib/portal-website-blocks.ts";
+import { websiteImagePath } from "../lib/website-image.ts";
 
 test("every library template is valid and older saved portals retain their draft and live theme", () => {
   assert.equal(themeTools.portalTemplates.length, 6);
@@ -93,7 +94,7 @@ test("customer pages retain order, remove hidden destinations and generate scope
 });
 
 type Row = { draft: designTools.PortalDesign; published: designTools.PortalDesign | null; revision: number; updated_at: string; published_at: string | null; themes: designTools.PortalSavedTheme[]; live_theme_id: string | null };
-function dataModule() {
+function dataModule(requireProductionWebsiteSupport: (design: designTools.PortalDesign) => Promise<void> = async () => {}) {
   let row: Row | null = null;
   const db = { from: () => {
     let mutation: Partial<Row> | null = null;
@@ -113,13 +114,37 @@ function dataModule() {
     };
     return chain;
   } };
-  const deps: Record<string, unknown> = { "server-only": {}, "../supabase/admin": { createSupabaseAdmin: () => db }, "../portal-design": designTools, "../portal-themes": themeTools };
+  const deps: Record<string, unknown> = { "server-only": {}, "../supabase/admin": { createSupabaseAdmin: () => db }, "../portal-design": designTools, "../portal-themes": themeTools, "../website-publication": { requireProductionWebsiteSupport } };
   const require = createRequire(import.meta.url);
   const exports = {} as typeof import("../lib/data/portal-design.ts");
   const code = ts.transpileModule(readFileSync("lib/data/portal-design.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(code, { exports, crypto, console, require: (name: string) => deps[name] ?? require(name) });
   return { api: exports, row: () => row };
 }
+
+test("an unpublished image saves as a draft while an incompatible live deployment blocks publishing", async () => {
+  let productionReady = false;
+  const checked: designTools.PortalDesign[] = [];
+  const { api, row } = dataModule(async design => {
+    checked.push(design);
+    if (!productionReady) throw new Error("Production does not support the design yet.");
+  });
+  const added = await api.addPortalTheme(0, "admin", { templateId: "studio" });
+  const theme = added.saved.themes!.find(item => item.id === added.themeId)!;
+  const design = { ...theme.design, website: portalWebsiteDesign(theme.design) };
+  design.website.pages[0].sections[0].imageUrl = websiteImagePath("29ff5b92-60b9-46c6-918c-8d05daa4299f", "843265ed-1c73-4be0-9f87-a47554e087ef");
+
+  const draft = await api.savePortalDesign(design, added.saved.revision, false, "admin", theme.id);
+  assert.deepEqual(checked, []);
+  const savedRow = row();
+  await assert.rejects(api.savePortalDesign(design, draft.revision, true, "admin", theme.id), /Production does not support/);
+  assert.deepEqual(row(), savedRow);
+  assert.deepEqual(checked, [design]);
+
+  productionReady = true;
+  const live = await api.savePortalDesign(design, draft.revision, true, "admin", theme.id);
+  assert.deepEqual(live.published, design);
+});
 
 test("themes save independently, publishing selects one snapshot, and draft edits leave live data unchanged", async () => {
   const { api } = dataModule();

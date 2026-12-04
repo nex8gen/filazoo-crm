@@ -3,12 +3,49 @@ import { publicWebsiteBlocks, resolveWebsiteBlocks } from "./portal-website-bloc
 
 export type PublicWebsiteDesign = Pick<PortalDesign, "brandName" | "logoUrl" | "accent" | "theme" | "announcement" | "footer" | "supportEmail" | "website">;
 
+export function visibleWebsiteNavigation(navigation: NonNullable<PortalWebsite["navigation"]>, pages: PortalWebsite["pages"]) {
+  const visiblePageLinks = new Set(pages.filter(page => page.enabled).map(page => `pages/${page.id}`));
+  return navigation.filter(item => item.enabled && (!item.link.startsWith("pages/") || visiblePageLinks.has(item.link)));
+}
+
 export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
   const { brandName, logoUrl, accent, theme, announcement, footer, supportEmail, website } = design;
-  return { brandName, logoUrl, accent, theme, announcement, footer, supportEmail,
-    website: website ? { ...website, navigation: website.navigation?.filter(item => item.enabled), pages: website.pages.filter(page => page.enabled).map(page => ({ ...page, sections: page.sections.filter(section => section.enabled && !(section.style?.desktopVisible === false && section.style?.mobileVisible === false)).map(section => section.blocks ? {
-      ...section, name: undefined, title: "", body: "", buttonLabel: "", buttonPage: "account", imageUrl: ["hero", "banner"].includes(section.type) ? section.imageUrl : "", blocks: publicWebsiteBlocks(resolveWebsiteBlocks(section.blocks, { brandName, supportEmail, pages: website.pages, pageId: page.id })),
-    } : section) })) } : undefined };
+  const published = { brandName, logoUrl, accent, theme, announcement, footer, supportEmail };
+  if (!website) return { ...published, website };
+
+  const { header, footer: websiteFooter } = website;
+  const navigation = (items: PortalWebsite["navigation"]) => items && visibleWebsiteNavigation(items, website.pages);
+  const headerLogo = header?.logoUrl ?? logoUrl;
+  const showHeaderBrand = header?.showBrand ?? !headerLogo;
+  return {
+    ...published,
+    announcement: website.announcement === undefined ? announcement : "",
+    footer: websiteFooter?.text === undefined ? footer : "",
+    website: {
+      ...website,
+      navigation: navigation(website.navigation),
+      header: header?.enabled === false ? { enabled: false } : header && {
+        ...header,
+        showBrand: showHeaderBrand,
+        brandName: showHeaderBrand || (headerLogo && header.showLogo !== false) ? header.brandName : undefined,
+        logoUrl: header.showLogo === false ? undefined : header.logoUrl,
+        navigation: header.showNavigation === false ? undefined : navigation(header.navigation),
+      },
+      footer: websiteFooter?.enabled === false ? { enabled: false } : websiteFooter && {
+        ...websiteFooter,
+        brandName: websiteFooter.showBrand === false ? undefined : websiteFooter.brandName,
+        supportEmail: websiteFooter.showEmail === false ? undefined : websiteFooter.supportEmail,
+        navigation: websiteFooter.showNavigation ? navigation(websiteFooter.navigation) : undefined,
+      },
+      pages: website.pages.filter(page => page.enabled).map(page => ({
+        ...page,
+        sections: page.sections.filter(section => section.enabled && !(section.style?.desktopVisible === false && section.style?.mobileVisible === false)).map(section => section.blocks ? {
+          ...section, name: undefined, title: "", body: "", buttonLabel: "", buttonPage: "account", imageUrl: ["hero", "banner"].includes(section.type) ? section.imageUrl : "",
+          blocks: publicWebsiteBlocks(resolveWebsiteBlocks(section.blocks, { brandName, supportEmail, pages: website.pages, pageId: page.id })),
+        } : { ...section, name: undefined }),
+      })),
+    },
+  };
 }
 
 export const websiteSectionTypes = [

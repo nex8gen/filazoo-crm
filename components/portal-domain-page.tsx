@@ -6,6 +6,7 @@ import { workspaceHasFeature } from "@/lib/billing/feature-access";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
 import { withWorkspaceContext } from "@/lib/workspace-context";
 import { findPublishedPortalDesign } from "@/lib/data/portal-design";
+import { readPublicWebsitePublication } from "@/lib/data/public-website";
 import { createSupabaseControl } from "@/lib/supabase/control";
 import { portalCookie } from "@/lib/data/customer-portal";
 import { portalHash } from "@/lib/customer-portal-crypto";
@@ -20,19 +21,20 @@ export async function PortalDomainPage({ page = "home" }: { page?: string }) {
   const hostname = portalRequestHost((await headers()).get("host") || "");
   const domain = await findPortalDomain(hostname);
   if (!domain || domain.status !== "connected") notFound();
-  if (page !== "account" && !await workspaceHasFeature(domain.workspace_id, "website")) notFound();
-  const published = await withWorkspaceContext(domain.workspace_id, findPublishedPortalDesign);
-  const design = published ?? defaultPortalDesign();
   if (page !== "account") {
+    const publication = await readPublicWebsitePublication(domain.workspace_id);
+    if (publication.status === "unavailable" || (publication.status === "unpublished" && !await workspaceHasFeature(domain.workspace_id, "website"))) notFound();
+    const design = publication.status === "published" ? publication.design : publicWebsiteDesign(defaultPortalDesign());
     const pageId = page === "home" ? "home" : page.replace(/^pages\//, "");
     if (!portalWebsiteDesign(design).pages.some(item => item.id === pageId && item.enabled)) notFound();
-    const token = published && hostname ? mintWebsitePerformanceToken(domain.workspace_id, hostname) : null;
+    const token = publication.status === "published" && hostname ? mintWebsitePerformanceToken(domain.workspace_id, hostname) : null;
     return <>
-      <PortalWebsite design={publicWebsiteDesign(design)} page={page} />
+      <PortalWebsite design={design} page={page} />
       {token && <WebsitePerformanceReporter workspaceId={domain.workspace_id} token={token} />}
     </>;
   }
   // The public website never reads or serializes a customer's invoice or session.
+  const design = await withWorkspaceContext(domain.workspace_id, findPublishedPortalDesign) ?? defaultPortalDesign();
   const token = (await cookies()).get(portalCookie)?.value;
   if (token && /^[A-Za-z0-9_-]{43}$/.test(token)) {
     const { data, error } = await createSupabaseControl().from("customer_portal_sessions").select("invoice_id").eq("workspace_id", domain.workspace_id).eq("token_hash", portalHash(token)).gt("expires_at", new Date().toISOString()).maybeSingle();

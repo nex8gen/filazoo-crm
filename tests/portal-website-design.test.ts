@@ -50,6 +50,37 @@ test("website validation protects page identities and only permits secure images
   ]) { const input = valid(); change(input); assert.equal(portalDesignSchema.safeParse(input).success, false); }
 });
 
+test("website-only header and footer settings preserve local content and hide unpublished links", () => {
+  const design = defaultPortalDesign();
+  design.announcement = "Account announcement";
+  design.footer = "Account footer";
+  design.supportEmail = "support@example.com";
+  const site = website.portalWebsiteDesign(design);
+  site.pages.find(page => page.id === "about")!.enabled = false;
+  site.announcement = "";
+  site.header = { brandName: "Header brand", logoUrl: "", navigation: [
+    { id: "home", label: "Home link", link: "home", enabled: true },
+    { id: "hidden-page", label: "Hidden page", link: "pages/about", enabled: true },
+    { id: "hidden-link", label: "Hidden link", link: "home", enabled: false },
+  ] };
+  site.footer = { brandName: "Footer brand", text: "Public footer", supportEmail: "", showNavigation: true, navigation: [
+    { id: "contact", label: "Contact link", link: "pages/contact", enabled: true },
+  ] };
+  const published = website.publicWebsiteDesign(portalDesignSchema.parse({ ...design, website: site }));
+  assert.equal(published.website?.announcement, "");
+  assert.equal(published.website?.header?.brandName, "Header brand");
+  assert.equal(published.website?.header?.logoUrl, "");
+  assert.deepEqual(published.website?.header?.navigation?.map(link => link.label), ["Home link"]);
+  assert.equal(published.website?.footer?.brandName, "Footer brand");
+  assert.equal(published.website?.footer?.text, "Public footer");
+  assert.equal(published.website?.footer?.supportEmail, "");
+  assert.deepEqual(published.website?.footer?.navigation?.map(link => link.label), ["Contact link"]);
+  assert.equal(published.supportEmail, "support@example.com");
+  assert.doesNotMatch(JSON.stringify(published), /Account announcement|Account footer|Hidden page|Hidden link/);
+  assert.equal(design.announcement, "Account announcement");
+  assert.equal(design.footer, "Account footer");
+});
+
 test("domain website rendering never reads customer sessions and account access remains tenant scoped", async () => {
   let cookiesRead = 0;
   let sessionReads = 0;
@@ -57,6 +88,7 @@ test("domain website rendering never reads customer sessions and account access 
   let validSession = false;
   let hasWebsite = true;
   let published = true;
+  let validPublication = true;
   const mints: [string, string][] = [];
   const filters: [string, unknown][] = [];
   const design = defaultPortalDesign();
@@ -69,6 +101,12 @@ test("domain website rendering never reads customer sessions and account access 
     "@/lib/billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, "tenant-a"); assert.equal(feature, "website"); return hasWebsite; } },
     "@/lib/workspace-context": { withWorkspaceContext: async (id: string, work: () => unknown) => { assert.equal(id, "tenant-a"); return work(); } },
     "@/lib/data/portal-design": { findPublishedPortalDesign: async () => published ? design : null },
+    "@/lib/data/public-website": { readPublicWebsitePublication: async (id: string) => {
+      assert.equal(id, "tenant-a");
+      if (!published) return { status: "unpublished" };
+      if (!hasWebsite || !validPublication) return { status: "unavailable" };
+      return { status: "published", design: website.publicWebsiteDesign(design) };
+    } },
     "@/lib/portal-design": { defaultPortalDesign },
     "@/lib/supabase/control": { createSupabaseControl: () => ({ from: () => {
       sessionReads++;
@@ -96,7 +134,13 @@ test("domain website rendering never reads customer sessions and account access 
   published = false;
   const [fallbackWebsite, reporter] = (await exports.PortalDomainPage({ page: "home" })).props.children;
   assert.equal(fallbackWebsite.type, "website"); assert.equal(reporter, null);
+  hasWebsite = false;
+  await assert.rejects(exports.PortalDomainPage({ page: "home" }), /not-found/);
+  hasWebsite = true;
   published = true;
+  validPublication = false;
+  await assert.rejects(exports.PortalDomainPage({ page: "home" }), /not-found/);
+  validPublication = true;
   assert.equal(cookiesRead, 0); assert.equal(sessionReads, 0);
   await assert.rejects(exports.PortalDomainPage({ page: "pages/missing" }), /not-found/);
   await exports.PortalDomainPage({ page: "account" });
