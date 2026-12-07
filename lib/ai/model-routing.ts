@@ -7,7 +7,8 @@ export const STANDARD_AI_MODEL = "anthropic/claude-haiku-5.5";
 export const COMPLEX_AI_MODEL = "google/gemini-3.5-flash-lite";
 export const RESEARCH_AI_MODEL = "openai/gpt-4.1-mini";
 export const TAGGING_AI_MODEL = STANDARD_AI_MODEL;
-export const EXPERT_AI_MODEL = "openai/gpt-6.2-sol";
+// Same Responses/tool/JSON interfaces at half Sol's base token price (2026-12-07).
+export const EXPERT_AI_MODEL = "openai/gpt-6.1-terra";
 export const TAGGING_REVIEW_AI_MODEL = EXPERT_AI_MODEL;
 export const AI_MODEL_PROFILES = {
   [SIMPLE_AI_MODEL]: { reasoningEffort: "none" },

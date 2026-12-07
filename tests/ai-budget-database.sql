@@ -14,7 +14,7 @@ begin
     or has_function_privilege('authenticated','public.reserve_ai_budget(uuid,text,bigint)','EXECUTE') then
     raise exception 'Budget reservation RPC is exposed to browser roles';
   end if;
-  foreach model_name in array array['openai/gpt-5-nano','google/gemini-2.5-flash-lite','anthropic/claude-haiku-5.5','google/gemini-3.5-flash-lite','openai/gpt-4.1-mini'] loop
+  foreach model_name in array array['openai/gpt-5-nano','google/gemini-2.5-flash-lite','anthropic/claude-haiku-5.5','google/gemini-3.5-flash-lite','openai/gpt-4.1-mini','openai/gpt-6.1-terra'] loop
     reservation := public.reserve_ai_budget(owner_id,model_name,1);
     if reservation->>'allowed' <> 'true' then raise exception 'No allowance for a one-micro reservation: %',reservation; end if;
     if not exists(select 1 from public.ai_budget_reservations where id=(reservation->>'reservationId')::uuid and user_id=owner_id and model=model_name and reserved_micros=1) then
@@ -26,7 +26,7 @@ begin
       raise exception 'Reservation did not settle idempotently';
     end if;
   end loop;
-  foreach model_name in array array['unpriced-model','openai/gpt-6-luna','openai/gpt-6.1-terra','openai/gpt-6.1-sol',null::text] loop
+  foreach model_name in array array['unpriced-model','openai/gpt-6-luna','openai/gpt-6.1-sol',null::text] loop
     rejected := false;
     begin
       perform public.reserve_ai_budget(owner_id,model_name,1);
