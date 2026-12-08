@@ -1,12 +1,12 @@
-import { requireWorkspaceMember } from "../auth.ts";
+import { requireWorkspaceMember, type WorkspaceViewer } from "../auth.ts";
 import { companyListRequestSchema, type CompanyListPage, type CompanyListRequest } from "../company-list.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import type { SegmentRules } from "../segments.ts";
 import { getCrmDataMode, listCompanies, mapCompany } from "./crm.ts";
 import { memberAvatarUrl } from "../member-avatar-url.ts";
 
-export async function listCompanyPage(input: CompanyListRequest, rules?: SegmentRules, asOf = new Date().toISOString()): Promise<CompanyListPage> {
-  const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+export async function listCompanyPage(input: CompanyListRequest, rules?: SegmentRules, asOf = new Date().toISOString(), authorizedViewer?: WorkspaceViewer): Promise<CompanyListPage> {
+  const viewer = authorizedViewer ?? await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
   const request = companyListRequestSchema.parse(input);
   const mode = getCrmDataMode();
   if (mode === "demo") return { mode, companies: [], total: 0, page: 1, countries: [], segments: [], buckets: [] };
@@ -23,7 +23,7 @@ export async function listCompanyPage(input: CompanyListRequest, rules?: Segment
   const { companies } = result.rows ? { companies: result.rows.map(({ row, ownerName, paidOrderCount }) => {
     const ownerId = (Array.isArray(row.pipeline) ? row.pipeline[0] : row.pipeline)?.owner_id;
     return mapCompany(row, ownerId ? new Map([[ownerId, ownerName]]) : new Map(), ownerId ? new Map([[ownerId, memberAvatarUrl(ownerId)]]) : new Map(), paidOrderCount);
-  }) } : result.ids.length ? await listCompanies({ ids: result.ids }) : { companies: [] };
+  }) } : result.ids.length ? await listCompanies({ ids: result.ids }, viewer) : { companies: [] };
   const byId = new Map(companies.map(company => [company.id, company]));
   return { mode, total: result.total, page: result.page, countries: result.countries, segments: result.segments, buckets: result.buckets,
     companies: result.ids.flatMap(id => { const company = byId.get(id); return company ? [company] : []; }) };
