@@ -6,7 +6,7 @@ import { classifyAiFailure } from "../lib/ai/failure-server.ts";
 import { parseAiUsage, trackAiUsage } from "../lib/ai/chat-usage.ts";
 import { gatewayTokenUsage } from "../lib/ai/usage.ts";
 
-test("tagging uses the evaluated Haiku route with explicit Sol escalation; other task defaults are preserved", () => {
+test("tagging uses Haiku with Terra escalation; other task defaults are preserved", () => {
   assert.deepEqual(selectAiModel({ task: "email" }, {}), { model: SIMPLE_AI_MODEL, tier: "simple", reasoningEffort: "none" });
   assert.deepEqual(selectAiModel({ task: "tagging" }, {}), { model: STANDARD_AI_MODEL, tier: "tagging", reasoningEffort: "none" });
   assert.equal(selectAiModel({ task: "tagging", complex: true }, {}).model, TAGGING_REVIEW_AI_MODEL);
@@ -19,12 +19,20 @@ test("tagging uses the evaluated Haiku route with explicit Sol escalation; other
 });
 
 test("legacy environment and feature pins cannot select expensive models", () => {
-  const expensive = { AI_GATEWAY_SIMPLE_MODEL: "openai/gpt-6-luna", AI_GATEWAY_STANDARD_MODEL: "openai/gpt-6.1-terra", AI_GATEWAY_COMPLEX_MODEL: "openai/gpt-6.1-sol" };
+  const expensive = { AI_GATEWAY_SIMPLE_MODEL: "openai/gpt-6-luna", AI_GATEWAY_STANDARD_MODEL: "openai/gpt-6.2-sol", AI_GATEWAY_COMPLEX_MODEL: "openai/gpt-6.1-sol" };
   assert.equal(selectAiModel({ task: "reply" }, expensive).model, COMPLEX_AI_MODEL);
   assert.equal(selectAiModel({ task: "workflow", model: "openai/gpt-6.1-sol", complex: true }, expensive).model, COMPLEX_AI_MODEL);
   assert.equal(selectAiModel({ task: "chat", model: "openai/gpt-5-nano" }, {}).model, STANDARD_AI_MODEL, "Old nano-only environment values cannot suppress task routing");
   assert.equal(selectAiModel({ task: "email", model: STANDARD_AI_MODEL }, {}).model, STANDARD_AI_MODEL, "A priced, audited model override is honored");
   assert.equal(selectAiModel({ task: "agent", userText: "Create an invoice", model: SIMPLE_AI_MODEL }, {}).model, EXPERT_AI_MODEL, "A generic email/agent pin cannot downgrade financial planning");
+});
+
+test("old Sol overrides cannot restore the retired expensive route", () => {
+  const old = { AI_GATEWAY_EXPERT_MODEL: "openai/gpt-6.2-sol", AI_GATEWAY_TAGGING_REVIEW_MODEL: "openai/gpt-6.2-sol" };
+  for (const task of ["chat", "agent", "tagging"] as const) {
+    assert.equal(selectAiModel({ task, complex: true }, old).model, "openai/gpt-6.1-terra");
+  }
+  assert.equal(selectAiModel({ model: "openai/gpt-6.2-sol" }, {}).model, SIMPLE_AI_MODEL);
 });
 
 test("interactive CRM reviews use the qualified reasoning route while simple facts and background automation keep their routes", () => {

@@ -1,9 +1,9 @@
 import { ROUTED_AI_MODELS } from "./model-routing.ts";
 import type { CreditBalance } from "../billing/credits.ts";
 export const USD_MICROS = 1_000_000;
-// Retain nano while an earlier local/server worker is being restarted. Its
-// existing reservations must still settle against the same allowance ledger.
-export const BUDGET_MODELS = [...ROUTED_AI_MODELS, "openai/gpt-5-nano"] as const;
+// Retain earlier models for workers finishing requests during a rolling release.
+// They remain priced for accounting but cannot be selected by current routing.
+export const BUDGET_MODELS = [...ROUTED_AI_MODELS, "openai/gpt-6.2-sol", "openai/gpt-5-nano"] as const;
 export type BudgetRate = { input: number; output: number; context: number; webSearch: number; tiers?: Array<{ min: number; input: number; output: number }> };
 function tokenRate(rate: BudgetRate, input: number) {
   return (rate.tiers ?? []).filter(tier => input >= tier.min).sort((a,b) => b.min-a.min)[0] ?? rate;

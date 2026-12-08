@@ -98,7 +98,7 @@ test("the website route grounds a selected headline in the signed-in workspace's
   assert.equal(response.status, 200);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].usageUserId, "website-admin");
-  assert.equal(selectAiModel(calls[0], { AI_GATEWAY_COMPLEX_MODEL: "google/gemini-3.5-flash-lite" }).model, "openai/gpt-6.2-sol");
+  assert.equal(selectAiModel(calls[0], { AI_GATEWAY_COMPLEX_MODEL: "google/gemini-3.5-flash-lite" }).model, "openai/gpt-6.1-terra");
 
   const { design: next } = await response.json() as { design: typeof design };
   assert.equal(next.website.pages[0].sections[0].title, "Recycled stationery for creative teams");
