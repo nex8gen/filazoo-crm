@@ -178,11 +178,16 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
     assert.equal(account.props.workspaceId, tenantA);
     assert.equal(account.props.basePath, `/website/${tenantA}`);
   }
+  const [chat] = (await visit(["chat"])).props.children!;
+  assert.equal(chat.type, "public-website");
+  assert.equal(chat.props.workspaceKey, tenantA);
+  design.website.header = { ...design.website.header, showChatSupport: false };
+  await assert.rejects(visit(["chat"]), /not-found/);
   published = false;
   await assert.rejects(visit(), /not-found/);
   await assert.rejects(visit(["account", "sign-up"]), /not-found/);
   await assert.rejects(visit(["products", product.segment]), /not-found/);
-  assert.deepEqual(mints, Array.from({ length: 6 }, () => [tenantA, "crm.test"]));
+  assert.deepEqual(mints, Array.from({ length: 7 }, () => [tenantA, "crm.test"]));
   assert.deepEqual(catalogReads, [[tenantA, 2, undefined], [tenantA, 2, "PLA"]]);
   assert.deepEqual(productReads, [[tenantA, product.segment], [tenantA, product.segment], [tenantA, "~bWlzc2luZw"]]);
 });
@@ -233,6 +238,7 @@ function createWebsiteRenderer() {
     "@/lib/website-catalog": catalogTools,
     "@/lib/product-variants": { variantSwatch },
     "@/components/portal-website-elements": { PortalWebsiteElements: () => null },
+    "@/components/website-chat": { WebsiteChat: ({ workspaceId }: { workspaceId: string }) => createElement("section", { "data-guest-chat": workspaceId }) },
     "@/lib/website-page-content": websitePageContent,
     "@/components/portal-website-quote-cart": load("components/portal-website-quote-cart.tsx", { "@/lib/website-catalog": catalogTools }),
     "./portal-website.css": {},
@@ -278,7 +284,8 @@ test("the storefront header shares the theme's branding, CRM search and navigati
     assert.ok(home.includes(`action="${basePath}/products"`));
     assert.match(home, /name="q"/);
     assert.match(home, /href="tel:\+15555550123"/);
-    assert.match(home, /class="pws-utility-chat" href="https:\/\/example.test\/chat" target="_blank" rel="noopener noreferrer".*Chat support<\/a>/);
+    assert.ok(home.includes(`class="pws-utility-chat" href="${basePath}/chat"`));
+    assert.doesNotMatch(home, /https:\/\/example.test\/chat/);
     assert.match(home, /href="https:\/\/example.test\/trade" class="pws-register">Register<\/a>/);
     assert.match(home, /class="pws-utility-help-icon" aria-hidden="true">\?<\/span>Help<\/a>/);
     assert.match(home, /name="sku" value="1"/);
@@ -292,12 +299,14 @@ test("the storefront header shares the theme's branding, CRM search and navigati
     assert.match(products, /pws-header-search.*value="PETG"/s);
     assert.equal(products.match(/role="search"/g)?.length, 1);
     assert.ok(products.includes(`href="${basePath}/products?sku=1" aria-label="Clear search"`));
+    assert.match(renderWebsite({ design, page: "chat", basePath, workspaceKey: tenantA }), new RegExp(`data-guest-chat="${tenantA}"`));
   }
 
-  draft.website.header = { showNavigation: false, showAccount: false };
+  draft.website.header = { showNavigation: false, showAccount: false, showChatSupport: false };
   const compact = renderWebsite({ design: websiteTools.publicWebsiteDesign(draft), catalog });
   assert.match(compact, /pws-header-search/);
-  assert.doesNotMatch(compact, /pws-header-nav|href="\/account\//);
+  assert.doesNotMatch(compact, /pws-header-nav|href="\/account\/|pws-utility-chat/);
+  assert.equal(websiteTools.visibleWebsiteRoute(draft.website, "chat"), false);
   draft.website.header = { enabled: false };
   const hidden = renderWebsite({ design: websiteTools.publicWebsiteDesign(draft), page: "products", catalog });
   assert.doesNotMatch(hidden, /pws-site-header|pws-header-search/);

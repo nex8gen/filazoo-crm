@@ -26,7 +26,7 @@ import { PortalAiSidebar, type WebsiteAiImageSource, type WebsiteAiMention, type
 import { EditorColor, EditorRange, EditorSettingsGroup, EditorToggle } from "@/components/portal-editor-fields";
 import { portalPreviewData } from "@/lib/portal-preview";
 import { portalDesignSchema, portalWebsiteRegularPageCount, portalWebsiteRegularPageLimit, websiteImageUrlSchema, type PortalDesign, type PortalDesignView, type PortalSection, type PortalWebsite as PortalWebsiteSettings, type PortalWebsiteBlock, type PortalWebsitePage, type PortalWebsiteSection, type WebsiteAppearance } from "@/lib/portal-design";
-import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorCatalogPageLabel, portalEditorPageSections, portalEditorPreviewPage, portalEditorProduct, portalEditorProductTemplateLabel, portalEditorProductTemplatePage, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
+import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorCatalogPageLabel, portalEditorChatPage, portalEditorPageSections, portalEditorPreviewPage, portalEditorProduct, portalEditorProductTemplateLabel, portalEditorProductTemplatePage, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
 import { livePortalThemeId, portalLibraryThemes, portalPages } from "@/lib/portal-themes";
 import { createWebsiteSection, portalWebsiteAppearance, portalWebsiteDesign, portalWebsiteEditorDesign, portalWebsiteEditorPages, websiteCatalogLanding, websiteProductTemplate, websiteSectionTypes } from "@/lib/portal-website-design";
 import { websiteRoutePattern } from "@/lib/portal-website-routes";
@@ -155,11 +155,12 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   const canAddWebsitePage = portalWebsiteRegularPageCount(website.pages) < portalWebsiteRegularPageLimit;
   const isBlog = page === "website/blog" || page.startsWith("website/blog/");
   const isCatalog = page === portalEditorCatalogPage;
+  const isChat = page === portalEditorChatPage.id;
   const isProduct = page.startsWith("website/products/");
   const isProductTemplate = page === portalEditorProductTemplatePage;
   const isProductPage = isProduct || isProductTemplate;
-  const isWebsite = page.startsWith("website/") && !isBlog && !isCatalog;
-  const hasWebsiteChrome = isWebsite || isCatalog;
+  const isWebsite = page.startsWith("website/") && !isBlog && !isCatalog && !isChat;
+  const hasWebsiteChrome = isWebsite || isCatalog || isChat;
   const previewPage = portalEditorPreviewPage(page, catalog);
   const product = portalEditorProduct(catalog, `website/${previewPage}`);
   const isAccountEntry = page === portalAccountEntryPage.id;
@@ -172,6 +173,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   const websitePageLabel = isProduct ? product?.name ?? "Product page"
     : isProductTemplate ? portalEditorProductTemplateLabel
     : isCatalog ? portalEditorCatalogPageLabel
+    : isChat ? portalEditorChatPage.label
     : isBlog ? website.blogPosts?.find(post => page === `website/blog/${post.slug}`)?.title ?? "Blog"
     : websitePage.title;
   const selectedPage = page.startsWith("website/") || isAccountEntry
@@ -451,7 +453,10 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
         remember();
         setDesign(next.data);
         const nextPages = new Set(portalWebsiteEditorPages({ ...next.data, website: portalWebsiteEditorDesign(next.data) }, true).map(item => item.id));
-        if (websiteCatalogLanding(portalWebsiteDesign(next.data))) nextPages.add(portalEditorCatalogPage);
+        if (websiteCatalogLanding(portalWebsiteDesign(next.data))) {
+          nextPages.add(portalEditorCatalogPage);
+          nextPages.add(portalEditorChatPage.id);
+        }
         cancelCatalogRequest();
         setPage(current => (nextPages.has(current) || portalEditorProduct(catalog, current)) ? current : "website/home");
         setPanel("page");
@@ -770,8 +775,6 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
               onChange={event => updateHeader({ helpLink: event.target.value.trim() ? event.target.value : undefined })} /></Label>
             <Label className="pb-field">Support phone<Input aria-label="Support phone" type="tel" value={websiteHeader?.supportPhone ?? ""} maxLength={30}
               onChange={event => updateHeader({ supportPhone: event.target.value.trim() ? event.target.value : undefined })} /></Label>
-            <Label className="pb-field">Chat support URL<Input aria-label="Chat support URL" type="url" value={websiteHeader?.supportChatUrl ?? ""} placeholder="https://…" maxLength={2000}
-              onChange={event => updateHeader({ supportChatUrl: event.target.value.trim() ? event.target.value : undefined })} /></Label>
           </EditorSettingsGroup>}
           <EditorSettingsGroup title="Colors">
             <EditorColor label="Header background" value={websiteHeader?.background ?? ""} fallback={appearance.colorScheme === "dark" ? "#0a0a0a" : "#ffffff"}
@@ -786,6 +789,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
             <EditorToggle label="Show sign up" checked={websiteHeader?.showSignUp ?? Boolean(catalogSource)} onChange={showSignUp => updateHeader({ showSignUp })} />
             <EditorToggle label="Show quote cart" checked={websiteHeader?.showQuoteCart ?? true} onChange={showQuoteCart => updateHeader({ showQuoteCart })} />
             <EditorToggle label="Show search" checked={websiteHeader?.showSearch ?? true} onChange={showSearch => updateHeader({ showSearch })} />
+            {catalogSource && <EditorToggle label="Show chat support" checked={websiteHeader?.showChatSupport ?? true} onChange={showChatSupport => updateHeader({ showChatSupport })} />}
           </EditorSettingsGroup>
         </> : <>
           <Label className="pb-field">Brand name<Input value={design.brandName} maxLength={80} onChange={event => update("brandName", event.target.value)} /></Label>

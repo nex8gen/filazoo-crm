@@ -12,6 +12,7 @@ export const catalogWebsitePublicationCapability = { websitePublicationFormat: "
 export const storefrontWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v6" } as const;
 export const responsiveHeaderWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v7" } as const;
 export const sharedContentWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v8" } as const;
+export const guestChatWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v9" } as const;
 
 function isBlogLink(link: string) {
   return link === "blog" || link.startsWith("blog/");
@@ -30,8 +31,9 @@ function blockUsesCatalogLink(block: PortalWebsiteBlock): boolean {
 }
 
 function requiredWebsiteCapability({ logoUrl, website }: PortalDesign) {
-  if (website?.pages.some(page => page.contentId)) return sharedContentWebsitePublicationCapability;
   const header = website?.header;
+  if (header?.showChatSupport !== undefined) return guestChatWebsitePublicationCapability;
+  if (website?.pages.some(page => page.contentId)) return sharedContentWebsitePublicationCapability;
   if ([header?.mobileLogoUrl, header?.mobileLogoWidth, header?.mobileMenuId, header?.showSignIn,
     header?.showSignUp, header?.showQuoteCart, header?.showSearch].some(value => value !== undefined)) {
     return responsiveHeaderWebsitePublicationCapability;

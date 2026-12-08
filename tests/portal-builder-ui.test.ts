@@ -152,6 +152,7 @@ const { PortalWebsite } = load("components/portal-website.tsx", {
   "@/lib/product-variants": { variantSwatch },
   "@/lib/website-catalog": catalogTools,
   "@/components/portal-website-elements": websiteElements,
+  "@/components/website-chat": { WebsiteChat: () => React.createElement("h1", null, "Chat support") },
   "@/lib/website-page-content": websitePageContent,
   "@/components/portal-website-quote-cart": load("components/portal-website-quote-cart.tsx", { "@/lib/website-catalog": catalogTools }),
 });
@@ -1170,10 +1171,12 @@ test("header settings save device logos, menus, support links, colors and visibi
 
     await editField(ui.host, '[aria-label="Help link"]', "/pages/contact");
     await editField(ui.host, '[aria-label="Support phone"]', "+1 (555) 555-0123");
-    await editField(ui.host, '[aria-label="Chat support URL"]', "https://example.test/chat");
+    assert.equal(panel.querySelector('[aria-label="Chat support URL"]'), null);
     const support = ui.host.querySelector(".pws-utility-links")!;
     assert.ok(support.querySelector('[href="tel:+15555550123"]'));
-    assert.ok(support.querySelector('[href="https://example.test/chat"]'));
+    assert.ok(support.querySelector('button.pws-utility-chat'));
+    await toggleSetting(ui.host, "Show chat support");
+    assert.equal(support.querySelector('.pws-utility-chat'), null);
     await editField(ui.host, '[aria-label="Support phone"]', "");
     assert.equal(support.querySelector('[href^="tel:"]'), null);
 
@@ -1200,7 +1203,7 @@ test("header settings save device logos, menus, support links, colors and visibi
     const settings = design.website?.header;
     assert.deepEqual([settings?.logoUrl, settings?.mobileLogoUrl, settings?.logoWidth, settings?.mobileLogoWidth], [desktopLogo, mobileLogo, 180, 76]);
     assert.deepEqual([settings?.menuId, settings?.mobileMenuId, settings?.background, settings?.color], ["desktop", "mobile", "#dceeff", "#102030"]);
-    assert.deepEqual([settings?.helpLink, settings?.supportPhone, settings?.supportChatUrl], ["/pages/contact", undefined, "https://example.test/chat"]);
+    assert.deepEqual([settings?.helpLink, settings?.supportPhone, settings?.showChatSupport], ["/pages/contact", undefined, false]);
     assert.deepEqual([settings?.showSignIn, settings?.showSignUp, settings?.showQuoteCart, settings?.showSearch], [false, false, false, false]);
     assert.equal(design.website?.footer?.showNavigation, true);
     assert.equal(designTools.portalDesignSchema.safeParse(design).success, true);

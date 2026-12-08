@@ -1,6 +1,6 @@
 import { portalWebsiteTemplates, type PortalDesign, type PortalWebsite } from "./portal-design.ts";
 import { portalPages } from "./portal-theme-model.ts";
-import { portalWebsiteDesign, websiteCatalogLanding } from "./portal-website-design.ts";
+import { portalWebsiteDesign, websiteCatalogLanding, websiteChatEnabled } from "./portal-website-design.ts";
 import { websiteProductRouteSegment } from "./portal-website-routes.ts";
 import type { WebsiteCatalogPage } from "./website-catalog.ts";
 
@@ -12,6 +12,7 @@ export const portalEditorProductTemplatePage = "website/pages/product";
 export const portalEditorProductTemplateLabel = "Product template";
 export const portalEditorCatalogPage = "website/products";
 export const portalEditorCatalogPageLabel = "Product catalog";
+export const portalEditorChatPage = { id: "website/chat", label: "Chat support" } as const;
 
 export function portalEditorWebsitePage(route: string, website: PortalWebsite) {
   if (route === "account") return "home";
@@ -38,6 +39,8 @@ export function portalEditorPageSections(design: PortalDesign, website: PortalWe
   const custom = website.pages.filter(page => page.id !== "home" && !portalWebsiteTemplates.some(template => template.id === page.id));
   const posts = website.blogPosts?.filter(post => includeHidden || post.enabled) ?? [];
   const products = catalog?.products.flatMap(product => product.segment ? [{ id: `website/products/${product.segment}`, label: product.name, enabled: true }] : []) ?? [];
+  const storefront = portalWebsiteDesign(design);
+  const chatEnabled = websiteChatEnabled(storefront);
   return [
     { id: "website/home", label: home?.title ?? "Home page", enabled: true },
     ...portalWebsiteTemplates.flatMap(template => {
@@ -45,7 +48,8 @@ export function portalEditorPageSections(design: PortalDesign, website: PortalWe
       const label = template.id === "product" ? portalEditorProductTemplateLabel : template.label;
       return page && (includeHidden || page.enabled) ? [{ id: `website/pages/${page.id}`, label, enabled: page.enabled }] : [];
     }),
-    ...(websiteCatalogLanding(portalWebsiteDesign(design)) ? [{ id: portalEditorCatalogPage, label: portalEditorCatalogPageLabel, enabled: true }] : []),
+    ...(websiteCatalogLanding(storefront) ? [{ id: portalEditorCatalogPage, label: portalEditorCatalogPageLabel, enabled: true },
+      ...(includeHidden || chatEnabled ? [{ ...portalEditorChatPage, enabled: chatEnabled }] : [])] : []),
     { id: "pages", label: "Pages", pages: custom.filter(page => includeHidden || page.enabled).map(page => ({ id: `website/pages/${page.id}`, label: page.title, enabled: page.enabled })) },
     ...(products.length ? [{ id: "products" as const, label: "Products", pages: products }] : []),
     ...(posts.length ? [{ id: "blog" as const, label: "Blog", pages: [

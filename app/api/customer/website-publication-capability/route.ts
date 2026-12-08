@@ -1,12 +1,12 @@
 import {
-  catalogWebsitePublicationCapability, currentWebsitePublicationCapability, managedLogoWebsitePublicationCapability,
+  catalogWebsitePublicationCapability, currentWebsitePublicationCapability, guestChatWebsitePublicationCapability, managedLogoWebsitePublicationCapability,
   responsiveHeaderWebsitePublicationCapability, sharedContentWebsitePublicationCapability, storefrontWebsitePublicationCapability, websitePublicationCapability,
 } from "@/lib/website-publication";
 
 export function GET(request: Request) {
   const format = new URL(request.url).searchParams.get("format");
   const capability = [currentWebsitePublicationCapability, managedLogoWebsitePublicationCapability, catalogWebsitePublicationCapability,
-    storefrontWebsitePublicationCapability, responsiveHeaderWebsitePublicationCapability, sharedContentWebsitePublicationCapability,
+    storefrontWebsitePublicationCapability, responsiveHeaderWebsitePublicationCapability, sharedContentWebsitePublicationCapability, guestChatWebsitePublicationCapability,
   ].find(item => item.websitePublicationFormat === format) ?? websitePublicationCapability;
   return Response.json(capability, { headers: { "Cache-Control": "no-store" } });
 }

@@ -4,7 +4,7 @@ import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type 
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, Building2, ChevronDown, Mail, MessageSquareMore, Package, Phone, Search, ShoppingCart, UserRound, X } from "lucide-react";
 import type { PortalWebsitePage, WebsiteMenuItem } from "@/lib/portal-design";
-import { defaultWebsiteNavigation, portalWebsiteDesign, visibleWebsiteNavigation, visibleWebsiteRoute, websiteCatalogLanding, websiteMenuHref, websiteMenuNavigation, websiteMenuRoute, websitePageIsVisible, websiteProductTemplate, websiteQuoteTarget, type PublicWebsiteDesign } from "@/lib/portal-website-design";
+import { defaultWebsiteNavigation, portalWebsiteDesign, visibleWebsiteNavigation, visibleWebsiteRoute, websiteCatalogLanding, websiteChatEnabled, websiteMenuHref, websiteMenuNavigation, websiteMenuRoute, websitePageIsVisible, websiteProductTemplate, websiteQuoteTarget, type PublicWebsiteDesign } from "@/lib/portal-website-design";
 import { sanitizeWebsitePageContent } from "@/lib/website-page-content";
 import { publicWebsiteBlocks, safeWebsiteLink, websiteBinding, websiteCatalogEditorialBlocks, websiteSectionBlocks } from "@/lib/portal-website-blocks";
 import { portalWebsitePresentation, portalWebsiteText } from "@/lib/portal-website-presentation";
@@ -12,6 +12,7 @@ import { variantSwatch } from "@/lib/product-variants";
 import { websiteCatalogSearch, websiteCatalogSearchLimit, websiteSectionUsesCatalog, type WebsiteCatalogPage, type WebsiteCatalogProduct } from "@/lib/website-catalog";
 import { websiteProductRouteSegment, websiteRoutePattern } from "@/lib/portal-website-routes";
 import { PortalWebsiteElements, PortalWebsiteSlideshow } from "@/components/portal-website-elements";
+import { WebsiteChat } from "@/components/website-chat";
 import { WebsiteQuoteCart, useWebsiteQuoteCart } from "@/components/portal-website-quote-cart";
 import "./portal-website.css";
 
@@ -237,6 +238,8 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
   const blogPost = page.startsWith("blog/") ? website.blogPosts?.find(post => (preview || post.enabled) && post.slug === page.slice("blog/".length)) : undefined;
   const { header, footer } = website;
   const storefrontHeader = Boolean(catalogLanding && header?.enabled !== false);
+  const chatEnabled = websiteChatEnabled(website);
+  const chatPage = page === "chat" && (preview || chatEnabled);
   const stickyStorefrontHeader = storefrontHeader && header?.sticky;
   const showQuoteCart = storefrontHeader && header?.showQuoteCart !== false && !thumbnail;
   useEffect(() => {
@@ -439,10 +442,10 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
   const help = headerDestination(header?.helpLink, helpLabel)
     ?? (quoteTarget ? destination(quoteTarget.route, helpLabel, "", undefined, contactFragment) : utilityEmail && <a href={utilityEmail}>{helpLabel}</a>);
   const phone = header?.supportPhone && safeWebsiteLink(`tel:${header.supportPhone.replace(/[^+\d]/g, "")}`);
-  const chat = header?.supportChatUrl && safeWebsiteLink(header.supportChatUrl);
+  const chat = chatEnabled && destination("chat", <><MessageSquareMore aria-hidden="true" />{t("Chat support")}</>, "pws-utility-chat");
   const utilityLinks = (help || phone || chat) && <div className="pws-utility-links">
     {help}{phone && <a href={phone}><Phone aria-hidden="true" fill="currentColor" />{header?.supportPhone}</a>}
-    {chat && <a className="pws-utility-chat" href={chat} target="_blank" rel="noopener noreferrer"><MessageSquareMore aria-hidden="true" />{t("Chat support")}</a>}
+    {chat}
   </div>;
   const accountMenuLabel = showSignIn ? header?.accountLabel || t(showSignUp ? "Sign in / Register" : "Sign in") : t("Register");
   const accountMenu = (showSignIn || showSignUp) && <details className="pws-account-menu" onBlur={event => {
@@ -494,7 +497,8 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
       {websiteHeader}
     </div> : <>{announcementBar}{websiteHeader}</>}
     <Content id={thumbnail ? undefined : "website-content"} className="pws-content">
-      {!current && !blogIndex && !blogPost && !detailProduct && <section className="pws-empty"><h1>{t("This page isn’t available")}</h1>{destination("home", <>{t("Back to home")}<ArrowRight /></>, "pws-button")}</section>}
+      {!current && !blogIndex && !blogPost && !detailProduct && !chatPage && <section className="pws-empty"><h1>{t("This page isn’t available")}</h1>{destination("home", <>{t("Back to home")}<ArrowRight /></>, "pws-button")}</section>}
+      {chatPage && <WebsiteChat key={workspaceKey} workspaceId={workspaceKey} language={presentation.lang} preview={preview || thumbnail} />}
       {detailProduct && <CatalogProductDetail product={detailProduct} back={productBackLink()} quoteAction={productActions} t={t} focusHeading={Boolean(previewProduct)}
         editHandle={editHandle("product-details", "Product details", "product")} selected={selectedSectionArea === "product" && selectedSection === "product-details"} onClick={selectSectionSurface("product-details", "product")} />}
       {requestedProduct && <section className="pws-section pws-quote-request" id="website-quote-request">

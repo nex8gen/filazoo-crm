@@ -7,6 +7,7 @@ import type { Metadata } from "next";
 import ts from "typescript";
 import { defaultPortalDesign } from "../lib/portal-design.ts";
 import * as websiteTools from "../lib/portal-website-design.ts";
+import * as presentationTools from "../lib/portal-website-presentation.ts";
 import * as routeTools from "../lib/portal-website-routes.ts";
 import * as contentTools from "../lib/website-page-content.ts";
 
@@ -48,6 +49,7 @@ test("published website titles and descriptions come from the site's public desi
     } },
     "@/lib/portal-domains": { portalRequestHost: (hostname: string) => hostname },
     "@/lib/portal-website-design": websiteTools,
+    "@/lib/portal-website-presentation": presentationTools,
     "@/lib/portal-website-routes": routeTools,
     "@/lib/website-page-content": contentTools,
   };
@@ -71,6 +73,9 @@ test("published website titles and descriptions come from the site's public desi
   assert.equal(absoluteTitle(await exports.publicWebsiteMetadata("tenant-a", "products/~bWlzc2luZw")), "Website");
   assert.equal(absoluteTitle(await exports.publicWebsiteMetadata("tenant-b", `products/${product.segment}`)), "Website");
   assert.equal(absoluteTitle(await exports.portalDomainMetadata("products")), "Products · Print Shop");
+  const chat = await exports.portalDomainMetadata("chat");
+  assert.equal(absoluteTitle(chat), "Chat support · Print Shop");
+  assert.equal(typeof chat.robots === "object" && chat.robots?.index, false);
   assert.equal(absoluteTitle(await exports.publicWebsiteMetadata("tenant-b", "products")), "Website");
   assert.deepEqual(productReads, [["tenant-a", product.segment], ["tenant-a", "~bWlzc2luZw"]]);
 

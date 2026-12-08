@@ -228,3 +228,18 @@ test("shared page identities require a reader that supports the stored page form
   currentReader = true;
   await capability.requireProductionWebsiteSupport(design);
 });
+
+test("guest chat visibility requires the chat-capable website reader", async () => {
+  let supportsChat = false;
+  const capability = publicationModule(async input => {
+    const url = new URL(String(input));
+    assert.equal(url.searchParams.get("format"), "workspace-website-design-v9");
+    return Response.json(supportsChat ? capability.guestChatWebsitePublicationCapability : capability.sharedContentWebsitePublicationCapability);
+  }, { VERCEL_PROJECT_PRODUCTION_URL: "filazoo-crm.vercel.app" });
+  const design = legacyDesign();
+  design.website.pages[1].contentId = "original-page-address";
+  design.website.header = { showChatSupport: false };
+  await assert.rejects(capability.requireProductionWebsiteSupport(design), /live website does not support these changes/);
+  supportsChat = true;
+  await capability.requireProductionWebsiteSupport(design);
+});

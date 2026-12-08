@@ -50,8 +50,9 @@ export function websitePageIsVisible(page: Pick<PortalWebsitePage, "enabled" | "
   return page.enabled && (!page.publishAt || Date.parse(page.publishAt) <= now);
 }
 
-export function visibleWebsiteRoute(website: Pick<PortalWebsite, "pages" | "blogPosts">, page: string) {
+export function visibleWebsiteRoute(website: Pick<PortalWebsite, "pages" | "blogPosts" | "header">, page: string) {
   if (page === "products") return Boolean(websiteCatalogLanding(website));
+  if (page === "chat") return websiteChatEnabled(website);
   if (!websiteRoutePattern.test(page)) return false;
   if (isWebsiteAccountRoute(page)) return true;
   if (page === "blog") return website.blogPosts?.some(post => post.enabled) ?? false;
@@ -70,6 +71,10 @@ export function websiteCatalogLanding(website: Pick<PortalWebsite, "pages">) {
   const pages = website.pages.filter(page => websitePageIsVisible(page) && page.sections.some(websiteSectionUsesCatalog));
   return pages.find(page => page.id === "category") ?? pages.find(page => page.id === "products")
     ?? pages.find(page => page.id !== "product") ?? pages[0];
+}
+
+export function websiteChatEnabled(website: Pick<PortalWebsite, "pages" | "header">) {
+  return website.header?.enabled !== false && website.header?.showChatSupport !== false && Boolean(websiteCatalogLanding(website));
 }
 
 export function websiteQuoteTarget(website: Pick<PortalWebsite, "pages">) {
@@ -96,7 +101,7 @@ export function websiteMenuNavigation(website: PublicPortalWebsite, area: "heade
   return settings?.navigation ?? fallback;
 }
 
-export function visibleWebsiteNavigation(navigation: WebsiteMenuItem[], website: Pick<PortalWebsite, "pages" | "blogPosts">): WebsiteMenuItem[] {
+export function visibleWebsiteNavigation(navigation: WebsiteMenuItem[], website: Pick<PortalWebsite, "pages" | "blogPosts" | "header">): WebsiteMenuItem[] {
   return navigation.flatMap(item => {
     if (!item.enabled) return [];
     const route = websiteMenuRoute(item.link);
@@ -131,6 +136,7 @@ export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
       navigation: navigation(website.navigation),
       header: header?.enabled === false ? { enabled: false } : header && {
         ...header,
+        supportChatUrl: undefined,
         menuId: undefined,
         mobileMenuId: undefined,
         showBrand: header.showBrand ?? (header.showLogo === false ? showHeaderBrand : undefined),

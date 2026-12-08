@@ -6,12 +6,18 @@ import { getPublicWebsite } from "@/lib/data/public-website";
 import { readWebsiteCatalogProduct } from "@/lib/data/website-catalog";
 import { portalRequestHost } from "@/lib/portal-domains";
 import { portalWebsiteDesign, visibleWebsiteRoute, websiteCatalogLanding, type PublicWebsiteDesign } from "@/lib/portal-website-design";
+import { portalWebsiteText } from "@/lib/portal-website-presentation";
 import { isWebsiteAccountRoute, isWebsiteRoute, websiteProductRouteSegment } from "@/lib/portal-website-routes";
 import type { WebsiteCatalogProduct } from "@/lib/website-catalog";
 import { websitePageContentText } from "@/lib/website-page-content";
 
 function websiteMetadata(design: PublicWebsiteDesign | null, page: string, product?: WebsiteCatalogProduct | null): Metadata {
   const website = design && portalWebsiteDesign(design);
+  if (page === "chat") {
+    const label = portalWebsiteText(website?.appearance?.language ?? "en", "Chat support");
+    const brand = website && visibleWebsiteRoute(website, page) ? website.header?.brandName || design?.brandName : undefined;
+    return { title: { absolute: brand ? `${label} · ${brand}` : label }, description: null, referrer: "no-referrer", robots: { index: false, follow: false } };
+  }
   if (isWebsiteAccountRoute(page)) {
     const label = page === "account/sign-in" ? "Sign in" : page === "account/sign-up" ? "Sign up" : website?.header?.accountLabel || "Customer account";
     const brand = website?.header?.brandName || design?.brandName;

@@ -223,7 +223,7 @@ export const portalWebsiteSchema = z.object({
     mobileLogoUrl: websiteImageUrlSchema.optional(), mobileLogoWidth: z.number().int().min(40).max(240).optional(),
     menuId: websiteMenuIdSchema.optional(), mobileMenuId: websiteMenuIdSchema.optional(), showNavigation: z.boolean().optional(),
     showAccount: z.boolean().optional(), showSignIn: z.boolean().optional(), showSignUp: z.boolean().optional(),
-    showQuoteCart: z.boolean().optional(), showSearch: z.boolean().optional(),
+    showQuoteCart: z.boolean().optional(), showSearch: z.boolean().optional(), showChatSupport: z.boolean().optional(),
     accountLabel: z.string().trim().max(60).optional(), logoWidth: z.number().int().min(40).max(240).optional(),
     supportPhone: websiteSupportPhoneSchema.optional(), supportChatUrl: websiteChatUrlSchema.optional(),
     helpLink: websiteHeaderDestinationSchema.optional(), registrationLink: websiteHeaderDestinationSchema.optional(),
