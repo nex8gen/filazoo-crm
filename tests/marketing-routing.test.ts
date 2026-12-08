@@ -8,6 +8,8 @@ import { NextRequest, NextResponse } from "next/server.js";
 import { chatPartnerClips, chatPartnerMediaDirectory, isChatPartnerVideoPath } from "../lib/ai/chat-partner-media.ts";
 import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "../lib/marketing.ts";
 import { isPlatformHost, portalRequestHost } from "../lib/portal-domains.ts";
+import { isWebsiteRoute } from "../lib/portal-website-routes.ts";
+import { websiteRedirectSource } from "../lib/website-redirects.ts";
 
 const require = createRequire(import.meta.url);
 function fixture() {
@@ -17,6 +19,8 @@ function fixture() {
     "@/lib/ai/chat-partner-media": { isChatPartnerVideoPath },
     "@/lib/marketing": { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH },
     "@/lib/portal-domains": { isPlatformHost: (host: string) => isPlatformHost(host, {}), portalRequestHost },
+    "@/lib/portal-website-routes": { isWebsiteRoute },
+    "@/lib/website-redirects": { websiteRedirectSource },
     "@/lib/supabase/proxy": { updateSession: async (request: NextRequest) => { calls.session++; return NextResponse.next({ request: { headers: request.headers } }); } },
     "@/lib/data/portal-domain-routing": { findPortalDomain: async () => { calls.portal++; return null; } },
   };

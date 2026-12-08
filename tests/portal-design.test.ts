@@ -4,8 +4,10 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
-import { defaultPortalDesign, portalDesignSchema, portalFeatureAllowed, portalAccentForeground, canManagePortal } from "../lib/portal-design.ts";
+import { defaultPortalDesign, portalDesignSchema, portalFeatureAllowed, portalAccentForeground, canManagePortal, websiteLinkSchema } from "../lib/portal-design.ts";
 import { portalPreviewData } from "../lib/portal-preview.ts";
+import { portalWebsiteDesign } from "../lib/portal-website-design.ts";
+import { websiteImagePath } from "../lib/website-image.ts";
 
 test("portal designs validate text, branding, section identity and executable URLs", () => {
   const design = defaultPortalDesign();
@@ -21,6 +23,37 @@ test("portal designs validate text, branding, section identity and executable UR
   assert.equal(portalDesignSchema.safeParse({ ...design, sections: [...design.sections, design.sections[0]] }).success, false);
   assert.equal(portalDesignSchema.safeParse({ ...design, sections: design.sections.slice(1) }).success, false);
   assert.equal(portalDesignSchema.safeParse({ ...design, sections: design.sections.map(s => ({ ...s, enabled: false })) }).success, true);
+});
+
+test("theme and header logos accept scoped website image paths", () => {
+  const design = defaultPortalDesign();
+  const website = portalWebsiteDesign(design);
+  const logoUrl = websiteImagePath("29ff5b92-60b9-46c6-918c-8d05daa4299f", "843265ed-1c73-4be0-9f87-a47554e087ef");
+  const parsed = portalDesignSchema.parse({ ...design, logoUrl, website: { ...website, header: { logoUrl } } });
+  assert.equal(parsed.logoUrl, logoUrl);
+  assert.equal(parsed.website?.header?.logoUrl, logoUrl);
+  assert.equal(portalDesignSchema.safeParse({ ...parsed, logoUrl: `${logoUrl}?other=1` }).success, false);
+  assert.equal(portalDesignSchema.safeParse({ ...parsed, website: { ...website, header: { logoUrl: "/not-a-website-image" } } }).success, false);
+});
+
+test("website blog post validation accepts existing websites and rejects ambiguous or unusable posts", () => {
+  const design = defaultPortalDesign();
+  const website = portalWebsiteDesign(design);
+  const post = { id: "one", slug: "company-news", title: "Company news", excerpt: "", body: "  ", enabled: false };
+  assert.equal(portalDesignSchema.parse({ ...design, website }).website?.blogPosts, undefined);
+  assert.equal(portalDesignSchema.parse({ ...design, website: { ...website, blogPosts: [post] } }).website?.blogPosts?.[0].body, "");
+
+  for (const blogPosts of [
+    [{ ...post, slug: "../not-a-slug" }],
+    [{ ...post, slug: "Company-news" }],
+    [{ ...post, slug: "a".repeat(65) }],
+    [{ ...post, enabled: true }],
+    [post, { ...post, id: "two" }],
+    [post, { ...post, slug: "different-address" }],
+  ]) assert.equal(portalDesignSchema.safeParse({ ...design, website: { ...website, blogPosts } }).success, false);
+
+  for (const link of ["blog", "blog/company-news", "pages/About_Us", "#anchor"]) assert.equal(websiteLinkSchema.safeParse(link).success, true);
+  for (const link of ["blog/../account", "blog/Company-news", "blog/company%2Fnews"]) assert.equal(websiteLinkSchema.safeParse(link).success, false);
 });
 
 test("hidden portal sections are redacted before reaching the customer browser", () => {

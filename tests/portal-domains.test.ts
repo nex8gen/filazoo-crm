@@ -8,6 +8,9 @@ import * as marketing from "../lib/marketing.ts";
 import ts from "typescript";
 import { NextRequest } from "next/server.js";
 import * as domains from "../lib/portal-domains.ts";
+import { isWebsiteRoute } from "../lib/portal-website-routes.ts";
+import { isChatPartnerVideoPath } from "../lib/ai/chat-partner-media.ts";
+import { websiteRedirectSource } from "../lib/website-redirects.ts";
 
 const require = createRequire(import.meta.url);
 function load<T>(file: string, deps: Record<string, unknown>, env: Record<string, string> = {}, globals: Record<string, unknown> = {}): T {
@@ -143,13 +146,25 @@ test("host lookup independently rejects cross-workspace invoice capabilities and
 
 test("custom hosts serve customer routes and the welcome page, while staff, legacy and unknown hosts are blocked", async () => {
   let status = "connected";
-  const api = load<typeof import("../proxy.ts")>("proxy.ts", { "@/lib/marketing": marketing, "@/lib/portal-domains": domains, "@/lib/data/portal-domain-routing": { findPortalDomain: async (hostname: string) => hostname === "portal.example.com" ? { workspace_id: "tenant-a", status } : null }, "@/lib/supabase/proxy": { updateSession: async () => new Response("customer") } });
+  const api = load<typeof import("../proxy.ts")>("proxy.ts", {
+    "@/lib/marketing": marketing, "@/lib/portal-domains": domains, "@/lib/portal-website-routes": { isWebsiteRoute },
+    "@/lib/ai/chat-partner-media": { isChatPartnerVideoPath }, "@/lib/website-redirects": { websiteRedirectSource },
+    "@/lib/data/public-website": { readPublishedWebsiteRedirect: async (workspace: string, path: string) =>
+      workspace === "tenant-a" && path === "/old-about" ? "/pages/about?via=old#details" : undefined },
+    "@/lib/data/portal-domain-routing": { findPortalDomain: async (hostname: string) => hostname === "portal.example.com" ? { workspace_id: "tenant-a", status } : null },
+    "@/lib/supabase/proxy": { updateSession: async () => new Response("customer") },
+  });
   assert.equal((await api.proxy(new NextRequest("https://portal.example.com/"))).headers.get("x-middleware-rewrite"), "https://portal.example.com/customer/domain");
-  for (const path of ["/account", "/pages/about", "/pages/contact"]) {
+  for (const origin of ["https://portal.example.com", "https://crm.filazoosupply.com/website/tenant-a"]) {
+    const response = await api.proxy(new NextRequest(`${origin}/old-about`));
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get("location"), `${origin}/pages/about?via=old#details`);
+  }
+  for (const path of ["/account", "/pages/about", "/pages/contact?quote=~UExBLTE", "/blog", "/blog/company-news", "/products?q=PLA&productsPage=2", "/products/~UExBLTE?from=home&section=home-products"]) {
     assert.equal((await api.proxy(new NextRequest(`https://portal.example.com${path}`))).headers.get("x-middleware-rewrite"), `https://portal.example.com/customer/domain${path}`);
   }
   assert.equal((await api.proxy(new NextRequest("https://portal.example.com/customer/invoices/id"))).status, 200);
-  for (const path of ["/login", "/companies", "/api/invoices", "/customer/legacy/id"]) assert.equal((await api.proxy(new NextRequest(`https://portal.example.com${path}`))).status, 404);
+  for (const path of ["/login", "/companies", "/api/invoices", "/customer/legacy/id", "/blog/Company-news", "/blog/company/news", "/products/PLA-1", "/products/~UExBLTE/other"]) assert.equal((await api.proxy(new NextRequest(`https://portal.example.com${path}`))).status, 404);
   status = "pending_ssl"; assert.equal((await api.proxy(new NextRequest("https://portal.example.com/"))).status, 404);
   assert.equal((await api.proxy(new NextRequest("https://unrelated.example.com/"))).status, 404);
 });

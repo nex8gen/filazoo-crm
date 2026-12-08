@@ -36,6 +36,11 @@ export function createPortalTemplate(id: string, brandName = "Your brand"): Port
     home.sections[1].alignment = "center";
     website.header = { sticky: true };
   }
+  hero.buttonLabel = "Browse products";
+  hero.buttonPage = "products";
+  website.pages.push({ id: "category", title: "Products", enabled: true, sections: [
+    { ...createWebsiteSection("products", "catalog"), title: "" },
+  ] });
   return { ...defaultPortalDesign(brandName), theme: template.theme, accent: template.accent, website,
     heading: "", welcome: "",
     sections: defaultPortalDesign().sections.map(section => ({ ...section, title: section.type === "tracking" ? "Your orders" : section.type === "messages" ? "Messages" : section.type === "invoice" ? "Invoices" : section.title })),

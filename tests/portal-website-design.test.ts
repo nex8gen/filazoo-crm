@@ -4,8 +4,14 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
-import { defaultPortalDesign, portalDesignSchema } from "../lib/portal-design.ts";
+import { defaultPortalDesign, portalDesignSchema, portalWebsiteRegularPageCount, portalWebsiteRegularPageLimit } from "../lib/portal-design.ts";
 import * as website from "../lib/portal-website-design.ts";
+import * as websiteBlocks from "../lib/portal-website-blocks.ts";
+import * as websitePresentation from "../lib/portal-website-presentation.ts";
+import * as websiteRoutes from "../lib/portal-website-routes.ts";
+import * as websiteCatalog from "../lib/website-catalog.ts";
+import type { WebsiteSearchParams } from "../lib/data/website-page-commerce.ts";
+import type { WebsiteCatalogPage, WebsiteCatalogProduct } from "../lib/website-catalog.ts";
 
 test("old themes retain private account content and gain independently editable website pages", () => {
   const design = defaultPortalDesign();
@@ -30,6 +36,68 @@ test("old themes retain private account content and gain independently editable 
   const publicContent = JSON.stringify(website.publicWebsiteDesign(design));
   assert.equal(publicContent.includes("Hidden website page content"), false);
   assert.equal(publicContent.includes("Hidden hero content"), false);
+});
+
+test("storefront templates are added only to the editor and respect saved pages", () => {
+  const design = defaultPortalDesign();
+  design.website = website.portalWebsiteDesign(design);
+  const { pages } = website.portalWebsiteEditorDesign(design);
+  const product = pages.find(page => page.id === "product")!;
+  const category = pages.find(page => page.id === "category")!;
+  assert.deepEqual(pages.slice(-2).map(page => page.id), ["product", "category"]);
+  assert.equal(product.enabled, true);
+  assert.equal(category.enabled, true);
+  assert.ok(product.sections.some(section => section.type === "image"));
+  assert.ok(category.sections.some(section => section.type === "products"));
+  assert.deepEqual(website.publicWebsiteDesign(design).website?.pages.map(page => page.id), ["home", "about", "contact"]);
+
+  const savedProduct = { ...product, title: "Our custom product", enabled: false };
+  design.website.pages.push(savedProduct);
+  const editablePages = website.portalWebsiteEditorDesign(design).pages;
+  assert.deepEqual(editablePages.filter(page => page.id === "product"), [savedProduct]);
+  assert.ok(editablePages.some(page => page.id === "category"));
+  design.website.pages.push(category);
+  const published = website.publicWebsiteDesign(portalDesignSchema.parse(design));
+  assert.deepEqual(published.website?.pages.map(page => page.id), ["home", "about", "contact", "category"]);
+});
+
+test("website appearance uses independent defaults and carries validated settings into the published site", () => {
+  const design = defaultPortalDesign();
+  assert.deepEqual(website.portalWebsiteAppearance(design), {
+    colorScheme: "light", font: "sans", language: "en", background: undefined, color: undefined,
+  });
+
+  const appearance = { colorScheme: "dark", font: "serif", language: "zh-CN", background: "#123456", color: "#abcdef" } as const;
+  design.website = { ...website.portalWebsiteDesign(design), appearance };
+  const saved = portalDesignSchema.parse(design);
+  assert.deepEqual(website.portalWebsiteEditorDesign(saved).appearance, appearance);
+  assert.deepEqual(website.portalWebsiteAppearance(website.publicWebsiteDesign(saved)), appearance);
+
+  design.website.appearance = { ...appearance, background: "#123", color: "" };
+  assert.equal(portalDesignSchema.safeParse(design).success, false);
+  assert.equal(website.portalWebsiteAppearance(design).background, undefined);
+  assert.equal(website.portalWebsiteAppearance(design).color, undefined);
+});
+
+test("website accents preserve readable text colors and adjust mid-tones that need stronger contrast", () => {
+  const onAccent = (accent: string) => Reflect.get(websitePresentation.portalWebsitePresentation({ accent }).style, "--website-on-accent");
+  assert.equal(onAccent(defaultPortalDesign().accent), "#ffffff");
+  assert.equal(onAccent("#7b7b7b"), "#000000");
+  assert.equal(onAccent("#efefef"), "#111827");
+  assert.equal(onAccent("#163b39"), "#ffffff");
+});
+
+test("storefront templates leave the existing website page quota available", () => {
+  const design = defaultPortalDesign();
+  const websiteDesign = website.portalWebsiteEditorDesign(design);
+  const count = portalWebsiteRegularPageCount(websiteDesign.pages);
+  for (let index = count; index < portalWebsiteRegularPageLimit; index++) {
+    websiteDesign.pages.push({ id: `custom-${index}`, title: `Custom page ${index}`, enabled: true, sections: [] });
+  }
+  assert.equal(portalDesignSchema.safeParse({ ...design, website: websiteDesign }).success, true);
+  websiteDesign.pages = websiteDesign.pages.filter(page => page.id !== "category");
+  websiteDesign.pages.push({ id: "over-limit", title: "Over limit", enabled: true, sections: [] });
+  assert.equal(portalDesignSchema.safeParse({ ...design, website: websiteDesign }).success, false);
 });
 
 test("website validation protects page identities and only permits secure images and internal buttons", () => {
@@ -91,22 +159,45 @@ test("domain website rendering never reads customer sessions and account access 
   let validPublication = true;
   const mints: [string, string][] = [];
   const filters: [string, unknown][] = [];
+  const product = { sku: "PETG-UNI", segment: "~UEVURy1VTkk", name: "Technical PETG", material: "PETG", diameter: "1.75 mm", weight: "1 kg", colors: [], imageUrl: "" };
+  const catalog: WebsiteCatalogPage = { products: [product], page: 2, hasNextPage: false };
+  const catalogReads: [string, number, string | undefined, boolean | undefined][] = [];
+  const productReads: [string, string][] = [];
   const design = defaultPortalDesign();
   design.heading = "Private account heading";
+  design.website = website.portalWebsiteDesign(design);
+  design.website.pages[0].sections.push(website.createWebsiteSection("products", "products"));
+  design.website.blogPosts = [
+    { id: "news", slug: "local-news", title: "Local news", excerpt: "", body: "Website update", enabled: true },
+    { id: "hidden", slug: "hidden-news", title: "Hidden news", excerpt: "", body: "Private blog content", enabled: false },
+  ];
   const require = createRequire(import.meta.url);
   const deps: Record<string, unknown> = {
+    "server-only": {},
+    "next/server": { connection: async () => {} },
     "next/headers": { headers: async () => new Headers({ host: "portal.example.com" }), cookies: async () => { cookiesRead++; return { get: () => token ? { value: token } : undefined }; } },
     "next/navigation": { notFound: () => { throw new Error("not-found"); }, redirect: (url: string) => { throw new Error(`redirect:${url}`); } },
     "@/lib/data/portal-domain-routing": { findPortalDomain: async () => ({ workspace_id: "tenant-a", status: "connected" }) },
     "@/lib/billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, "tenant-a"); assert.equal(feature, "website"); return hasWebsite; } },
     "@/lib/workspace-context": { withWorkspaceContext: async (id: string, work: () => unknown) => { assert.equal(id, "tenant-a"); return work(); } },
     "@/lib/data/portal-design": { findPublishedPortalDesign: async () => published ? design : null },
-    "@/lib/data/public-website": { readPublicWebsitePublication: async (id: string) => {
-      assert.equal(id, "tenant-a");
-      if (!published) return { status: "unpublished" };
-      if (!hasWebsite || !validPublication) return { status: "unavailable" };
-      return { status: "published", design: website.publicWebsiteDesign(design) };
-    } },
+    "@/lib/data/public-website": {
+      readPublicWebsitePublication: async (id: string) => {
+        assert.equal(id, "tenant-a");
+        if (!published) return { status: "unpublished" };
+        if (!hasWebsite || !validPublication) return { status: "unavailable" };
+        return { status: "published", design: website.publicWebsiteDesign(design) };
+      },
+      getPublicWebsite: async (id: string) => id === "tenant-a" && published && hasWebsite && validPublication ? website.publicWebsiteDesign(design) : null,
+    },
+    "@/lib/data/website-catalog": {
+      readWebsiteCatalog: async (id: string, options: { page: number; query?: string; skuOnly?: boolean }) => {
+        catalogReads.push([id, options.page, options.query, options.skuOnly]);
+        if (options.query === "catalog error") throw new Error("catalog temporarily unavailable");
+        return catalog;
+      },
+      readWebsiteCatalogProduct: async (id: string, segment: string) => { productReads.push([id, segment]); return segment === product.segment ? product : null; },
+    },
     "@/lib/portal-design": { defaultPortalDesign },
     "@/lib/supabase/control": { createSupabaseControl: () => ({ from: () => {
       sessionReads++;
@@ -117,46 +208,102 @@ test("domain website rendering never reads customer sessions and account access 
     "@/lib/customer-portal-crypto": { portalHash: () => "hashed-token" },
     "@/lib/portal-domains": { portalRequestHost: (host: string) => host },
     "@/lib/portal-website-design": website,
+    "@/lib/portal-website-blocks": websiteBlocks,
+    "@/lib/website-catalog": websiteCatalog,
+    "@/lib/portal-website-routes": websiteRoutes,
+    "@/lib/portal-website-presentation": websitePresentation,
     "@/components/portal-website": { PortalWebsite: "website" },
     "@/lib/website-performance-token": { mintWebsitePerformanceToken: (workspaceId: string, hostname: string) => { mints.push([workspaceId, hostname]); return "signed"; } },
     "@/components/website-performance-reporter": { WebsitePerformanceReporter: "website-performance" },
   };
-  type Website = { type: string; props: { design: unknown } };
+  type Website = { type: string; props: { design: unknown; catalog?: WebsiteCatalogPage; product?: WebsiteCatalogProduct; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogReturn?: string; quoteProduct?: WebsiteCatalogProduct } };
   type Reporter = { type: string; props: { token: string } };
-  const exports = {} as { PortalDomainPage: (props: { page?: string }) => Promise<{ props: { children: [Website, Reporter | null] } }> };
-  const code = ts.transpileModule(readFileSync("components/portal-domain-page.tsx", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  vm.runInNewContext(code, { exports, Date, require: (name: string) => deps[name] ?? require(name) });
-  for (const page of ["home", "pages/about", "pages/contact"]) {
-    const [publicWebsite, reporter] = (await exports.PortalDomainPage({ page })).props.children;
-    assert.equal(JSON.stringify(publicWebsite.props.design).includes("Private account heading"), false);
+  type WebsiteRender = Promise<{ props: { children: [Website, Reporter | null] } }>;
+  function load<T>(path: string) {
+    const exports = {} as T;
+    const code = ts.transpileModule(readFileSync(path, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+    vm.runInNewContext(code, { exports, Date, URLSearchParams, require: (name: string) => deps[name] ?? require(name) });
+    return exports;
+  }
+  deps["@/lib/data/website-page-commerce"] = load("lib/data/website-page-commerce.ts");
+  const { PortalDomainPage } = load<{ PortalDomainPage: (props: { page?: string; searchParams?: Promise<WebsiteSearchParams> }) => WebsiteRender }>("components/portal-domain-page.tsx");
+  for (const page of ["home", "pages/about", "pages/contact", "blog", "blog/local-news"]) {
+    const [publicWebsite, reporter] = (await PortalDomainPage({ page, searchParams: Promise.resolve({ productsPage: "2", q: "ignored", sku: "1", quote: product.segment }) })).props.children;
+    assert.doesNotMatch(JSON.stringify(publicWebsite.props.design), /Private account heading|Private blog content/);
+    if (page === "home") assert.deepEqual(publicWebsite.props.catalog, catalog);
+    assert.equal(publicWebsite.props.catalogSearch, undefined);
+    assert.equal(publicWebsite.props.catalogSkuOnly, undefined);
+    assert.equal(publicWebsite.props.quoteProduct, page === "pages/contact" ? product : undefined);
     assert.equal(reporter?.type, "website-performance"); assert.equal(reporter?.props.token, "signed");
   }
+  const listing = await PortalDomainPage({ page: "products", searchParams: Promise.resolve({ productsPage: "2", q: "  PETG  ", sku: "1" }) });
+  assert.equal(listing.props.children[0].props.catalog, catalog);
+  assert.equal(listing.props.children[0].props.catalogSearch, "PETG");
+  assert.equal(listing.props.children[0].props.catalogSkuOnly, true);
+  const unavailable = await PortalDomainPage({ page: "products", searchParams: Promise.resolve({ q: "catalog error", sku: ["1", "0"] }) });
+  assert.equal(unavailable.props.children[0].props.catalogUnavailable, true);
+  assert.equal(unavailable.props.children[0].props.catalogSkuOnly, undefined);
+  const detail = await PortalDomainPage({ page: `products/${product.segment}`, searchParams: Promise.resolve({ from: "products", section: "products", q: "PETG", sku: "1", productsPage: "2" }) });
+  assert.equal(detail.props.children[0].props.product, product);
+  assert.equal(detail.props.children[0].props.catalog, undefined);
+  assert.equal(detail.props.children[0].props.catalogReturn, "/products?q=PETG&sku=1&productsPage=2#section-products");
+  await assert.rejects(PortalDomainPage({ page: "products/~bWlzc2luZw" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "blog/hidden-news" }), /not-found/);
   published = false;
-  const [fallbackWebsite, reporter] = (await exports.PortalDomainPage({ page: "home" })).props.children;
+  const [fallbackWebsite, reporter] = (await PortalDomainPage({ page: "home" })).props.children;
   assert.equal(fallbackWebsite.type, "website"); assert.equal(reporter, null);
+  await assert.rejects(PortalDomainPage({ page: "products" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: `products/${product.segment}` }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "blog" }), /not-found/);
   hasWebsite = false;
-  await assert.rejects(exports.PortalDomainPage({ page: "home" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "home" }), /not-found/);
   hasWebsite = true;
   published = true;
   validPublication = false;
-  await assert.rejects(exports.PortalDomainPage({ page: "home" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "home" }), /not-found/);
   validPublication = true;
   assert.equal(cookiesRead, 0); assert.equal(sessionReads, 0);
-  await assert.rejects(exports.PortalDomainPage({ page: "pages/missing" }), /not-found/);
-  await exports.PortalDomainPage({ page: "account" });
+  await assert.rejects(PortalDomainPage({ page: "pages/missing" }), /not-found/);
+  await PortalDomainPage({ page: "account" });
   assert.equal(cookiesRead, 1); assert.equal(sessionReads, 0);
   token = "a".repeat(43); validSession = true;
-  await assert.rejects(exports.PortalDomainPage({ page: "account" }), /redirect:\/customer\/invoices\/invoice-a/);
+  await assert.rejects(PortalDomainPage({ page: "account" }), /redirect:\/customer\/invoices\/invoice-a/);
   assert.equal(sessionReads, 1);
   assert.deepEqual(filters, [["workspace_id", "tenant-a"], ["token_hash", "hashed-token"]]);
   design.website = website.portalWebsiteDesign(design);
   design.website.pages.find(page => page.id === "about")!.enabled = false;
-  await assert.rejects(exports.PortalDomainPage({ page: "pages/about" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "pages/about" }), /not-found/);
   hasWebsite = false;
-  await assert.rejects(exports.PortalDomainPage({ page: "home" }), /not-found/);
-  await assert.rejects(exports.PortalDomainPage({ page: "pages/contact" }), /not-found/);
-  await assert.rejects(exports.PortalDomainPage({ page: "account" }), /redirect:\/customer\/invoices\/invoice-a/);
-  assert.deepEqual(mints, Array.from({ length: 3 }, () => ["tenant-a", "portal.example.com"]));
+  await assert.rejects(PortalDomainPage({ page: "home" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "pages/contact" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "account" }), /redirect:\/customer\/invoices\/invoice-a/);
+  assert.deepEqual(mints, Array.from({ length: 8 }, () => ["tenant-a", "portal.example.com"]));
+  assert.deepEqual(catalogReads, [["tenant-a", 2, undefined, undefined], ["tenant-a", 2, "PETG", true], ["tenant-a", 1, "catalog error", undefined]]);
+  assert.deepEqual(productReads, [["tenant-a", product.segment], ["tenant-a", product.segment], ["tenant-a", "~bWlzc2luZw"]]);
+
+  hasWebsite = true;
+  const { PublicWebsitePage } = load<{ PublicWebsitePage: (props: { params: Promise<{ workspaceId: string; page: string[] }>; searchParams?: Promise<WebsiteSearchParams> }) => WebsiteRender }>("components/public-website-page.tsx");
+  const platform = (page: string[], searchParams?: WebsiteSearchParams, workspaceId = "tenant-a") => PublicWebsitePage({ params: Promise.resolve({ workspaceId, page }), searchParams: Promise.resolve(searchParams ?? {}) });
+  const platformCatalog = await platform(["products"], { q: "PETG" });
+  assert.equal(platformCatalog.props.children[0].props.catalogSearch, "PETG");
+  const platformDetail = await platform(["products", product.segment], { from: "home", section: "other", productsPage: "2", q: "ignored", sku: "1" });
+  assert.equal(platformDetail.props.children[0].props.catalogReturn, "/website/tenant-a?productsPage=2");
+  const invalidOrigin = await platform(["products", product.segment], { from: "https://other.example/products", section: "products" });
+  assert.equal(invalidOrigin.props.children[0].props.catalogReturn, undefined);
+  design.website.pages.find(page => page.id === "about")!.sections.push(website.createWebsiteSection("products", "hidden-products"));
+  const hiddenOrigin = await platform(["products", product.segment], { from: "pages/about", section: "hidden-products" });
+  assert.equal(hiddenOrigin.props.children[0].props.catalogReturn, undefined);
+  const quoteReads = productReads.length;
+  const invalidQuote = await platform(["pages", "contact"], { quote: [product.segment, "other"] });
+  assert.equal(invalidQuote.props.children[0].props.quoteProduct, undefined);
+  assert.equal(productReads.length, quoteReads);
+  await assert.rejects(platform(["products"], { q: "PETG" }, "tenant-b"), /not-found/);
+  design.website.pages.find(page => page.id === "contact")!.enabled = false;
+  const homeQuote = await platform([], { quote: product.segment, productsPage: "2" });
+  assert.equal(homeQuote.props.children[0].props.quoteProduct, product);
+  assert.equal(homeQuote.props.children[0].props.catalog, catalog);
+  design.website.pages.find(page => page.id === "home")!.sections.find(section => section.id === "products")!.enabled = false;
+  await assert.rejects(platform(["products"], { q: "PETG" }), /not-found/);
 });
 
 test("custom website domains bypass the staff shell even when their visible URL is the home page", async () => {

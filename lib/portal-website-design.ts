@@ -1,11 +1,97 @@
-import type { PortalDesign, PortalWebsite, PortalWebsiteSection } from "./portal-design.ts";
+import { portalWebsiteTemplates, websiteColorSchema, type PortalDesign, type PortalWebsite, type PortalWebsiteSection, type WebsiteMenuItem } from "./portal-design.ts";
 import { publicWebsiteBlocks, resolveWebsiteBlocks } from "./portal-website-blocks.ts";
+import { websiteMenuHref, websiteMenuRoute } from "./website-menu-links.ts";
+import { websiteRoutePattern } from "./portal-website-routes.ts";
+import { websiteSectionUsesCatalog } from "./website-catalog.ts";
+
+export { portalWebsiteTemplates };
+export { websiteMenuHref, websiteMenuRoute };
 
 export type PublicWebsiteDesign = Pick<PortalDesign, "brandName" | "logoUrl" | "accent" | "theme" | "announcement" | "footer" | "supportEmail" | "website">;
 
-export function visibleWebsiteNavigation(navigation: NonNullable<PortalWebsite["navigation"]>, pages: PortalWebsite["pages"]) {
-  const visiblePageLinks = new Set(pages.filter(page => page.enabled).map(page => `pages/${page.id}`));
-  return navigation.filter(item => item.enabled && (!item.link.startsWith("pages/") || visiblePageLinks.has(item.link)));
+export function portalWebsiteAppearance(design: { website?: Pick<PortalWebsite, "appearance"> }) {
+  const appearance = design.website?.appearance;
+  return {
+    colorScheme: appearance?.colorScheme ?? "light",
+    font: appearance?.font ?? "sans",
+    language: appearance?.language ?? "en",
+    background: websiteColorSchema.safeParse(appearance?.background).data || undefined,
+    color: websiteColorSchema.safeParse(appearance?.color).data || undefined,
+  };
+}
+
+export function defaultWebsiteNavigation(website: PortalWebsite, labels = { home: "Home", blog: "Blog", products: "Products" }): NonNullable<PortalWebsite["navigation"]> {
+  const navigation = website.pages.filter(page => page.id !== "product").map(page => ({
+    id: page.id, label: page.id === "home" ? labels.home : page.title, link: page.id === "home" ? "home" : `pages/${page.id}`, enabled: page.enabled,
+  }));
+  if (visibleWebsiteRoute(website, "blog")) {
+    let id = "blog";
+    while (website.pages.some(page => page.id === id)) id += "-";
+    navigation.push({ id, label: labels.blog, link: "blog", enabled: true });
+  }
+  const landing = websiteCatalogLanding(website);
+  if (!landing) return navigation;
+  const catalogLink = navigation.find(item => ["category", "products"].includes(landing.id) && item.link === `pages/${landing.id}` && item.enabled);
+  if (catalogLink) {
+    return navigation.map(item => item === catalogLink ? { ...item, link: "products" } : item);
+  }
+  let id = "products";
+  while (navigation.some(item => item.id === id)) id += "-";
+  const index = navigation.findIndex(item => item.link === "home") + 1;
+  return [...navigation.slice(0, index), { id, label: labels.products, link: "products", enabled: true }, ...navigation.slice(index)];
+}
+
+export function visibleWebsiteRoute(website: Pick<PortalWebsite, "pages" | "blogPosts">, page: string) {
+  if (page === "products") return Boolean(websiteCatalogLanding(website));
+  if (!websiteRoutePattern.test(page)) return false;
+  if (page === "account") return true;
+  if (page === "blog") return website.blogPosts?.some(post => post.enabled) ?? false;
+  if (page.startsWith("blog/")) return website.blogPosts?.some(post => post.enabled && post.slug === page.slice("blog/".length)) ?? false;
+  const id = page === "home" ? "home" : page.slice("pages/".length);
+  return website.pages.some(item => item.id === id && item.enabled);
+}
+
+export function websitePageHasCatalog(website: Pick<PortalWebsite, "pages">, route: string) {
+  if (route === "products") return Boolean(websiteCatalogLanding(website));
+  const id = route === "home" ? "home" : route.startsWith("pages/") ? route.slice("pages/".length) : undefined;
+  return website.pages.some(page => page.id === id && page.enabled && page.sections.some(websiteSectionUsesCatalog));
+}
+
+export function websiteCatalogLanding(website: Pick<PortalWebsite, "pages">) {
+  const pages = website.pages.filter(page => page.enabled && page.sections.some(websiteSectionUsesCatalog));
+  return pages.find(page => page.id === "category") ?? pages.find(page => page.id === "products")
+    ?? pages.find(page => page.id !== "product") ?? pages[0];
+}
+
+export function websiteQuoteTarget(website: Pick<PortalWebsite, "pages">) {
+  const contactSection = (page: PortalWebsite["pages"][number]) => page.sections.find(section => section.type === "contact"
+    && section.enabled && (section.style?.desktopVisible !== false || section.style?.mobileVisible !== false));
+  const pages = website.pages.filter(page => page.enabled && page.id !== "product");
+  const contact = pages.find(page => page.id === "contact") ?? pages.find(page => contactSection(page));
+  if (!contact) return undefined;
+  return { route: contact.id === "home" ? "home" : `pages/${contact.id}`, sectionId: contactSection(contact)?.id };
+}
+
+export function websiteCatalogPageNumber(value?: string | string[]) {
+  if (typeof value !== "string" || !/^\d{1,5}$/.test(value)) return 1;
+  return Math.max(1, Number(value));
+}
+
+export function websiteMenuNavigation(website: PortalWebsite, area: "header" | "footer", fallback: WebsiteMenuItem[]): WebsiteMenuItem[] {
+  const settings = website[area];
+  if (settings?.menuId) return website.menus?.find(menu => menu.id === settings.menuId)?.items ?? [];
+  return settings?.navigation ?? fallback;
+}
+
+export function visibleWebsiteNavigation(navigation: WebsiteMenuItem[], website: Pick<PortalWebsite, "pages" | "blogPosts">): WebsiteMenuItem[] {
+  return navigation.flatMap(item => {
+    if (!item.enabled) return [];
+    const route = websiteMenuRoute(item.link);
+    if (item.link && (!websiteMenuHref(item.link) || (route && websiteRoutePattern.test(route) && !visibleWebsiteRoute(website, route)))) return [];
+    const children = item.children && visibleWebsiteNavigation(item.children, website);
+    if (!item.link && !children?.length) return [];
+    return [children ? { ...item, children } : item];
+  });
 }
 
 export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
@@ -13,8 +99,12 @@ export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
   const published = { brandName, logoUrl, accent, theme, announcement, footer, supportEmail };
   if (!website) return { ...published, website };
 
+  const publicSite = { ...website };
+  delete publicSite.menus;
+  delete publicSite.redirects;
+  const visiblePages = website.pages.filter(page => page.enabled);
   const { header, footer: websiteFooter } = website;
-  const navigation = (items: PortalWebsite["navigation"]) => items && visibleWebsiteNavigation(items, website.pages);
+  const navigation = (items?: WebsiteMenuItem[]) => items && visibleWebsiteNavigation(items, website);
   const headerLogo = header?.logoUrl ?? logoUrl;
   const showHeaderBrand = header?.showBrand ?? !headerLogo;
   return {
@@ -22,26 +112,29 @@ export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
     announcement: website.announcement === undefined ? announcement : "",
     footer: websiteFooter?.text === undefined ? footer : "",
     website: {
-      ...website,
+      ...publicSite,
+      blogPosts: website.blogPosts?.filter(post => post.enabled),
       navigation: navigation(website.navigation),
       header: header?.enabled === false ? { enabled: false } : header && {
         ...header,
+        menuId: undefined,
         showBrand: showHeaderBrand,
         brandName: showHeaderBrand || (headerLogo && header.showLogo !== false) ? header.brandName : undefined,
         logoUrl: header.showLogo === false ? undefined : header.logoUrl,
-        navigation: header.showNavigation === false ? undefined : navigation(header.navigation),
+        navigation: header.showNavigation === false ? undefined : navigation(header.menuId ? websiteMenuNavigation(website, "header", []) : header.navigation),
       },
       footer: websiteFooter?.enabled === false ? { enabled: false } : websiteFooter && {
         ...websiteFooter,
+        menuId: undefined,
         brandName: websiteFooter.showBrand === false ? undefined : websiteFooter.brandName,
         supportEmail: websiteFooter.showEmail === false ? undefined : websiteFooter.supportEmail,
-        navigation: websiteFooter.showNavigation ? navigation(websiteFooter.navigation) : undefined,
+        navigation: websiteFooter.showNavigation ? navigation(websiteFooter.menuId ? websiteMenuNavigation(website, "footer", []) : websiteFooter.navigation) : undefined,
       },
-      pages: website.pages.filter(page => page.enabled).map(page => ({
+      pages: visiblePages.map(page => ({
         ...page,
         sections: page.sections.filter(section => section.enabled && !(section.style?.desktopVisible === false && section.style?.mobileVisible === false)).map(section => section.blocks ? {
           ...section, name: undefined, title: "", body: "", buttonLabel: "", buttonPage: "account", imageUrl: ["hero", "banner"].includes(section.type) ? section.imageUrl : "",
-          blocks: publicWebsiteBlocks(resolveWebsiteBlocks(section.blocks, { brandName, supportEmail, pages: website.pages, pageId: page.id })),
+          blocks: publicWebsiteBlocks(resolveWebsiteBlocks(section.blocks, { brandName, supportEmail, pages: visiblePages, pageId: page.id })),
         } : { ...section, name: undefined }),
       })),
     },
@@ -67,6 +160,24 @@ export function createWebsiteSection(type: PortalWebsiteSection["type"], id: str
     imageUrl: "", buttonLabel: "", buttonPage: "account", height: 480, alignment: "left" };
 }
 
+const legacyProductScaffold = {
+  ...createWebsiteSection("image", "product-details"),
+  title: "Product details",
+  body: "Explore the features, specifications, and available options.",
+} satisfies PortalWebsiteSection;
+
+/** The saved product page supplies shared editorial sections for CRM product detail routes. */
+export function websiteProductTemplate(website: Pick<PortalWebsite, "pages">, preview = false) {
+  const page = website.pages.find(item => item.id === "product");
+  if (!page || (!preview && !page.enabled)) return undefined;
+  const sections = page.sections.filter(section => {
+    if (!preview && (!section.enabled || (section.style?.desktopVisible === false && section.style?.mobileVisible === false))) return false;
+    return section.name !== undefined || section.blocks !== undefined || section.style !== undefined
+      || Object.entries(legacyProductScaffold).some(([key, value]) => section[key as keyof PortalWebsiteSection] !== value);
+  });
+  return { ...page, sections };
+}
+
 /** Saved account-only themes gain a website without altering their private account pages. */
 export function portalWebsiteDesign(design: Pick<PortalDesign, "brandName" | "website">): PortalWebsite {
   return design.website ?? { pages: [
@@ -78,6 +189,20 @@ export function portalWebsiteDesign(design: Pick<PortalDesign, "brandName" | "we
     { id: "about", title: "About us", enabled: true, sections: [{ ...createWebsiteSection("text", "about"), title: `About ${design.brandName}` }] },
     { id: "contact", title: "Contact", enabled: true, sections: [{ ...createWebsiteSection("contact", "contact"), title: "Contact our team", body: "Tell us what you are looking for. Our team is here to help." }] },
   ] };
+}
+
+/** The editor can preview and edit a template before it becomes a saved website page. */
+export function portalWebsiteEditorDesign(design: Pick<PortalDesign, "brandName" | "website">): PortalWebsite {
+  const website = portalWebsiteDesign(design);
+  const missing = portalWebsiteTemplates.filter(template => !website.pages.some(page => page.id === template.id));
+  if (!missing.length) return website;
+  return { ...website, pages: [...website.pages, ...missing.map(({ id, label }) => ({
+    id, title: label, enabled: true,
+    sections: id === "product" ? [{ ...legacyProductScaffold }] : [
+      { ...createWebsiteSection("hero", "category-intro"), title: "Product category", body: "Browse products in this category.", height: 280 },
+      { ...createWebsiteSection("products", "category-products"), title: "Products" },
+    ],
+  }))] };
 }
 
 export function portalWebsiteHref(page: string) {

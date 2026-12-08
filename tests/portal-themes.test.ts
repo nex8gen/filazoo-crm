@@ -151,7 +151,9 @@ function dataModule(requireProductionWebsiteSupport: (design: designTools.Portal
     };
     return chain;
   } };
-  const deps: Record<string, unknown> = { "server-only": {}, "../supabase/admin": { createSupabaseAdmin: () => db }, "../portal-design": designTools, "../portal-themes": themeTools, "../website-publication": { requireProductionWebsiteSupport } };
+  const deps: Record<string, unknown> = { "server-only": {}, "../supabase/admin": { createSupabaseAdmin: () => db },
+    "../supabase/control": { createSupabaseControl: () => { throw new Error("Unexpected external redirect lookup"); } },
+    "../portal-domains": {}, "../portal-design": designTools, "../portal-themes": themeTools, "../website-publication": { requireProductionWebsiteSupport } };
   const require = createRequire(import.meta.url);
   const exports = {} as typeof import("../lib/data/portal-design.ts");
   const code = ts.transpileModule(readFileSync("lib/data/portal-design.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -216,21 +218,25 @@ test("duplicating a theme creates an independent draft and missing theme IDs can
   await assert.rejects(api.savePortalDesign(source.design, edited.revision, false, "admin", "missing"), /no longer/);
 });
 
-test("website page edits persist with the selected theme and only reach the published site after publishing", async () => {
+test("website pages, menu links and posts persist in the same draft and published snapshots", async () => {
   const { api } = dataModule();
   const added = await api.addPortalTheme(0, "admin", { templateId: "studio" });
   const theme = added.saved.themes!.find(item => item.id === added.themeId)!;
   const website = portalWebsiteDesign(theme.design);
   website.pages[0].sections[0].title = "Our business homepage";
+  website.navigation = [{ id: "news", label: "Our news", link: "blog/our-news", enabled: true }];
+  website.blogPosts = [{ id: "our-news", slug: "our-news", title: "Our news", excerpt: "Business updates", body: "Latest news", enabled: true }];
   const draft = await api.savePortalDesign({ ...theme.design, website }, added.saved.revision, false, "admin", theme.id);
-  assert.equal(draft.themes!.find(item => item.id === theme.id)?.design.website?.pages[0].sections[0].title, "Our business homepage");
+  assert.deepEqual(draft.themes!.find(item => item.id === theme.id)?.design.website, website);
   assert.equal((await api.getPublishedPortalDesign()).website, undefined);
   const live = await api.savePortalDesign({ ...theme.design, website }, draft.revision, true, "admin", theme.id);
-  assert.equal((await api.getPublishedPortalDesign()).website?.pages[0].sections[0].title, "Our business homepage");
+  assert.deepEqual((await api.getPublishedPortalDesign()).website, website);
   const nextWebsite = structuredClone(website);
   nextWebsite.pages[0].sections[0].title = "Unpublished homepage";
+  nextWebsite.navigation![0].label = "Draft menu label";
+  nextWebsite.blogPosts![0].body = "Draft news";
   await api.savePortalDesign({ ...theme.design, website: nextWebsite }, live.revision, false, "admin", theme.id);
-  assert.equal((await api.getPublishedPortalDesign()).website?.pages[0].sections[0].title, "Our business homepage");
+  assert.deepEqual((await api.getPublishedPortalDesign()).website, website);
 });
 
 test("nested element settings survive saving and publication while later drafts stay private", async () => {

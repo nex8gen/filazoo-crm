@@ -1,6 +1,8 @@
 import "server-only";
 import { createSupabaseAdmin } from "../supabase/admin";
+import { createSupabaseControl } from "../supabase/control";
 import { defaultPortalDesign, portalDesignSchema, type PortalDesign, type PortalDesignView } from "../portal-design";
+import { isPlatformHost, portalRequestHost } from "../portal-domains";
 import { requireProductionWebsiteSupport } from "../website-publication";
 import { createPortalTemplate, portalLibraryThemes, portalThemeListSchema, portalThemeNameSchema, livePortalThemeId, portalTemplates, websiteAiTheme, websiteAiThemeId } from "../portal-themes";
 
@@ -39,6 +41,19 @@ async function persistPortal(view: PortalDesignView, revision: number, userId: s
   if (error || !data) throw new Error("Unable to save this theme. Your changes have not been applied.");
   return viewOf(data);
 }
+
+async function validateExternalWebsiteRedirects(design: PortalDesign) {
+  const hosts = new Set<string>();
+  for (const { destination } of design.website?.redirects ?? []) {
+    if (!destination.startsWith("/")) hosts.add(portalRequestHost(new URL(destination).host));
+  }
+  if (!hosts.size) return;
+  const message = "Use a website path for redirects within the website. Choose an external HTTPS URL for other websites.";
+  if ([...hosts].some(host => isPlatformHost(host))) throw new Error(message);
+  const { data, error } = await createSupabaseControl().from("workspace_portal_domains").select("hostname").in("hostname", [...hosts]).limit(1);
+  if (error) throw new Error("Unable to verify redirect destinations. Please try again.");
+  if (data.length) throw new Error(message);
+}
 export async function savePortalDesign(design: PortalDesign, revision: number, publish: boolean, userId: string, themeId = "current", themeName?: string): Promise<PortalDesignView> {
   const view = await getPortalDesign();
   if (view.revision !== revision) throw new Error("Someone else updated this theme library. Reload before saving again.");
@@ -49,6 +64,7 @@ export async function savePortalDesign(design: PortalDesign, revision: number, p
   if (!selected && !newAiTheme) throw new Error("This theme is no longer in your library.");
   if (newAiTheme && themes.length >= 20) throw new Error("Your library supports up to 20 themes.");
   const parsed = portalDesignSchema.parse(design);
+  if (publish || JSON.stringify(parsed.website?.redirects) !== JSON.stringify(selected?.design.website?.redirects)) await validateExternalWebsiteRedirects(parsed);
   if (publish) await requireProductionWebsiteSupport(parsed);
   const now = new Date().toISOString();
   const updatedTheme = { id: themeId, name: portalThemeNameSchema.parse(themeName ?? selected?.name ?? newAiTheme?.name), design: parsed, updatedAt: now };
