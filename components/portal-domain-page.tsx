@@ -24,7 +24,7 @@ export async function PortalDomainPage({ page = "home", searchParams }: { page?:
     return <WebsiteAccountPage design={publication.design} workspaceId={domain.workspace_id} page={page} />;
   }
   if (publication.status === "unavailable" || (publication.status === "unpublished" && !await workspaceHasFeature(domain.workspace_id, "website"))) notFound();
-  if (page === "products" && publication.status !== "published") notFound();
+  if ((page === "products" || page === "chat") && publication.status !== "published") notFound();
   const design = publication.status === "published" ? publication.design : publicWebsiteDesign(defaultPortalDesign());
   const website = portalWebsiteDesign(design);
   const productSegment = websiteProductRouteSegment(page);

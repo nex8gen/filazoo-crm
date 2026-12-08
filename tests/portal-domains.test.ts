@@ -160,7 +160,7 @@ test("custom hosts serve customer routes and the welcome page, while staff, lega
     assert.equal(response.status, 308);
     assert.equal(response.headers.get("location"), `${origin}/pages/about?via=old#details`);
   }
-  for (const path of ["/account", "/account/sign-in", "/account/sign-up", "/pages/about", "/pages/contact?quote=~UExBLTE", "/blog", "/blog/company-news", "/products?q=PLA&productsPage=2", "/products/~UExBLTE?from=home&section=home-products"]) {
+  for (const path of ["/account", "/account/sign-in", "/account/sign-up", "/chat", "/pages/about", "/pages/contact?quote=~UExBLTE", "/blog", "/blog/company-news", "/products?q=PLA&productsPage=2", "/products/~UExBLTE?from=home&section=home-products"]) {
     assert.equal((await api.proxy(new NextRequest(`https://portal.example.com${path}`))).headers.get("x-middleware-rewrite"), `https://portal.example.com/customer/domain${path}`);
   }
   assert.equal((await api.proxy(new NextRequest("https://portal.example.com/customer/invoices/id"))).status, 200);

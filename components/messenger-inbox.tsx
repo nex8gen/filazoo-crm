@@ -89,6 +89,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
   const pendingWebsiteReplies = useRef<Record<string, { id: string; body: string }>>({});
   const websiteReadThrough = useRef<Record<string, string>>({});
   const [websiteConnected, setWebsiteConnected] = useState(data.connection.webConfigured);
+  const [guestConnected, setGuestConnected] = useState(data.connection.webGuestConfigured);
   const [websiteCanReply, setWebsiteCanReply] = useState(data.canReply);
   const [websiteError, setWebsiteError] = useState(data.websiteError);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
@@ -120,14 +121,16 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
   const unreadCount = threads.reduce((total, thread) => total + thread.unread, 0);
   const unreadThreads = channelThreads.filter((thread) => thread.unread > 0).length;
   const isResolved = Boolean(selectedThread && resolvedIds.has(selectedThread.id));
-  const replyWindowOpen = Boolean(selectedThread && (selectedThread.channel === "web" || (selectedThread.replyWindowOpen && (!selectedThread.replyWindowEndsAt || new Date(selectedThread.replyWindowEndsAt).getTime() > now))));
+  const guestChat = Boolean(selectedThread?.guestThreadId);
+  const replyWindowOpen = Boolean(selectedThread && ((selectedThread.channel === "web" && !guestChat) || (selectedThread.replyWindowOpen && (!selectedThread.replyWindowEndsAt || Date.parse(selectedThread.replyWindowEndsAt) > now))));
   const channelConnected = (channel: Channel): boolean => channel === "all"
-    ? websiteConnected || data.connection.facebookConfigured || data.connection.instagramConfigured || data.connection.whatsappConfigured
+    ? websiteConnected || guestConnected || data.connection.facebookConfigured || data.connection.instagramConfigured || data.connection.whatsappConfigured
     : channel === "facebook" ? data.connection.facebookConfigured
     : channel === "instagram" ? data.connection.instagramConfigured
-    : channel === "whatsapp" ? data.connection.whatsappConfigured : websiteConnected;
+    : channel === "whatsapp" ? data.connection.whatsappConfigured : websiteConnected || guestConnected;
   const connectedCount = channelOptions.filter((option) => option.id !== "all" && channelConnected(option.id)).length;
-  const canReply = Boolean(selectedThread && data.canReply && (selectedThread.channel !== "web" || websiteCanReply) && channelConnected(selectedThread.channel) && replyWindowOpen && !isResolved);
+  const conversationConnected = Boolean(selectedThread && (selectedThread.channel === "web" ? (guestChat ? guestConnected : websiteConnected) : channelConnected(selectedThread.channel)));
+  const canReply = Boolean(selectedThread && data.canReply && (selectedThread.channel !== "web" || websiteCanReply) && conversationConnected && replyWindowOpen && !isResolved);
   const lastInbound = selectedThread?.messages.findLast((message) => message.direction === "inbound");
   const firstMessage = selectedThread?.messages[0];
   const activeOption = channelOptions.find((option) => option.id === activeChannel)!;
@@ -140,6 +143,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
     }
     setThreads((current) => mergeWebsiteThreads(current, snapshot.threads, websiteReadThrough.current));
     setWebsiteConnected(snapshot.connected);
+    setGuestConnected(snapshot.guestConnected);
     setWebsiteCanReply(snapshot.canReply);
     setWebsiteError(null);
   });
@@ -156,7 +160,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
         if (disposed) return;
         if (response.status === 401 || response.status === 403) {
           setThreads((current) => current.filter((thread) => thread.channel !== "web"));
-          setWebsiteConnected(false); setWebsiteCanReply(false);
+          setWebsiteConnected(false); setGuestConnected(false); setWebsiteCanReply(false);
           throw new Error("Sign in with an active workspace account to refresh website messages.");
         }
         const snapshot = await response.json();
@@ -206,6 +210,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
       if (!prepared) return;
       const target = threads.find((thread) => thread.id === prepared.conversationId);
       if (!target) { setNotice({ text: "Refresh Messenger to open the agent's conversation.", error: true }); return; }
+      if (target.guestThreadId) return;
       if (drafts[target.id]?.trim()) { setNotice({ text: "This conversation already has a draft. Finish or clear it before inserting the agent draft.", error: true }); return; }
       setActiveChannel("all"); setSearch(""); setFilter("all"); setSelectedId(target.id); setMobileReading(true);
       setDrafts((current) => ({ ...current, [target.id]: prepared.text }));
@@ -242,7 +247,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
     catch { setNotice({ text: "Customer ID: " + selectedThread.customerId }); }
   }
   function openAssistant(translate = false) {
-    if (!selectedThread) return;
+    if (!selectedThread || selectedThread.guestThreadId) return;
     setDetailsMode("closed");
     launchWorkspaceAi({ mode: translate || selectedThread.channel === "web" ? "chat" : "agent", submit: false, prompt: translate
       ? "Translate the latest incoming message in conversation " + selectedThread.id + " into " + (language === "zh-CN" ? "Chinese" : "English") + ":\n" + (lastInbound?.body ?? "")
@@ -251,12 +256,12 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
   async function handleSend() {
     const message = draft.trim();
     if (!selectedThread || !message || !canReply || sendingRef.current) return;
-    if (selectedThread.channel !== "web" && selectedThread.replyWindowEndsAt && new Date(selectedThread.replyWindowEndsAt).getTime() <= Date.now()) {
+    if ((selectedThread.channel !== "web" || guestChat) && selectedThread.replyWindowEndsAt && Date.parse(selectedThread.replyWindowEndsAt) <= Date.now()) {
       setNow(Date.now());
       return;
     }
     const thread = selectedThread;
-    if (thread.channel === "web" && (!thread.invoiceId || message.length > 4000)) {
+    if (thread.channel === "web" && (!(thread.invoiceId || thread.guestThreadId) || message.length > 4000)) {
       setNotice({ text: "Enter a portal reply of 1–4,000 characters.", error: true });
       return;
     }
@@ -268,13 +273,19 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
     }
     sendingRef.current = true; setSending(true); setNotice(null);
     try {
-      const endpoint = thread.channel === "web" ? "/api/invoices/" + thread.invoiceId + "/portal" + (thread.companyId ? "?companyId=" + encodeURIComponent(thread.companyId) : "") : "/api/meta/send";
-      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(portalReply ? { action: "reply", ...portalReply } : { to: thread.customerId, message, channel: thread.channel }) });
+      const endpoint = thread.guestThreadId ? "/api/messenger/website"
+        : thread.channel === "web" ? "/api/invoices/" + thread.invoiceId + "/portal" + (thread.companyId ? "?companyId=" + encodeURIComponent(thread.companyId) : "") : "/api/meta/send";
+      const body = portalReply ? { action: "reply", ...portalReply, threadId: thread.guestThreadId } : { to: thread.customerId, message, channel: thread.channel };
+      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result || (portalReply && result.ok !== true)) throw new Error(result?.error || "Your message could not be sent. Please try again.");
       const sent: MetaThreadMessage = { id: portalReply?.id || result?.messageId || "local-" + Date.now(), direction: "outbound", body: message, type: "text", status: "sent", createdAt: result?.createdAt || new Date().toISOString() };
       if (portalReply) delete pendingWebsiteReplies.current[thread.id];
-      setThreads((current) => current.map((item) => item.id === thread.id ? { ...item, messages: [...item.messages, sent], lastMessage: message, updatedAt: sent.createdAt, status: "Open" } : item));
+      setThreads((current) => current.map((item) => {
+        if (item.id !== thread.id || item.messages.some((message) => message.id === sent.id)) return item;
+        const messages = [...item.messages, sent].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        return { ...item, messages, ...(messages.at(-1) === sent && { lastMessage: message, updatedAt: sent.createdAt, status: "Open" }) };
+      }));
       setDrafts((current) => ({ ...current, [thread.id]: current[thread.id] === draft ? "" : current[thread.id] }));
       setNotice({ text: "Reply to " + thread.customer + " submitted through " + channelName(thread.channel) + "." });
     } catch (reason) {
@@ -283,7 +294,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
   }
 
   return (
-    <div ref={workspaceRef} className={cx("messenger-workspace h-full min-h-0 min-w-0 overflow-hidden border-t bg-background", styles.workspace)} data-reading={mobileReading} data-ai-conversation-id={selectedThread?.id} data-ai-company-id={selectedThread?.companyId || undefined}>
+    <div ref={workspaceRef} className={cx("messenger-workspace h-full min-h-0 min-w-0 overflow-hidden border-t bg-background", styles.workspace)} data-reading={mobileReading} data-ai-conversation-id={guestChat ? undefined : selectedThread?.id} data-ai-company-id={selectedThread?.companyId || undefined}>
       <PageHeaderDetails>
         <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label="Messaging channels">
           {channelOptions.map((channel) => {
@@ -366,14 +377,14 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
             </div>
             <div className={cx(styles.composerArea, "shrink-0 border-t p-3 sm:p-4")}>
               {!canReply ? <div data-reply-notice className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
-                {!data.canReply || (selectedThread.channel === "web" && !websiteCanReply) ? <span>Your account has read-only access.</span> : isResolved ? <><CheckCheck className="size-3.5 shrink-0" /><span>Conversation resolved.</span><Button type="button" size="xs" variant="link" className="h-auto p-0 text-xs" onClick={toggleResolved}>Reopen</Button></> : !channelConnected(selectedThread.channel) ? <><Wifi className="size-3.5 shrink-0" /><span>{selectedThread.channel === "web" ? "Portal messaging is disabled." : "Connect " + channelName(selectedThread.channel) + " to reply."}</span><Link href={selectedThread.channel === "web" ? "/customer-portal" : "/settings/apps"} className="font-medium text-foreground underline underline-offset-2">Settings</Link></> : <><Clock3 className="size-3.5 shrink-0" /><span>The reply window has ended.</span></>}
+                {!data.canReply || (selectedThread.channel === "web" && !websiteCanReply) ? <span>Your account has read-only access.</span> : isResolved ? <><CheckCheck className="size-3.5 shrink-0" /><span>Conversation resolved.</span><Button type="button" size="xs" variant="link" className="h-auto p-0 text-xs" onClick={toggleResolved}>Reopen</Button></> : !conversationConnected ? <><Wifi className="size-3.5 shrink-0" /><span>{guestChat ? "Website guest chat is disabled." : selectedThread.channel === "web" ? "Portal messaging is disabled." : "Connect " + channelName(selectedThread.channel) + " to reply."}</span><Link href={selectedThread.channel === "web" ? "/customer-portal" : "/settings/apps"} className="font-medium text-foreground underline underline-offset-2">Settings</Link></> : <><Clock3 className="size-3.5 shrink-0" /><span>The reply window has ended.</span></>}
               </div> : null}
               <InputGroup className="h-auto flex-col items-stretch overflow-hidden">
                 <InputGroupTextarea ref={composerRef} aria-label="Message" value={draft} maxLength={selectedThread.channel === "web" ? 4000 : undefined} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }} disabled={!canReply || sending} placeholder={canReply ? "Write a reply…" : "Replies unavailable"} rows={3} className="min-h-24 max-h-48 resize-none text-sm" />
                 <InputGroupAddon align="block-end" className="flex-wrap gap-1 border-t bg-muted/20 px-2 py-2">
-                  <Button type="button" size="xs" variant="ghost" className="text-xs text-ai-foreground dark:text-ai-foreground" onClick={() => openAssistant()} disabled={!canReply || sending}><AiIcon className="size-3.5" />Draft with AI</Button>
+                  {!guestChat && <Button type="button" size="xs" variant="ghost" className="text-xs text-ai-foreground dark:text-ai-foreground" onClick={() => openAssistant()} disabled={!canReply || sending}><AiIcon className="size-3.5" />Draft with AI</Button>}
                   <Button type="button" size="icon-xs" variant="ghost" aria-label="Add emoji" title="Add emoji" disabled={!canReply || sending} onClick={() => { setDraft(draft + " 😊"); composerRef.current?.focus(); }}><Smile /></Button>
-                  <Button type="button" size="icon-xs" variant="ghost" aria-label="Translate latest incoming message" title="Translate latest message" disabled={!lastInbound} onClick={() => openAssistant(true)}><Languages /></Button>
+                  {!guestChat && <Button type="button" size="icon-xs" variant="ghost" aria-label="Translate latest incoming message" title="Translate latest message" disabled={!lastInbound} onClick={() => openAssistant(true)}><Languages /></Button>}
                   <Button type="button" size="icon-xs" variant="ghost" aria-label="Quick replies" title="Quick replies" aria-expanded={quickRepliesOpen} onClick={() => setQuickRepliesOpen((open) => !open)} disabled={!canReply || sending}><MessageCircleMore /></Button>
                   <Button type="button" size="xs" className="ml-auto" onClick={() => void handleSend()} disabled={sending || !draft.trim() || !canReply}><SendHorizonal />{sending ? "Sending…" : "Send"}</Button>
                 </InputGroupAddon>
@@ -389,7 +400,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
             <div className="mb-6 flex items-center gap-3"><Avatar thread={selectedThread} large /><div className="min-w-0"><h3 className="truncate text-sm font-semibold">{selectedThread.customer}</h3><p className="mt-1 text-xs text-muted-foreground">{channelName(selectedThread.channel)}</p></div></div>
             <dl className="space-y-4 text-xs">
               <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Status</dt><dd><Badge variant="secondary">{isResolved ? "Resolved" : selectedThread.status}</Badge></dd></div>
-              <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Connection</dt><dd>{channelConnected(selectedThread.channel) ? "Connected" : "Not connected"}</dd></div>
+              <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Connection</dt><dd>{conversationConnected ? "Connected" : "Not connected"}</dd></div>
               <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Messages</dt><dd>{selectedThread.messages.length}</dd></div>
               <div className="flex items-start justify-between gap-3"><dt className="shrink-0 text-muted-foreground">Last activity</dt><dd className="text-right">{formatDate(selectedThread.updatedAt, language, true)}</dd></div>
               {firstMessage ? <div className="flex items-start justify-between gap-3"><dt className="shrink-0 text-muted-foreground">First message</dt><dd className="text-right">{formatDate(firstMessage.createdAt, language)}</dd></div> : null}

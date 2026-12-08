@@ -1794,9 +1794,11 @@ test("theme library separates the live theme, saved drafts and templates and per
     await click("Preview Studio", row);
     assert.equal(host.querySelector(".ptl-preview-heading h2")?.textContent, "Studio");
     const previewPicker = host.querySelector<HTMLSelectElement>('select[aria-label="Preview page"]')!;
-    assert.deepEqual([...previewPicker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Product template", "Category page", "Product catalog", "Pages", "Account", "Sign in / Sign up"]);
+    assert.deepEqual([...previewPicker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Product template", "Category page", "Product catalog", "Chat support", "Pages", "Account", "Sign in / Sign up"]);
     await selectEditor(host, "Preview page", "website/products");
     assert.ok(host.querySelector(".ptl-preview-frame .pws-catalog-toolbar"));
+    await selectEditor(host, "Preview page", "website/chat");
+    assert.equal(host.querySelector(".ptl-preview-frame #website-content h1")?.textContent, "Chat support");
     await selectEditor(host, "Preview page", "website/pages/product");
     assert.ok(host.querySelector(".ptl-preview-frame .portal-website"));
     await selectEditor(host, "Preview page", "billing");

@@ -242,7 +242,7 @@ test("domain website rendering never reads customer sessions and account access 
   }
   deps["@/lib/data/website-page-commerce"] = load("lib/data/website-page-commerce.ts");
   const { PortalDomainPage } = load<{ PortalDomainPage: (props: { page?: string; searchParams?: Promise<WebsiteSearchParams> }) => WebsiteRender }>("components/portal-domain-page.tsx");
-  for (const page of ["home", "pages/about", "pages/contact", "blog", "blog/local-news"]) {
+  for (const page of ["home", "pages/about", "pages/contact", "blog", "blog/local-news", "chat"]) {
     const [publicWebsite, reporter] = (await PortalDomainPage({ page, searchParams: Promise.resolve({ productsPage: "2", q: "ignored", sku: "1", quote: product.segment }) })).props.children;
     assert.doesNotMatch(JSON.stringify(publicWebsite.props.design), /Private account heading|Private blog content/);
     if (page === "home") assert.deepEqual(publicWebsite.props.catalog, catalog);
@@ -271,6 +271,7 @@ test("domain website rendering never reads customer sessions and account access 
   await assert.rejects(PortalDomainPage({ page: `products/${product.segment}` }), /not-found/);
   await assert.rejects(PortalDomainPage({ page: "blog" }), /not-found/);
   await assert.rejects(PortalDomainPage({ page: "account/sign-up" }), /not-found/);
+  await assert.rejects(PortalDomainPage({ page: "chat" }), /not-found/);
   hasWebsite = false;
   await assert.rejects(PortalDomainPage({ page: "home" }), /not-found/);
   hasWebsite = true;
@@ -293,7 +294,7 @@ test("domain website rendering never reads customer sessions and account access 
   await assert.rejects(PortalDomainPage({ page: "home" }), /not-found/);
   await assert.rejects(PortalDomainPage({ page: "pages/contact" }), /not-found/);
   await assert.rejects(PortalDomainPage({ page: "account" }), /not-found/);
-  assert.deepEqual(mints, Array.from({ length: 8 }, () => ["tenant-a", "portal.example.com"]));
+  assert.deepEqual(mints, Array.from({ length: 9 }, () => ["tenant-a", "portal.example.com"]));
   assert.deepEqual(catalogReads, [["tenant-a", 2, undefined, undefined], ["tenant-a", 2, "PETG", true], ["tenant-a", 1, "catalog error", undefined]]);
   assert.deepEqual(productReads, [["tenant-a", product.segment], ["tenant-a", product.segment], ["tenant-a", "~bWlzc2luZw"]]);
 

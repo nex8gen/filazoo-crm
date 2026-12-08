@@ -27,7 +27,7 @@ function fixture(): MessengerInboxData {
   const first = incoming("m-1", "Could you share pricing?", 60_000);
   const second = incoming("m-2", "Do you ship internationally?", 120_000);
   return {
-    connection: { configured: false, pageId: null, pageName: null, graphApiVersion: "v24.0", callbackUrl: "", missing: [], error: null, facebookConfigured: false, whatsappConfigured: true, whatsappSender: "+123", whatsappSandbox: false, instagramConfigured: false, instagramAccountId: null, instagramName: null, webConfigured: false },
+    connection: { configured: false, pageId: null, pageName: null, graphApiVersion: "v24.0", callbackUrl: "", missing: [], error: null, facebookConfigured: false, whatsappConfigured: true, whatsappSender: "+123", whatsappSandbox: false, instagramConfigured: false, instagramAccountId: null, instagramName: null, webConfigured: false, webGuestConfigured: false },
     threads: [
       { id: "thread-a", customerId: "+111", customer: "Alice", pageId: "sender", status: "New", unread: 1, lastMessage: first.body, updatedAt: first.createdAt, replyWindowEndsAt: new Date(now + 3_600_000).toISOString(), replyWindowOpen: true, messages: [first], channel: "whatsapp" },
       { id: "thread-b", customerId: "+222", customer: "Ben", pageId: "sender", status: "New", unread: 1, lastMessage: second.body, updatedAt: second.createdAt, replyWindowEndsAt: new Date(now + 3_600_000).toISOString(), replyWindowOpen: true, messages: [second], channel: "whatsapp" },
@@ -275,10 +275,45 @@ test("website polling updates both conversation and unread state without replaci
     assert.equal(ui.requests[0].url, "/api/messenger/website");
     const thread = data.threads[0];
     const incoming = { ...thread.messages[0], id: "new-customer-message", body: "I just sent this from my portal", createdAt: new Date().toISOString() };
-    await React.act(() => ui.requests[0].resolve(Response.json({ connected: true, canReply: true, threads: [{ ...thread, messages: [...thread.messages, incoming], lastMessage: incoming.body, updatedAt: incoming.createdAt, unread: 1 }] })));
+    await React.act(() => ui.requests[0].resolve(Response.json({ connected: true, guestConnected: false, canReply: true, threads: [{ ...thread, messages: [...thread.messages, incoming], lastMessage: incoming.body, updatedAt: incoming.createdAt, unread: 1 }] })));
     assert.match(ui.host.querySelector(".messages")!.textContent!, /I just sent this from my portal/);
     assert.equal(ui.editor().value, "Unsent staff draft");
     assert.equal(ui.host.querySelector('[aria-label="1 unread messages"]'), null);
+  } finally { await ui.close(); }
+});
+
+test("website guest chat takes staff replies through Messenger and keeps unassigned messages out of AI", async () => {
+  const data = websiteFixture();
+  data.connection.webConfigured = false;
+  data.connection.webGuestConfigured = true;
+  const thread = data.threads[0];
+  thread.guestThreadId = thread.invoiceId;
+  thread.invoiceId = undefined;
+  thread.companyId = undefined;
+  thread.id = "web-guest:" + thread.guestThreadId;
+  thread.replyWindowOpen = true;
+  thread.replyWindowEndsAt = new Date(Date.now() + 60_000).toISOString();
+  const ui = await mount(data);
+  try {
+    assert.equal(ui.editor().disabled, false);
+    assert.equal(ui.host.querySelector("[data-ai-conversation-id]"), null);
+    assert.doesNotMatch(ui.host.textContent!, /Draft with AI/);
+    assert.equal(ui.host.querySelector('[aria-label="Translate latest incoming message"]'), null);
+    await ui.type("Hello, guest");
+    await ui.click("Send");
+    const body = JSON.parse(String(ui.requests[0].init.body));
+    assert.equal(ui.requests[0].url, "/api/messenger/website");
+    assert.equal(body.action, "reply");
+    assert.equal(body.body, "Hello, guest");
+    assert.equal(body.threadId, thread.guestThreadId);
+    const createdAt = new Date().toISOString();
+    const sent = { id: body.id, body: body.body, direction: "outbound", type: "text", status: "sent", createdAt };
+    await React.act(() => window.dispatchEvent(new window.Event("focus")));
+    await React.act(() => ui.requests[1].resolve(Response.json({ connected: false, guestConnected: true, canReply: true,
+      threads: [{ ...thread, messages: [...thread.messages, sent], lastMessage: sent.body, updatedAt: createdAt }] })));
+    await React.act(() => ui.requests[0].resolve(Response.json({ ok: true, createdAt })));
+    assert.equal(ui.editor().value, "");
+    assert.equal(ui.host.querySelector(".messages")!.textContent!.match(/Hello, guest/g)?.length, 1);
   } finally { await ui.close(); }
 });
 

@@ -66,8 +66,8 @@ export async function sendWebsiteGuestMessage(workspaceId: string, id: string, b
     p_token_hash: tokenHash,
     p_id: id,
     p_body: body,
-  }).returns<string | null>();
+  });
   if (error) throw error;
-  if (!threadId) throw sessionUnavailable();
+  if (typeof threadId !== "string") throw sessionUnavailable();
   return readGuestMessages(workspaceId, threadId);
 }
