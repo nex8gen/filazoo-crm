@@ -92,10 +92,11 @@ export function aiPartnerActivity(input: PartnerActivityInput): PartnerActivity 
   if (currentActions.some(({ result }) => result?.status === "unknown")) return { state: "ready", label: "Checking needed" };
   if (currentActions.some(action => hasPendingReview(action, input.now ?? Date.now()))) return { state: "reviewing", label: "Ready for review" };
   if (input.hasDraft) return { state: "listening", label: "Listening…" };
-  if (input.role === "chat") {
-    if (input.needsClarification) return { state: "clarifying", label: "Waiting for more detail" };
-    if (input.replyComplete) return { state: "complete", label: "Reply ready" };
+  if (input.needsClarification) return { state: "clarifying", label: "Waiting for more detail" };
+  if (actions.length) {
+    if (actions.every(({ result }) => result?.status === "completed")) return { state: "complete", label: "Work complete" };
+  } else if (input.replyComplete) {
+    return { state: "complete", label: "Reply ready" };
   }
-  if (actions.length && actions.every(({ result }) => result?.status === "completed")) return { state: "complete", label: "Work complete" };
   return ready;
 }

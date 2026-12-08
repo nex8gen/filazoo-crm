@@ -3,7 +3,6 @@ import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Toaster } from "@/components/ui/sonner";
 import { WorkspaceSurface } from "@/components/workspace-surface";
 import { AppLoading } from "@/components/app-loading";
 import { LanguageProvider } from "@/components/language-provider";
@@ -20,13 +19,15 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children, company, product }: LayoutProps<"/">) {
+  const loading = <AppLoading fullScreen />;
   return (
     <html lang="en" className={GeistSans.variable} data-scroll-behavior="smooth" suppressHydrationWarning>
       <body>
-        <ThemeProvider>
-          <TooltipProvider><WorkspaceErrorBoundary><Suspense fallback={<AppLoading fullScreen />}><LanguageProvider><WorkspaceSurface>{children}{company}{product}</WorkspaceSurface></LanguageProvider></Suspense></WorkspaceErrorBoundary></TooltipProvider>
-          <Toaster />
-        </ThemeProvider>
+        <Suspense fallback={loading}>
+          <ThemeProvider>
+            <TooltipProvider><WorkspaceErrorBoundary><Suspense fallback={loading}><LanguageProvider><WorkspaceSurface>{children}{company}{product}</WorkspaceSurface></LanguageProvider></Suspense></WorkspaceErrorBoundary></TooltipProvider>
+          </ThemeProvider>
+        </Suspense>
         <Suspense fallback={null}><SiteMonitoring /></Suspense>
       </body>
     </html>

@@ -29,6 +29,6 @@ export function emailSafeStyle(input: string) {
     const colon = declaration.indexOf(":");
     if (colon < 0) return [];
     const name = declaration.slice(0, colon).trim().toLowerCase(), value = declaration.slice(colon + 1).trim();
-    return rules[name]?.test(value) ? [`${name}:${value}`] : [];
+    return Object.hasOwn(rules, name) && rules[name].test(value) ? [`${name}:${value}`] : [];
   }).join(";");
 }

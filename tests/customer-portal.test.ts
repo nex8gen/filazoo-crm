@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import ts from "typescript";
 import { invoicePortalKey, validPortalKey, hashPortalPassword, verifyPortalPassword, portalHash, portalToken } from "../lib/customer-portal-crypto.ts";
 import { customerInvoice, shipmentSchema, shipmentStatuses } from "../lib/customer-portal.ts";
 import { blankInvoiceDocument, type Invoice } from "../lib/invoices.ts";
@@ -14,6 +17,63 @@ test("QR credentials bind to one invoice and its current billing email", () => {
   assert.equal(validPortalKey(key, "invoice-a", "buyer@example.com", "changed-secret"), false);
   for (const value of ["", key + "x", "!".repeat(43)]) assert.equal(validPortalKey(value, "invoice-a", "buyer@example.com", "server-secret"), false);
 });
+
+test("only a verified invoice QR session receives the published account appearance", async () => {
+  const invoiceId = "11111111-1111-4111-8111-111111111111";
+  const email = "buyer@example.com";
+  const key = invoicePortalKey(invoiceId, email, "server-secret");
+  const exports = {} as { POST: (request: Request) => Promise<Response> };
+  const require = createRequire(import.meta.url);
+  let publicationReads = 0;
+  let sessionsIssued = 0;
+  class PortalError extends Error {
+    readonly status: number;
+    constructor(message: string, status: number) { super(message); this.status = status; }
+  }
+  const dependencies: Record<string, unknown> = {
+    "@/lib/supabase/admin": { createSupabaseAdmin: () => ({ from: () => ({ upsert: async () => ({}) }) }) },
+    "@/lib/data/invoices": { getInvoice: async () => ({ id: invoiceId, status: "issued", document: { customerEmail: email } }) },
+    "@/lib/data/portal-design": { findPublishedPortalDesign: async () => {
+      publicationReads++;
+      return { accent: "#987654", brandName: "Supplier", logoUrl: "https://example.com/logo.png", theme: "soft",
+        sections: [{ body: "Private account copy" }],
+        website: { pages: [{ title: "Unlisted page" }], appearance: { colorScheme: "dark", font: "serif" } } };
+    } },
+    "@/lib/data/customer-portal": {
+      checkPortalOrigin: () => {}, portalLimit: async () => {},
+      portalAccount: async () => ({ credential_version: 1, password_hash: "existing-hash" }),
+      issuePortalSession: async () => { sessionsIssued++; },
+      portalError: (error: PortalError) => Response.json({ error: error.message }, { status: error.status }),
+      portalHeaders: { "Cache-Control": "private, no-store" }, PortalError,
+    },
+    "@/lib/customer-portal-links": { customerPortalSecret: () => "server-secret" },
+    "@/lib/customer-portal-crypto": { validPortalKey, portalEmail: (value: string) => value },
+    "@/lib/password": {}, "next/headers": {},
+    "@/lib/data/customer-workspace": { withCustomerWorkspace: (_request: Request, work: () => Promise<Response>, opening: boolean) => {
+      assert.equal(opening, true); return work();
+    } },
+  };
+  const source = ts.transpileModule(readFileSync("app/api/customer/session/route.ts", "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(source, { exports, Response, require: (name: string) => dependencies[name] ?? require(name) });
+  const open = (credential: string) => exports.POST(new Request("https://example.com/api/customer/session", {
+    method: "POST", body: JSON.stringify({ invoiceId, key: credential }),
+  }));
+  assert.equal((await open("invalid")).status, 403);
+  assert.equal(publicationReads, 0);
+  assert.equal(sessionsIssued, 0);
+
+  const response = await open(key);
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual(await response.json(), {
+    email, requiresLogin: true,
+    entryDesign: { accent: "#987654", brandName: "Supplier", logoUrl: "https://example.com/logo.png", theme: "soft",
+      website: { appearance: { colorScheme: "dark", font: "serif" } } },
+  });
+  assert.equal(sessionsIssued, 1);
+});
+
 test("customer passwords use salted scrypt and reject wrong credentials", async () => {
   const hash = await hashPortalPassword("CustomerPassword!123");
   assert.notEqual(hash, await hashPortalPassword("CustomerPassword!123"));
@@ -69,12 +129,13 @@ test("customer role has no staff invoice permissions and every customer route us
 
 test("customer pages and APIs bypass staff authentication before staff cookie refresh", () => {
   const source = readFileSync("lib/supabase/proxy.ts", "utf8");
-  const bypass = source.indexOf("if (customerRoute)");
+  const bypass = source.indexOf("if (customerRoute || publicWebsiteRoute)");
   const staffClient = source.indexOf("const supabase = createServerClient");
   assert.ok(bypass > 0 && bypass < staffClient);
   assert.match(source.slice(bypass, staffClient), /return response;/);
   assert.match(source, /pathname\.startsWith\("\/customer\/"\)/);
   assert.match(source, /pathname\.startsWith\("\/api\/customer\/"\)/);
+  assert.match(source, /pathname\.startsWith\("\/website\/"\)/);
 });
 
 test("old printed invoice QR links use a scoped legacy registry rather than staff sign-in", () => {

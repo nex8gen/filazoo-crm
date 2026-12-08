@@ -409,6 +409,12 @@
       "explanation": "Use Create image in the composer to submit a prompt and review the result. The server checks workspace AI access and reserves credits before requesting an image. Generation starts only from the image dialog."
     },
     {
+      "surface": "app/api/ai/leads/catalog/lookup/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Specialized UI test, composition or analysis flow; use its page controls. The agent must provide a handoff and must not claim it executed this feature."
+    },
+    {
       "surface": "app/api/ai/leads/catalog/route.ts#POST",
       "mode": "guided",
       "tools": [],
@@ -456,6 +462,24 @@
       "explanation": "Agent/history infrastructure, inbound integration, customer-only identity or background worker; not an employee feature to invoke arbitrarily."
     },
     {
+      "surface": "app/api/customer-portal/ai/image/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Connection credentials, uploads or connection testing use the relevant settings/file form."
+    },
+    {
+      "surface": "app/api/customer-portal/ai/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Specialized UI test, composition or analysis flow; use its page controls. The agent must provide a handoff and must not claim it executed this feature."
+    },
+    {
+      "surface": "app/api/customer-portal/website-image/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Workspace administrators select a logo file in the theme editor. The server validates the file and stores it in the current workspace. The editor previews it as a draft and applies it to the website when the administrator publishes the theme."
+    },
+    {
       "surface": "app/api/customer/invoices/[id]/messages/route.ts#POST",
       "mode": "internal",
       "tools": [],
@@ -475,6 +499,24 @@
     },
     {
       "surface": "app/api/customer/session/route.ts#POST",
+      "mode": "internal",
+      "tools": [],
+      "explanation": "Agent/history infrastructure, inbound integration, customer-only identity or background worker; not an employee feature to invoke arbitrarily."
+    },
+    {
+      "surface": "app/api/customer/website-account/route.ts#POST",
+      "mode": "internal",
+      "tools": [],
+      "explanation": "Storefront customers register, sign in and sign out through their website's account forms. The server scopes those credentials and sessions to the website's workspace."
+    },
+    {
+      "surface": "app/api/customer/website-invoice/route.ts#POST",
+      "mode": "internal",
+      "tools": [],
+      "explanation": "Customers use their storefront account and a verified invoice portal session to link an invoice. The server checks current invoice access before opening a linked invoice."
+    },
+    {
+      "surface": "app/api/customer/website-performance/route.ts#POST",
       "mode": "internal",
       "tools": [],
       "explanation": "Agent/history infrastructure, inbound integration, customer-only identity or background worker; not an employee feature to invoke arbitrarily."
@@ -998,6 +1040,12 @@
       "explanation": "Workspace admins use /customer-portal to preview website and account themes, add or duplicate drafts, rename or remove a draft, restore the current published version, and confirm publishing. The editor saves drafts separately from the published snapshot and checks the library revision. General chat must hand off to these controls and cannot claim it changed or published a theme."
     },
     {
+      "surface": "app/customer-portal/actions.ts#previewWebsiteCatalog",
+      "mode": "read",
+      "tools": [],
+      "explanation": "The website editor previews products from the current workspace catalog."
+    },
+    {
       "surface": "app/customer-portal/actions.ts#publishPortalTheme",
       "mode": "guided",
       "tools": [],
@@ -1008,6 +1056,12 @@
       "mode": "guided",
       "tools": [],
       "explanation": "Workspace admins use /customer-portal to preview website and account themes, add or duplicate drafts, rename or remove a draft, restore the current published version, and confirm publishing. The editor saves drafts separately from the published snapshot and checks the library revision. General chat must hand off to these controls and cannot claim it changed or published a theme."
+    },
+    {
+      "surface": "app/customer-portal/actions.ts#updateWebsiteContent",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Workspace admins use Menus, Pages, Blog Posts and URL redirects under /customer-portal to save revisions and publish shared website content."
     },
     {
       "surface": "app/customer-portal/domains/actions.ts#updatePortalDomain",

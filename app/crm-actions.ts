@@ -513,6 +513,7 @@ export async function createProduct(_state: CrmActionState, formData: FormData):
   if (error) return { error: error.code === "23505" ? "A product with this SKU already exists." : error.code === "P0001" && error.message.startsWith("Plan limit reached:") ? error.message : "The product could not be added." };
   revalidatePath("/products");
   revalidatePath("/company-quotations");
+  revalidatePath("/customer-portal", "layout");
   return { success: `${parsed.data.name} was added.` };
 }
 

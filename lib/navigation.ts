@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
-import { BookOpen, Building2, ChartColumnIncreasing, ClipboardList, FilePenLine, FolderOpen, House, ListTodo, Mail, Megaphone, MessageSquare, Package, PanelsTopLeft, Settings, Sparkles, Tags, Workflow } from "lucide-react";
+import { BookOpen, Building2, ChartColumnIncreasing, ClipboardList, FilePenLine, Files, FolderOpen, House, ListTodo, Mail, Megaphone, Menu, MessageSquare, Newspaper, Package, PanelsTopLeft, Settings, Sparkles, Tags, Workflow } from "lucide-react";
+import { websiteContentSections } from "./website-content.ts";
 
 export type NavigationItem = {
   label: string;
@@ -94,8 +95,13 @@ export const navigation: NavigationGroup[] = [
     label: "Website",
     eyebrow: "Customer experience",
     icon: PanelsTopLeft,
-    direct: true,
-    items: [{ label: "Website", href: "/customer-portal", icon: PanelsTopLeft, badge: "Beta", description: "Manage your website, themes and domains" }],
+    nested: true,
+    items: [
+      { label: "Website", href: "/customer-portal", icon: PanelsTopLeft, badge: "Beta", description: "Manage your website, themes and domains", excludePrefixes: websiteContentSections.map(section => section.href) },
+      { ...websiteContentSections[0], icon: Menu, description: "Manage website navigation" },
+      { ...websiteContentSections[1], icon: Files, description: "Manage public website pages" },
+      { ...websiteContentSections[2], icon: Newspaper, description: "Write and publish website articles" },
+    ],
   },
   {
     label: "Messenger",

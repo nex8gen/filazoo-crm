@@ -144,12 +144,13 @@ test("Home shortcuts match the role and submit once in the selected mode", () =>
       (input.props!.onModeChange as (mode: string) => void)(mode);
       tree = fixture.render(isWorkspaceOwner, isBdManager);
       assert.equal(tree.find(element => element.type === fixture.AiPartner)?.props?.role, mode);
-      const buttons = tree.filter(element => element.type === "button" && element.props?.className === "home-ai-prompt-chip");
+      const grid = tree.find(element => element.props?.className === "home-ai-prompt-grid");
+      const buttons = elements(grid?.props?.children).filter(element => element.type === "button" && element.props?.className === "home-ai-prompt-chip");
       assert.equal(buttons.length, 8);
       for (let index = 0; index < buttons.length; index++) {
         const button = buttons[index];
         const prompt = prompts[index];
-        assert.equal(button.props?.["data-side"], index % 2 === 0 ? "left" : "right");
+        assert.equal(button.props?.["data-home-prompt"], prompt.id);
         assert.equal(button.props?.["aria-label"], prompt.label);
         assert.equal(elements(button.props?.children).find(element => element.props?.id === button.props?.["aria-describedby"])?.props?.children, prompt.description);
         (button.props!.onClick as (event: typeof promptClick) => void)(promptClick);
@@ -173,32 +174,35 @@ test("the dashboard portrait follows the registered composer's mode and state", 
   const portrait = tree.find(element => element.type === fixture.AiPartner);
   assert.equal(portrait?.props?.role, "agent");
   assert.equal(portrait?.props?.state, "working");
-  assert.equal(portrait?.props?.animate, false);
+  assert.equal(portrait?.props?.animate, true);
   assert.equal(tree.find(element => element.type === fixture.exports.HomeAiInput), undefined);
 });
 
-test("Home opts in to Chat motion only on its currently visible report or prompt hub", () => {
-  const context = { mode: "chat" as const, partnerState: "listening", partnerMotionEnabled: true, register() {} };
-  const fixture = composerFixture({ context });
-  const render = () => fixture.render(true);
-  const portraits = (tree: Element[]) => tree.filter(element => element.type === fixture.AiPartner);
-  const tree = render();
-  assert.equal(portraits(tree)[0].props?.state, "listening");
-  assert.equal(portraits(tree)[0].props?.animate, true);
+test("Home animates only the visible partner on the report or prompt hub", () => {
+  for (const mode of ["chat", "agent"] as const) {
+    const context = { mode, partnerState: "listening", partnerMotionEnabled: true, register() {} };
+    const fixture = composerFixture({ context });
+    const render = () => fixture.render(true);
+    const portraits = (tree: Element[]) => tree.filter(element => element.type === fixture.AiPartner);
+    const tree = render();
+    assert.equal(portraits(tree)[0].props?.state, "listening");
+    assert.equal(portraits(tree)[0].props?.animate, true);
 
-  const prompt = tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)!;
-  (prompt.props!.onClick as (event: typeof promptClick) => void)(promptClick);
-  fixture.progress("Looking up saved records");
-  const [hub, report] = portraits(render());
-  assert.equal(hub.props?.animate, false);
-  assert.equal(report.props?.state, "searching");
-  assert.equal(report.props?.animate, true);
+    const prompt = tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)!;
+    (prompt.props!.onClick as (event: typeof promptClick) => void)(promptClick);
+    fixture.progress("Looking up saved records");
+    const [hub, report] = portraits(render());
+    assert.equal(hub.props?.animate, false);
+    assert.equal(report.props?.role, mode);
+    assert.equal(report.props?.state, "searching");
+    assert.equal(report.props?.animate, true);
 
-  context.partnerMotionEnabled = false;
-  assert.ok(portraits(render()).every(portrait => portrait.props?.animate === false));
+    context.partnerMotionEnabled = false;
+    assert.ok(portraits(render()).every(portrait => portrait.props?.animate === false));
+  }
 });
 
-test("inline answers replace only the prompt network and can be stopped, retried, and dismissed", () => {
+test("inline answers replace the prompt panel and can be stopped, retried, and dismissed", () => {
   const fixture = composerFixture();
   let tree = fixture.render(true);
   function click(label: string) {

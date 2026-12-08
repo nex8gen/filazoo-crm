@@ -12,15 +12,25 @@ import { formatMoney } from "../lib/invoices.ts";
 import * as themeTools from "../lib/portal-themes.ts";
 import * as domainTools from "../lib/portal-domains.ts";
 import * as websiteTools from "../lib/portal-website-design.ts";
+import * as websitePresentation from "../lib/portal-website-presentation.ts";
+import * as websiteRoutes from "../lib/portal-website-routes.ts";
+import * as appLanguage from "../lib/app-language.ts";
+import * as pageTools from "../lib/portal-editor-pages.ts";
 import * as blockTools from "../lib/portal-website-blocks.ts";
 import * as failures from "../lib/ai/failure.ts";
 import * as websiteImageTools from "../lib/website-image.ts";
+import * as websiteMenus from "../lib/website-menus.ts";
+import * as websiteContentTools from "../lib/website-content.ts";
+import * as websitePageContent from "../lib/website-page-content.ts";
 import * as websiteBuilderImageTools from "../lib/ai/website-builder-image.ts";
 import * as creditEvents from "../lib/billing/credit-events.ts";
 import { MAX_IMAGE_PROMPT_LENGTH } from "../lib/ai/image-generation.ts";
 import { applyWebsiteBuilderResult, type WebsiteAiSelection } from "../lib/ai/website-builder.ts";
 import type { WebsiteAiImageSource } from "../components/portal-ai-sidebar.tsx";
 import type { WebsitePerformanceSummary } from "../lib/website-performance.ts";
+import * as catalogTools from "../lib/website-catalog.ts";
+import type { WebsiteCatalogPage, WebsiteCatalogProduct } from "../lib/website-catalog.ts";
+import { variantSwatch } from "../lib/product-variants.ts";
 import { createUiLocalizer } from "../lib/ui-localization.ts";
 import { translateUiText } from "../lib/i18n.ts";
 
@@ -42,6 +52,7 @@ const native = (tag: string) => function NativeControl({ children, ...props }: R
   return React.createElement(tag, props, children as React.ReactNode);
 };
 const PopoverContext = React.createContext<{ open: boolean; onOpenChange: (open: boolean) => void }>({ open: false, onOpenChange: () => {} });
+type PickerPage = { id: string; label: string; enabled: boolean };
 const controls = {
   "@/components/ui/popover": {
     Popover: ({ open, onOpenChange, children }: { open: boolean; onOpenChange: (open: boolean) => void; children: React.ReactNode }) => React.createElement(PopoverContext.Provider, { value: { open, onOpenChange } }, children),
@@ -54,6 +65,17 @@ const controls = {
   "@/components/ui/label": { Label: native("label") },
   "@/components/ui/notification-toast": { NotificationToast: () => null },
   "@/components/portal-editor-select": { PortalEditorSelect: ({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) => React.createElement("select", { "aria-label": label, value, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => onChange(event.target.value) }, options.map(option => React.createElement("option", { key: option.value, value: option.value }, option.label))) },
+  "@/components/portal-page-picker": { PortalPagePicker: ({ label, value, sections, onChange }: {
+    label: string;
+    value: string;
+    sections: (PickerPage | { label: string; pages: PickerPage[] })[];
+    onChange: (value: string) => void;
+  }) => {
+    const option = (page: PickerPage) => React.createElement("option", { key: page.id, value: page.id }, page.label);
+    return React.createElement("select", { "aria-label": label, value, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => onChange(event.target.value) }, sections.map(section => "pages" in section
+      ? React.createElement("optgroup", { key: section.label, label: section.label }, section.pages.map(option))
+      : option(section)));
+  } },
   "@/components/ui/button": { Button: native("button") },
   "@/components/ui/input": { Input: native("input") },
   "@/components/ui/textarea": { Textarea: native("textarea") },
@@ -92,6 +114,12 @@ const portalAiSidebar = load("components/portal-ai-sidebar.tsx", {
   "@/lib/ai/image-generation": { MAX_IMAGE_PROMPT_LENGTH },
   "@/lib/website-image": websiteImageTools,
 });
+const portalLanguage = load("components/language-provider.tsx", {
+  "next/navigation": { useSelectedLayoutSegments: () => ["customer-portal"] },
+  "@/lib/app-language": appLanguage,
+  "@/lib/ui-localization": { createUiLocalizer },
+  "@/lib/i18n": { translateUiText },
+});
 const { PortalExperience } = load("components/portal-experience.tsx", {
   "@/components/portal-local-time": { PortalLocalTime },
   "next/link": { default: native("a") },
@@ -102,9 +130,12 @@ const { PortalExperience } = load("components/portal-experience.tsx", {
   "@/lib/customer-portal": { shipmentLabels: { in_transit: "In transit" } },
   "@/lib/portal-design": designTools,
   "@/lib/portal-themes": themeTools,
+  "@/lib/portal-website-presentation": websitePresentation,
+  "@/components/language-provider": portalLanguage,
 });
 const websiteElements = load("components/portal-website-elements.tsx", {
-  "next/image": { default: native("img") }, "@/lib/portal-website-blocks": blockTools,
+  "next/image": { default: native("img") },
+  "@/lib/portal-website-routes": websiteRoutes,
 });
 const editorFields = load("components/portal-editor-fields.tsx", {});
 const { PortalElementTree } = load("components/portal-element-tree.tsx", { "@/lib/portal-website-blocks": blockTools });
@@ -116,7 +147,21 @@ const { PortalWebsite } = load("components/portal-website.tsx", {
   "@/lib/portal-design": designTools,
   "@/lib/portal-website-design": websiteTools,
   "@/lib/portal-website-blocks": blockTools,
+  "@/lib/portal-website-presentation": websitePresentation,
+  "@/lib/portal-website-routes": websiteRoutes,
+  "@/lib/product-variants": { variantSwatch },
+  "@/lib/website-catalog": catalogTools,
   "@/components/portal-website-elements": websiteElements,
+  "@/lib/website-page-content": websitePageContent,
+  "@/components/portal-website-quote-cart": load("components/portal-website-quote-cart.tsx", { "@/lib/website-catalog": catalogTools }),
+});
+const portalAccountEntryPreview = load("components/portal-account-entry-preview.tsx", {
+  "next/image": { default: native("img") },
+  "@/components/ui/tabs": load("components/ui/tabs.tsx", {}),
+  "@/components/website-account-form": load("components/website-account-form.tsx", { "@/lib/portal-website-presentation": websitePresentation }),
+  "@/lib/portal-design": designTools,
+  "@/lib/portal-website-presentation": websitePresentation,
+  "@/components/language-provider": portalLanguage,
 });
 
 test("custom domain settings connect, show DNS records, verify HTTPS, and require disconnect confirmation", async () => {
@@ -171,13 +216,25 @@ test("custom domain settings connect, show DNS records, verify HTTPS, and requir
     host.remove();
   }
 });
-async function mount(canWrite = true, options: { saveError?: string; aiRequest?: typeof fetch; draft?: designTools.PortalDesign } = {}) {
+type CatalogResponse = { catalog: WebsiteCatalogPage } | { error: string };
+type LoadCatalog = (page: number, query?: string) => Promise<CatalogResponse>;
+function catalogPreviewHook(loadCatalog?: LoadCatalog) {
+  return load("components/use-website-catalog-preview.ts", {
+    "@/app/customer-portal/actions": { previewWebsiteCatalog: loadCatalog },
+    "@/lib/portal-editor-pages": pageTools,
+    "@/lib/website-catalog": catalogTools,
+  });
+}
+async function mount(canWrite = true, options: { saveError?: string; aiRequest?: typeof fetch; request?: typeof fetch; draft?: designTools.PortalDesign; catalog?: WebsiteCatalogPage; loadCatalog?: LoadCatalog } = {}) {
   let state: designTools.PortalDesignView = { draft: options.draft ?? designTools.defaultPortalDesign(), published: null, revision: 0, updatedAt: null, publishedAt: null };
   const calls: { publish: boolean; design: designTools.PortalDesign; revision: number }[] = [];
   const { PortalBuilder } = load("components/portal-builder.tsx", {
+    "@/lib/portal-website-routes": websiteRoutes,
     "next/link": { default: native("a") },
     "@/components/portal-experience": { PortalExperience },
+    "@/components/portal-account-entry-preview": portalAccountEntryPreview,
     "@/components/portal-website": { PortalWebsite },
+    "@/components/use-website-catalog-preview": catalogPreviewHook(options.loadCatalog),
     "@/components/portal-element-tree": { PortalElementTree },
     "@/components/portal-element-settings": { PortalElementSettings },
     "@/components/portal-section-appearance": { PortalSectionAppearance },
@@ -186,11 +243,14 @@ async function mount(canWrite = true, options: { saveError?: string; aiRequest?:
     "@/components/portal-editor-fields": editorFields,
     "@/lib/portal-website-blocks": blockTools,
     "@/lib/portal-website-design": websiteTools,
+    "@/lib/portal-editor-pages": pageTools,
     "@/lib/portal-preview": { portalPreviewData },
     "@/lib/portal-design": designTools,
     "@/lib/portal-themes": themeTools,
     "@/lib/ai/failure": failures,
     "@/lib/website-image": websiteImageTools,
+    "@/lib/website-content": websiteContentTools,
+    "@/lib/website-menus": websiteMenus,
     "@/lib/ai/website-builder-image": websiteBuilderImageTools,
     "@/lib/billing/credit-events": creditEvents,
     "@/app/customer-portal/actions": { updatePortalDesign: async (input: typeof calls[number]) => {
@@ -199,10 +259,10 @@ async function mount(canWrite = true, options: { saveError?: string; aiRequest?:
       state = { draft: input.design, published: input.publish ? input.design : state.published, revision: input.revision + 1, updatedAt: "2026-11-16T08:00:00Z", publishedAt: input.publish ? "2026-11-16T08:00:00Z" : state.publishedAt };
       return { saved: state };
     } },
-  }, options.aiRequest);
+  }, options.request ?? options.aiRequest);
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  await React.act(async () => root.render(React.createElement(PortalBuilder, { initial: state, canWrite, workspaceName: "Test workspace", withAi: Boolean(options.aiRequest) })));
+  await React.act(async () => root.render(React.createElement(PortalBuilder, { initial: state, canWrite, workspaceName: "Test workspace", withAi: Boolean(options.aiRequest), catalog: options.catalog })));
   const button = (label: string) => {
     const node = [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === label || item.getAttribute("aria-label") === label);
     assert.ok(node, label); return node;
@@ -336,6 +396,36 @@ test("a direct background request opens the chooser and applies the image to its
   } finally {
     await ui.close();
   }
+});
+
+test("the image chooser keeps its original catalog template when the preview switches pages", async () => {
+  const imageUrl = "/api/customer/website-image/ae8e8849-3b64-4192-9f13-7fb5b7c48f22/b0d772ec-e268-41d9-a24c-e627573eadf4";
+  const imageRequests: FormData[] = [];
+  const ui = await mount(true, { aiRequest: async (url, init) => {
+    assert.equal(url, "/api/customer-portal/ai/image");
+    assert.ok(init?.body instanceof FormData);
+    imageRequests.push(init.body);
+    return Response.json({ imageUrl });
+  } });
+  try {
+    await selectEditor(ui.host, "Select portal page", "website/pages/category");
+    await clickCanvas(ui.host, ".pws-hero");
+    await editField(ui.host, "form.pb-ai-composer textarea", "can you add image on this bg");
+    await ui.click("Send to AI developer");
+    assert.ok(ui.host.querySelector(".pb-ai-image-card"));
+
+    await selectEditor(ui.host, "Select portal page", "website/pages/product");
+    await ui.click("Choose company file");
+    await ui.click("Use company image");
+    assert.deepEqual(imageRequests.map(request => request.get("placement")), ["background"]);
+    await selectEditor(ui.host, "Select portal page", "website/pages/category");
+    assert.equal(ui.host.querySelector(".pws-hero .pws-section-image img")?.getAttribute("src"), imageUrl);
+
+    await ui.click("Save");
+    const savedPages = ui.calls[0].design.website?.pages;
+    assert.equal(savedPages?.find(page => page.id === "category")?.sections[0].imageUrl, imageUrl);
+    assert.equal(savedPages?.some(page => page.id === "product"), false);
+  } finally { await ui.close(); }
 });
 
 test("AI keeps the draft and shows a troubleshooting reference if a follow-up fails", async () => {
@@ -489,14 +579,54 @@ test("preview pointer gestures select exactly once after a click", async () => {
   } finally { await React.act(async () => root.unmount()); host.remove(); }
 });
 
+test("CRM dark mode leaves preview and published website colors independent", async () => {
+  const style = document.createElement("style");
+  const globals = readFileSync("app/globals.css", "utf8").replace(/^@import .*$/gm, "");
+  style.textContent = `${globals}\n${readFileSync("components/portal-website.css", "utf8")}`;
+  document.head.append(style);
+  const host = document.createElement("div");
+  host.style.backgroundColor = "var(--background)";
+  document.body.append(host);
+  const root = createRoot(host);
+  const html = document.documentElement;
+  const originalClass = html.className;
+  const design = designTools.defaultPortalDesign();
+  design.website = websiteTools.portalWebsiteDesign(design);
+  const section = design.website.pages[0].sections[0];
+  section.style = { ...section.style, background: "#f0f8f6" };
+  section.blocks = [blockTools.createWebsiteBlock("card", "default-card")];
+
+  try {
+    for (const preview of [true, false]) {
+      await React.act(async () => root.render(React.createElement(PortalWebsite, { design, preview })));
+      const website = host.querySelector(".portal-website")!;
+      const header = host.querySelector(".pws-header")!;
+      const card = host.querySelector(".pws-element-card")!;
+      const hero = host.querySelector(".pws-hero")!;
+      for (const [mode, crmBackground] of [["light", "rgb(255, 255, 255)"], ["dark", "rgb(10, 10, 10)"]]) {
+        html.className = mode;
+        assert.equal(getComputedStyle(host).backgroundColor, crmBackground);
+        assert.equal(getComputedStyle(website).colorScheme, "light");
+        assert.equal(getComputedStyle(website).backgroundColor, "rgb(255, 255, 255)");
+        assert.equal(getComputedStyle(header).color, "rgb(23, 23, 23)");
+        assert.equal(getComputedStyle(card).backgroundColor, "rgb(255, 255, 255)");
+        assert.equal(getComputedStyle(hero).backgroundColor, "rgb(240, 248, 246)");
+      }
+    }
+  } finally {
+    html.className = originalClass;
+    await React.act(async () => root.unmount());
+    host.remove();
+    style.remove();
+  }
+});
+
 test("sidebar expansion, nested actions and the section picker preserve selection and draft content", async () => {
   const ui = await mount();
   try {
     assert.equal(ui.host.querySelector('.pb-global-elements'), null);
     assert.equal(ui.host.querySelector('.pb-section-nested'), null);
-    await ui.click("Expand Header elements");
-    await ui.click("Logo & brand");
-    await ui.click("Collapse Header elements");
+    await ui.click("Header");
     assert.equal(ui.host.querySelector('.pb-global-elements'), null);
     assert.equal(ui.button("Save").disabled, false); // The initial unsaved theme can be saved.
     await ui.click("Expand Explore our business elements");
@@ -656,30 +786,410 @@ test("product card media, safe button links and colors are retained by the publi
     assert.equal(link.style.backgroundColor, "rgb(18, 52, 86)"); assert.equal(link.style.color, "rgb(255, 255, 255)");
     assert.ok(host.querySelector('img[alt="Filament spool"]'));
     assert.equal(host.querySelector(".pws-element-edit"), null);
+    await React.act(async () => root.render(React.createElement(PortalWebsite, { design: websiteTools.publicWebsiteDesign(design), catalog: { products: [], page: 1, hasNextPage: false } })));
+    assert.ok(host.querySelector('.pws-products a[href="https://example.com/quote"]'));
+    assert.ok(host.querySelector('img[alt="Filament spool"]'));
+    assert.doesNotMatch(host.querySelector(".pws-products")?.textContent ?? "", /Product 2|Product 3/);
   } finally { await ui.close(); await React.act(async () => root.unmount()); host.remove(); }
 });
 
-test("header branding, account link, navigation and footer elements can be changed independently", async () => {
-  const ui = await mount();
+test("the synced website product showcase renders current catalog cards in place of example products", async () => {
+  const draft = designTools.defaultPortalDesign("Example supplier");
+  const website = websiteTools.portalWebsiteDesign(draft);
+  const showcase = { ...websiteTools.createWebsiteSection("products", "catalog"), title: "Filament range", body: "Supplied for production and resale." };
+  const design = websiteTools.publicWebsiteDesign({ ...draft, website: { ...website, pages: website.pages.map(page => page.id === "home" ? { ...page, sections: [showcase] } : page) } });
+  const product: WebsiteCatalogProduct = {
+    sku: "PLA-PRO-1000", segment: "~UExBLVBSTy0xMDAw", name: "PLA Pro", material: "PLA", diameter: "1.75 mm", weight: "1 kg",
+    colors: ["Black", "White"], imageUrl: "https://cdn.example.com/pla-pro.png",
+  };
+  const second: WebsiteCatalogProduct = { ...product, sku: "PETG-RED", segment: "~UEVURy1SRUQ", name: "Red PETG", material: "PETG", colors: ["Red"] };
+  const catalog = (products: WebsiteCatalogProduct[], hasNextPage = false): WebsiteCatalogPage => ({ products, page: 1, hasNextPage });
+  const ui = await mount(true, { catalog: catalog([product, second]) });
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const render = async (catalog: WebsiteCatalogPage) => {
+    await React.act(async () => root.render(React.createElement(PortalWebsite, { design, catalog, basePath: "/website/example" })));
+    const section = host.querySelector(".pws-products");
+    assert.ok(section);
+    return section;
+  };
   try {
-    await ui.click("Expand Header elements");
-    await ui.click("Logo & brand");
-    await toggleSetting(ui.host, "Show brand name");
-    assert.equal(ui.host.querySelector(".pws-header strong"), null);
-    await toggleSetting(ui.host, "Show brand name");
-    await editField(ui.host, '.pb-panel input[type="url"]', "https://cdn.example.com/logo.png");
-    assert.ok(ui.host.querySelector('.pws-header img[alt="Filazoo"]'));
-    const accountLabel = [...ui.host.querySelectorAll<HTMLLabelElement>(".pb-panel label")].find(label => label.textContent === "Customer account label")!;
-    await editField(ui.host, accountLabel.querySelector<HTMLInputElement>("input")!, "My account");
-    assert.equal(ui.host.querySelector(".pws-account span")?.textContent, "My account");
-    await ui.click("Add menu link");
-    await editField(ui.host, '[aria-label="Menu link 4 label"]', "Support");
-    await editField(ui.host, '[aria-label="Menu link 4 destination"]', "https://support.example.com");
-    assert.ok(ui.host.querySelector('.pws-header nav a[href="https://support.example.com"]'));
-    const menu = ui.host.querySelectorAll(".pb-menu-item")[3];
-    const hide = [...menu.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Hide link")!;
-    await React.act(async () => hide.click());
-    assert.equal(ui.host.querySelector('.pws-header nav a[href="https://support.example.com"]'), null);
+    await addPreset(ui, "products");
+    assert.match(ui.host.querySelector(".pws-products")?.textContent ?? "", /PLA Pro/);
+    const picker = ui.host.querySelector<HTMLSelectElement>('select[aria-label="Select portal page"]')!;
+    const sidebar = ui.host.querySelector(".pb-structure")!;
+    const inspector = ui.host.querySelector(".pb-editor")!;
+    await ui.click("Browse all products");
+    assert.equal(picker.value, "website/products");
+    assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, "Product catalog");
+    assert.equal(inspector.querySelector(".pb-inspector-title h2")?.textContent, "Catalog preview");
+    assert.equal(ui.host.querySelector(".pws-hero"), null);
+    assert.ok(ui.host.querySelector(".pws-catalog-grid"));
+    await ui.click("Edit catalog layout");
+    assert.equal(picker.value, "website/home");
+    assert.ok(ui.host.querySelector(".pws-hero"));
+    const secondPreviewCard = [...ui.host.querySelectorAll<HTMLButtonElement>(".pws-catalog-product-link")].find(item => item.textContent === second.name);
+    assert.ok(secondPreviewCard);
+    await React.act(async () => secondPreviewCard.click());
+    assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, second.name);
+    assert.equal(document.activeElement, ui.host.querySelector(".pws-product-detail h1"));
+    assert.equal(ui.host.querySelector(".pws-catalog-grid"), null);
+    assert.equal(picker.value, `website/products/${second.segment}`);
+    assert.equal(picker.querySelector(`optgroup[label="Products"] option[value="${picker.value}"]`)?.textContent, second.name);
+    assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, second.name);
+    assert.doesNotMatch(sidebar.textContent ?? "", /Home page|Product showcase/);
+    assert.match(sidebar.textContent ?? "", /Product template.*Add section/);
+    assert.ok([...sidebar.querySelectorAll("button")].some(button => button.textContent?.trim() === "Product details"));
+    assert.match(inspector.textContent ?? "", /Red PETG/);
+    assert.match(inspector.textContent ?? "", /PETG-RED/);
+    assert.ok(inspector.querySelector('a[href="/products/PETG-RED"]'));
+    assert.equal([...inspector.querySelectorAll("label")].some(label => label.textContent?.trim() === "Page title"), false);
+
+    await ui.click("Add section");
+    assert.equal(ui.host.querySelector('[aria-label="Add Product showcase"]'), null);
+    await ui.click("Add Rich text");
+    await editField(ui.host, '[aria-label="Section heading"]', "Bulk shipment options");
+    assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, second.name);
+    assert.equal(ui.host.querySelector(".pws-text h2")?.textContent, "Bulk shipment options");
+    await selectEditor(ui.host, "Select portal page", "website/pages/product");
+    assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, "Product template");
+    assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, product.name);
+    assert.equal(ui.host.querySelector(".pws-text h2")?.textContent, "Bulk shipment options");
+    await selectEditor(ui.host, "Select portal page", "website/home");
+    await ui.click(second.name);
+
+    await ui.click("Header");
+    await toggleSetting(ui.host, "Show header");
+    assert.equal(ui.host.querySelector(".pws-header"), null);
+    await toggleSetting(ui.host, "Show header");
+    assert.ok(ui.host.querySelector(".pws-header"));
+    await ui.click("Footer");
+    await toggleSetting(ui.host, "Footer navigation");
+    assert.ok(ui.host.querySelector('.pws-footer nav[aria-label="Footer navigation"]'));
+    await ui.click("Product details");
+    assert.match(inspector.textContent ?? "", /PETG-RED/);
+    const back = ui.host.querySelector<HTMLButtonElement>("button.pws-product-back");
+    assert.ok(back);
+    await React.act(async () => back.click());
+    assert.ok(ui.host.querySelector(".pws-catalog-grid"));
+    assert.equal(document.activeElement?.textContent, second.name);
+    assert.equal(picker.value, "website/home");
+    assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, "Home page");
+
+    await selectEditor(ui.host, "Select portal page", "website/pages/category");
+    const categoryCard = ui.host.querySelector<HTMLButtonElement>(".pws-catalog-product-link");
+    assert.ok(categoryCard);
+    await React.act(async () => categoryCard.click());
+    assert.equal(picker.value, `website/products/${product.segment}`);
+    await ui.click("Back to products");
+    assert.equal(picker.value, "website/pages/category");
+    assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, "Category page");
+    assert.equal(document.activeElement?.textContent, product.name);
+    await ui.click("Add template to website");
+    await selectEditor(ui.host, "Select portal page", "website/home");
+    const browseAll = ui.host.querySelector<HTMLButtonElement>(".pws-catalog-view-all");
+    assert.ok(browseAll);
+    await React.act(async () => browseAll.click());
+    assert.equal(picker.value, "website/products");
+    assert.ok(ui.host.querySelector("#section-category-products .pws-catalog-grid"));
+    await ui.click("Edit catalog layout");
+    assert.equal(picker.value, "website/pages/category");
+    await ui.click("Save");
+    assert.doesNotMatch(JSON.stringify(ui.calls[0].design), /PLA Pro|PLA-PRO-1000/);
+    assert.deepEqual(ui.calls[0].design.website?.pages.find(page => page.id === "product")?.sections.map(item => item.title), ["Bulk shipment options"]);
+    const section = await render(catalog([product, second], true));
+    assert.match(section.textContent ?? "", /Filament range.*Supplied for production and resale/);
+    assert.match(section.textContent ?? "", /PLA Pro/);
+    assert.match(section.textContent ?? "", /1\.75\s*mm/);
+    assert.match(section.textContent ?? "", /1\s*kg/);
+    assert.ok(section.querySelector('img[src="https://cdn.example.com/pla-pro.png"]'));
+    assert.ok(section.querySelector('[aria-label="Colors"] [title="Black"]'));
+    const cardLinks = [...section.querySelectorAll<HTMLAnchorElement>(".pws-catalog-product-link")];
+    assert.deepEqual(cardLinks.map(link => [link.textContent, link.getAttribute("href")]), [
+      [product.name, `/website/example/products/${product.segment}?from=home&section=catalog`],
+      [second.name, `/website/example/products/${second.segment}?from=home&section=catalog`],
+    ]);
+    const quoteHref = `/website/example/pages/contact?${new URLSearchParams({ quote: product.segment! })}#website-quote-request`;
+    const card = cardLinks[0].closest("article");
+    assert.ok(card);
+    assert.equal(card.firstElementChild?.className, "pws-catalog-image");
+    assert.deepEqual(
+      [...card.querySelectorAll("h3, .pws-catalog-sku, .pws-catalog-specs, .pws-catalog-colors, .pws-catalog-quote, .pws-add-quote")]
+        .map(item => item.tagName === "H3" ? item.textContent : item.className),
+      [product.name, "pws-catalog-sku", "pws-catalog-specs", "pws-catalog-colors", "pws-catalog-quote", "pws-add-quote"],
+    );
+    assert.equal(card.querySelector(".pws-catalog-sku")?.textContent, `SKU ${product.sku}`);
+    assert.equal(card.querySelector(".pws-catalog-material"), null);
+    const quote = card.querySelector(`a[href="${quoteHref}"]`);
+    assert.ok(quote);
+    assert.equal(cardLinks[0].contains(quote), false);
+    assert.ok(section.querySelector('a[href="?productsPage=2#section-catalog"]'));
+    assert.doesNotMatch(section.textContent ?? "", /Product 1|Add text/);
+    const updated = await render(catalog([{ ...product, name: "PLA Pro Plus" }]));
+    assert.match(updated.textContent ?? "", /PLA Pro Plus/);
+    assert.equal([...updated.querySelectorAll("h3")].some(heading => heading.textContent === "PLA Pro"), false);
+    const emptied = await render(catalog([]));
+    assert.doesNotMatch(emptied.textContent ?? "", /PLA Pro Plus|Product 1/);
+    const edited = websiteTools.publicWebsiteDesign(ui.calls[0].design);
+    await React.act(async () => root.render(React.createElement(PortalWebsite, { design: edited, page: `products/${product.segment}`, product, basePath: "/website/example" })));
+    const detail = host.querySelector(".pws-product-detail");
+    assert.ok(detail);
+    assert.equal(detail.querySelector("h1")?.textContent, product.name);
+    assert.match(detail.textContent ?? "", /PLA-PRO-1000.*Diameter.*1\.75 mm.*Weight.*1 kg.*Colors.*Black.*White/);
+    assert.equal(detail.querySelector(".pws-product-back")?.getAttribute("href"), "/website/example/products");
+    assert.ok(detail.querySelector(`a[href="${quoteHref}"]`));
+    assert.equal(host.querySelector(".pws-text h2")?.textContent, "Bulk shipment options");
+  } finally { await ui.close(); await React.act(async () => root.unmount()); host.remove(); }
+});
+
+test("the AI editor switches to the selected product's sections and settings", async () => {
+  const draft = designTools.defaultPortalDesign();
+  draft.website = websiteTools.portalWebsiteDesign(draft);
+  draft.website.pages[0].sections.push(websiteTools.createWebsiteSection("products", "catalog"));
+  const product: WebsiteCatalogProduct = { sku: "ABS-1", segment: "~QUJTLTE", name: "Engineering ABS", material: "ABS", diameter: "", weight: "", imageUrl: "", colors: [] };
+  const ui = await mount(true, { draft, catalog: { products: [product], page: 1, hasNextPage: false }, aiRequest: async () => assert.fail("Preview navigation should stay local") });
+  try {
+    assert.equal(ui.host.querySelector(".pb-editor"), null);
+    await ui.click(product.name);
+    assert.equal(ui.host.querySelector(".pb-ai-chat")?.hasAttribute("hidden"), true);
+    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, product.name);
+    assert.equal(ui.host.querySelector(".pb-inspector-title h2")?.textContent, "Product details");
+    assert.ok(ui.host.querySelector('.pb-editor a[href="/products/ABS-1"]'));
+    assert.equal(ui.calls.length, 0);
+  } finally { await ui.close(); }
+});
+
+test("catalog preview pagination preserves draft edits and ignores a response after opening a product", async () => {
+  const draft = designTools.defaultPortalDesign();
+  draft.website = websiteTools.portalWebsiteDesign(draft);
+  draft.website.pages[0].sections.push(websiteTools.createWebsiteSection("products", "catalog"));
+  const product: WebsiteCatalogProduct = { sku: "PLA-1", segment: "~UExBLTE", name: "First spool", material: "PLA", diameter: "", weight: "", imageUrl: "", colors: [] };
+  const nextProduct = { ...product, sku: "PLA-25", segment: "~UExBLTI1", name: "Twenty-fifth spool" };
+  const secondPage = { products: [nextProduct], page: 2, hasNextPage: false };
+  const pending: { page: number; resolve: (result: CatalogResponse) => void }[] = [];
+  const ui = await mount(true, { draft, catalog: { products: [product], page: 1, hasNextPage: true }, loadCatalog: page => new Promise(resolve => { pending.push({ page, resolve }); }) });
+  try {
+    await editField(ui.host, '[aria-label="Section heading"]', "Wholesale filament");
+    await ui.click("Next page");
+    assert.equal(pending[0]?.page, 2);
+    assert.equal(ui.button("Next page").disabled, true);
+    await ui.click(product.name);
+    await React.act(async () => pending[0].resolve({ catalog: secondPage }));
+    assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, product.name);
+    await ui.click("Back to products");
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, product.name);
+
+    await ui.click("Next page");
+    assert.equal(pending[1]?.page, 2);
+    await React.act(async () => pending[1].resolve({ catalog: secondPage }));
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, nextProduct.name);
+    assert.equal(ui.host.querySelector(".pws-hero h1")?.textContent, "Wholesale filament");
+    await ui.click(nextProduct.name);
+    assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, nextProduct.name);
+    await ui.click("Back to products");
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, nextProduct.name);
+
+    await ui.click("Previous page");
+    assert.equal(pending[2]?.page, 1);
+    await React.act(async () => pending[2].resolve({ error: "Unavailable" }));
+    assert.match(ui.host.querySelector('.pb-preview [role="status"]')?.textContent ?? "", /Unable to load website products/);
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, nextProduct.name);
+    assert.equal(ui.button("Previous page").disabled, false);
+    await ui.click("Save");
+    assert.equal(ui.calls[0].design.website?.pages[0].sections[0].title, "Wholesale filament");
+  } finally { await ui.close(); }
+});
+
+test("the storefront quote cart keeps multiple CRM SKUs and quantities in the correct workspace", async () => {
+  const draft = designTools.defaultPortalDesign("Filazoo");
+  draft.supportEmail = "sales@example.test";
+  draft.website = websiteTools.portalWebsiteDesign(draft);
+  draft.website.pages[0].sections.push(websiteTools.createWebsiteSection("products", "catalog"));
+  const product: WebsiteCatalogProduct = { sku: "PLA-1", segment: "~UExBLTE", name: "PLA", material: "PLA", diameter: "", weight: "", imageUrl: "", colors: [] };
+  const petg = { ...product, sku: "PETG-1", segment: "~UEVURy0x", name: "PETG" };
+  const catalog = { products: [product, petg], page: 1, hasNextPage: false };
+  const design = websiteTools.publicWebsiteDesign(draft);
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const render = (workspaceKey: string, preview = false) => React.act(async () => root.render(React.createElement(PortalWebsite, { key: `${workspaceKey}:${preview}`, design, catalog, workspaceKey, preview })));
+  async function press(label: string) {
+    const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    assert.ok(button, label);
+    await React.act(async () => button.click());
+  }
+  try {
+    await render("quote-test-a");
+    await press("Add to quote cart · PLA");
+    await press("Increase quantity · PLA");
+    await press("Close quote cart");
+    await press("Add to quote cart · PETG");
+    assert.equal(host.querySelector(".pws-cart-count")?.textContent, "2");
+    const message = new URL(host.querySelector<HTMLAnchorElement>('.pws-quote-cart a[href^="mailto:"]')!.href);
+    assert.equal(message.pathname, draft.supportEmail);
+    assert.match(message.searchParams.get("body") ?? "", /2 × PLA \(PLA-1\).*1 × PETG \(PETG-1\)/s);
+    await render("quote-test-b");
+    await press("Quote cart (0)");
+    assert.match(host.querySelector(".pws-quote-cart")?.textContent ?? "", /Add products from the catalog/);
+    await render("quote-test-a", true);
+    await press("Quote cart (0)");
+    await render("quote-test-a");
+    await press("Quote cart (2)");
+    await press("Remove product · PLA");
+    assert.equal(host.querySelector(".pws-cart-count")?.textContent, "1");
+  } finally {
+    await React.act(async () => root.unmount());
+    host.remove();
+    window.localStorage.removeItem("filazoo:quote-cart:quote-test-a");
+  }
+});
+
+test("header search opens the filtered product catalog without replacing a showcase or its draft", async () => {
+  const draft = designTools.defaultPortalDesign();
+  draft.website = websiteTools.portalWebsiteDesign(draft);
+  draft.website.pages[0].sections.push(websiteTools.createWebsiteSection("products", "catalog"));
+  const spool: WebsiteCatalogProduct = { sku: "PLA-1", segment: "~UExBLTE", name: "Original spool", material: "PLA", diameter: "", weight: "", imageUrl: "", colors: [] };
+  const match = { ...spool, sku: "PETG-1", segment: "~UEVURy0x", name: "First PETG spool", material: "PETG" };
+  const nextMatch = { ...match, sku: "PETG-2", segment: "~UEVURy0y", name: "Second PETG spool" };
+  const calls: [number, string | undefined][] = [];
+  const allProducts = { products: [spool], page: 1, hasNextPage: false };
+  const ui = await mount(true, { draft, catalog: allProducts, loadCatalog: async (page, query) => {
+    calls.push([page, query]);
+    return { catalog: query ? { products: [page === 1 ? match : nextMatch], page, hasNextPage: page === 1 } : allProducts };
+  } });
+  try {
+    await editField(ui.host, '[aria-label="Section heading"]', "Wholesale filament");
+    const form = ui.host.querySelector<HTMLFormElement>("form.pws-header-search");
+    assert.ok(form);
+    await editField(form, 'input[name="q"]', " PETG* ");
+    await React.act(async () => assert.equal(form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })), false));
+    assert.equal(ui.host.querySelector<HTMLSelectElement>('select[aria-label="Select portal page"]')?.value, "website/products");
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, match.name);
+
+    await ui.click("Next page");
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, nextMatch.name);
+    await ui.click(nextMatch.name);
+    assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, nextMatch.name);
+    await ui.click("Back to products");
+    assert.equal(ui.host.querySelector<HTMLInputElement>('.pws-header-search input[name="q"]')?.value, "PETG");
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, nextMatch.name);
+
+    await selectEditor(ui.host, "Select portal page", "website/home");
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, spool.name);
+    assert.equal(ui.host.querySelector(".pws-hero h1")?.textContent, "Wholesale filament");
+    await selectEditor(ui.host, "Select portal page", "website/products");
+    const clear = ui.host.querySelector<HTMLButtonElement>(".pws-header-clear");
+    assert.ok(clear);
+    await React.act(async () => clear.click());
+    assert.equal(ui.host.querySelector(".pws-catalog-product-link")?.textContent, spool.name);
+    assert.deepEqual(calls, [[1, "PETG"], [2, "PETG"], [1, undefined]]);
+    assert.equal(ui.calls.length, 0);
+    await ui.click("Save");
+    assert.equal(ui.calls[0].design.website?.pages[0].sections[0].title, "Wholesale filament");
+  } finally { await ui.close(); }
+});
+
+test("the theme preview dialog searches shared CRM products without leaving the preview", async () => {
+  const design = themeTools.createPortalTemplate("studio", "Filazoo");
+  const product: WebsiteCatalogProduct = { sku: "PETG-1", segment: "~UEVURy0x", name: "PETG spool", material: "PETG", diameter: "", weight: "", imageUrl: "", colors: [] };
+  const attempts: [number, string | undefined][] = [];
+  const { PortalThemePreview } = load("components/portal-theme-preview.tsx", {
+    "next/dynamic": { default: () => PortalExperience },
+    "@/components/portal-website": { PortalWebsite }, "@/components/portal-account-entry-preview": portalAccountEntryPreview,
+    "@/components/use-website-catalog-preview": catalogPreviewHook(async (page, query) => {
+      attempts.push([page, query]);
+      return { catalog: { products: [product], page, hasNextPage: false } };
+    }),
+    "@/lib/portal-preview": { portalPreviewData }, "@/lib/portal-website-design": websiteTools, "@/lib/portal-editor-pages": pageTools,
+    "@/lib/portal-website-presentation": websitePresentation,
+  });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await React.act(async () => root.render(React.createElement(PortalThemePreview, { name: "Studio", design, onClose: () => assert.fail("Preview closed on search") })));
+    const form = host.querySelector<HTMLFormElement>(".ptl-preview-frame form.pws-header-search");
+    assert.ok(form);
+    await editField(form, 'input[name="q"]', "PETG-1");
+    await React.act(async () => assert.equal(form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })), false));
+    assert.equal(host.querySelector<HTMLSelectElement>('select[aria-label="Preview page"]')?.value, "website/products");
+    assert.equal(host.querySelector(".ptl-preview-frame .pws-catalog-product-link")?.textContent, product.name);
+    assert.deepEqual(attempts, [[1, "PETG-1"]]);
+  } finally { await React.act(async () => root.unmount()); host.remove(); }
+});
+
+test("header settings save device logos, menus, support links, colors and visibility", async () => {
+  const draft = designTools.defaultPortalDesign();
+  draft.website = websiteTools.portalWebsiteDesign(draft);
+  draft.website.pages[0].sections.push(websiteTools.createWebsiteSection("products", "catalog"));
+  draft.website.menus = [
+    { id: "desktop", name: "Desktop links", handle: "desktop", items: [{ id: "home", label: "Desktop home", link: "home", enabled: true }] },
+    { id: "mobile", name: "Mobile links", handle: "mobile", items: [{ id: "home", label: "Mobile home", link: "home", enabled: true }] },
+  ];
+  const desktopLogo = websiteImageTools.websiteImagePath("ae8e8849-3b64-4192-9f13-7fb5b7c48f22", "b0d772ec-e268-41d9-a24c-e627573eadf4");
+  const mobileLogo = websiteImageTools.websiteImagePath("ae8e8849-3b64-4192-9f13-7fb5b7c48f22", "b0d772ec-e268-41d9-a24c-e627573eadf5");
+  const uploads: string[] = [];
+  const ui = await mount(true, { draft, catalog: { products: [], page: 1, hasNextPage: false }, request: async (url, init) => {
+    assert.equal(url, "/api/customer-portal/website-image");
+    assert.equal(init?.method, "POST");
+    assert.ok(init.body instanceof FormData);
+    const file = init.body.get("file");
+    assert.ok(file instanceof File);
+    uploads.push(file.name);
+    return Response.json({ imageUrl: file.name === "desktop.png" ? desktopLogo : mobileLogo });
+  } });
+  const header = () => ui.host.querySelector<HTMLElement>(".pws-header")!;
+  async function upload(device: "desktop" | "mobile") {
+    const picker = ui.host.querySelector<HTMLInputElement>(`input[type="file"][aria-label="${device === "desktop" ? "Desktop" : "Mobile"} logo image file"]`);
+    assert.ok(picker);
+    let opened = false;
+    picker.addEventListener("click", () => { opened = true; }, { once: true });
+    await ui.click(`Upload ${device} logo`);
+    assert.equal(opened, true);
+    Object.defineProperty(picker, "files", { configurable: true, value: [new File(["image"], `${device}.png`, { type: "image/png" })] });
+    await React.act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+  }
+  try {
+    await ui.click("Header");
+    const panel = ui.host.querySelector(".pb-panel")!;
+    assert.deepEqual([...panel.querySelectorAll(".pb-settings-group > summary")].map(summary => summary.textContent), ["Logo", "Menus", "Support links", "Colors", "Visibility"]);
+    assert.ok(ui.host.querySelector('a[href="/customer-portal/menu"]'));
+    await upload("desktop");
+    await upload("mobile");
+    assert.deepEqual(uploads, ["desktop.png", "mobile.png"]);
+    await editField(ui.host, '[aria-label="Desktop logo width value"]', "180");
+    assert.equal(panel.querySelector<HTMLInputElement>('[aria-label="Mobile logo width value"]')?.value, "150");
+    await editField(ui.host, '[aria-label="Mobile logo width value"]', "76");
+    await selectEditor(ui.host, "Main menu", "desktop");
+    await selectEditor(ui.host, "Mobile menu", "mobile");
+    assert.equal(header().querySelector(".pws-brand img")?.getAttribute("src"), desktopLogo);
+    assert.equal(header().querySelector(".pws-brand img")?.getAttribute("width"), "180");
+    assert.match(header().textContent ?? "", /Desktop home/);
+    await ui.click("Mobile preview");
+    assert.equal(header().querySelector(".pws-brand img")?.getAttribute("src"), mobileLogo);
+    assert.equal(header().querySelector(".pws-brand img")?.getAttribute("width"), "76");
+    assert.match(header().textContent ?? "", /Mobile home/);
+    await ui.click("Desktop preview");
+
+    await editField(ui.host, '[aria-label="Help link"]', "/pages/contact");
+    await editField(ui.host, '[aria-label="Support phone"]', "+1 (555) 555-0123");
+    await editField(ui.host, '[aria-label="Chat support URL"]', "https://example.test/chat");
+    const support = ui.host.querySelector(".pws-utility-links")!;
+    assert.ok(support.querySelector('[href="tel:+15555550123"]'));
+    assert.ok(support.querySelector('[href="https://example.test/chat"]'));
+    await editField(ui.host, '[aria-label="Support phone"]', "");
+    assert.equal(support.querySelector('[href^="tel:"]'), null);
+
+    await editField(ui.host, '[aria-label="Header background hex"]', "#dceeff");
+    await editField(ui.host, '[aria-label="Header text color hex"]', "#102030");
+    assert.equal(header().style.backgroundColor, "rgb(220, 238, 255)");
+    assert.equal(header().style.color, "rgb(16, 32, 48)");
+    assert.ok(header().querySelector(".pws-header-search"));
+    assert.ok(header().querySelector('[aria-label="Quote cart (0)"]'));
+    await toggleSetting(ui.host, "Show search");
+    await toggleSetting(ui.host, "Show quote cart");
+    await toggleSetting(ui.host, "Show sign in");
+    assert.equal(header().querySelector(".pws-header-search"), null);
+    assert.equal(header().querySelector('[aria-label="Quote cart (0)"]'), null);
+    await toggleSetting(ui.host, "Show sign up");
+
     await ui.click("Footer");
     await toggleSetting(ui.host, "Footer navigation");
     assert.ok(ui.host.querySelector('.pws-footer nav[aria-label="Footer navigation"]'));
@@ -687,16 +1197,81 @@ test("header branding, account link, navigation and footer elements can be chang
     assert.equal(ui.host.querySelector(".pws-footer > strong"), null);
     await ui.click("Save");
     const design = ui.calls[0].design;
-    assert.equal(design.website?.header?.accountLabel, "My account");
+    const settings = design.website?.header;
+    assert.deepEqual([settings?.logoUrl, settings?.mobileLogoUrl, settings?.logoWidth, settings?.mobileLogoWidth], [desktopLogo, mobileLogo, 180, 76]);
+    assert.deepEqual([settings?.menuId, settings?.mobileMenuId, settings?.background, settings?.color], ["desktop", "mobile", "#dceeff", "#102030"]);
+    assert.deepEqual([settings?.helpLink, settings?.supportPhone, settings?.supportChatUrl], ["/pages/contact", undefined, "https://example.test/chat"]);
+    assert.deepEqual([settings?.showSignIn, settings?.showSignUp, settings?.showQuoteCart, settings?.showSearch], [false, false, false, false]);
     assert.equal(design.website?.footer?.showNavigation, true);
     assert.equal(designTools.portalDesignSchema.safeParse(design).success, true);
-    assert.equal(JSON.stringify(websiteTools.publicWebsiteDesign(design)).includes("support.example.com"), false);
+  } finally { await ui.close(); }
+});
+
+test("published menu disclosures preserve nesting and keyboard access without exposing hidden entries", async () => {
+  const draft = designTools.defaultPortalDesign();
+  const website = websiteTools.portalWebsiteDesign(draft);
+  draft.website = {
+    ...website,
+    header: { menuId: "main" },
+    footer: { menuId: "main", showNavigation: true },
+    menus: [
+      { id: "main", name: "Main", handle: "main", items: [{ id: "discover", label: "Discover", link: "", enabled: true, children: [
+        { id: "contact", label: "Details", link: "/pages/contact#details", enabled: true, children: [
+          { id: "external", label: "External support", link: "https://example.test/support", enabled: true },
+        ] },
+        { id: "hidden", label: "Hidden menu content", link: "home", enabled: false },
+      ] }] },
+      { id: "unlinked", name: "Unlinked menu", handle: "unlinked", items: [{ id: "unlinked-home", label: "Unlinked content", link: "home", enabled: true }] },
+    ],
+  };
+  const design = websiteTools.publicWebsiteDesign(designTools.portalDesignSchema.parse(draft));
+  assert.doesNotMatch(JSON.stringify(design), /Hidden menu content|Unlinked content|Unlinked menu/);
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await React.act(async () => root.render(React.createElement(PortalWebsite, { design, basePath: "/website/demo" })));
+    const header = host.querySelector('.pws-header nav')!;
+    const footer = host.querySelector('.pws-footer nav')!;
+    const discover = header.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const childList = document.getElementById(discover.getAttribute("aria-controls")!)!;
+    assert.equal(discover.textContent, "Discover");
+    assert.equal(childList.hidden, true);
+    assert.ok(footer.querySelector('a[href="/website/demo/pages/contact#details"]'));
+    await React.act(async () => { discover.focus(); discover.click(); });
+    assert.equal(discover.getAttribute("aria-expanded"), "true");
+    assert.equal(childList.hidden, false);
+    const details = childList.querySelector<HTMLAnchorElement>('a[href="/website/demo/pages/contact#details"]')!;
+    await React.act(async () => {
+      details.focus();
+      details.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    assert.equal(document.activeElement, discover);
+    assert.equal(childList.hidden, true);
+    assert.equal(discover.getAttribute("aria-expanded"), "false");
+  } finally { await React.act(async () => root.unmount()); host.remove(); }
+});
+
+test("section settings omit the mode selector and preview footer", async () => {
+  const ui = await mount();
+  try {
+    const sections = [...ui.host.querySelectorAll<HTMLButtonElement>(".pb-structure .pb-section-button")];
+    assert.ok(sections.length >= 4);
+    for (const section of sections) {
+      await React.act(async () => section.click());
+      assert.equal(section.getAttribute("aria-pressed"), "true");
+      assert.equal(ui.host.querySelector(".pb-inspector-mode"), null);
+      assert.equal(ui.host.querySelector(".pb-editor-footer"), null);
+    }
+    await ui.click("Page settings");
+    assert.equal(ui.host.querySelector<HTMLSelectElement>('[aria-label="Editor settings"]')?.value, "page");
+    assert.ok(ui.host.querySelector(".pb-editor-footer"));
   } finally { await ui.close(); }
 });
 
 test("builder previews styles and devices and saves a draft separately from publishing", async () => {
   const ui = await mount();
   try {
+    await ui.click("Page settings");
     const inspector = ui.host.querySelector<HTMLSelectElement>('[aria-label="Editor settings"]')!;
     await React.act(async () => { inspector.value = "theme"; inspector.dispatchEvent(new Event("change", { bubbles: true })); });
     const style = [...ui.host.querySelectorAll<HTMLSelectElement>("select")].find(select => [...select.options].some(option => option.value === "soft"))!;
@@ -734,6 +1309,7 @@ test("page dropdown, visibility, custom pages and messaging permissions update t
     await React.act(async () => { settings.value = "pages"; settings.dispatchEvent(new Event("change", { bubbles: true })); });
     await ui.click("Add account page");
     assert.ok(ui.host.querySelector(".cpa-content-page"));
+    assert.equal(pagePicker.selectedOptions[0].parentElement?.getAttribute("label"), "Account");
     await ui.click("Remove this page");
     assert.equal(ui.host.querySelector(".cpa-content-page"), null);
     await React.act(async () => { pagePicker.value = "messages"; pagePicker.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -748,6 +1324,42 @@ test("page dropdown, visibility, custom pages and messaging permissions update t
     assert.equal(ui.calls[0].design.features.sendMessages, false);
     assert.equal(ui.calls[0].design.sections.find(s => s.type === "invoice")?.enabled, false);
   } finally { await ui.close(); }
+});
+
+test("page picker opens working Pages and Account submenus", async () => {
+  const { PortalPagePicker } = load("components/portal-page-picker.tsx", {
+    "@/components/ui/dropdown-menu": load("components/ui/dropdown-menu.tsx", {}),
+  });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const design = designTools.defaultPortalDesign();
+  const sections = pageTools.portalEditorPageSections(design, websiteTools.portalWebsiteEditorDesign(design), true);
+  function Picker() {
+    const [value, setValue] = React.useState("website/home");
+    return React.createElement(PortalPagePicker, { label: "Select portal page", value, sections, onChange: setValue });
+  }
+  const trigger = () => host.querySelector<HTMLButtonElement>('[aria-label="Select portal page"]')!;
+  const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
+  try {
+    await React.act(async () => root.render(React.createElement(Picker)));
+    await React.act(async () => trigger().click());
+    assert.ok(menuItem("Pages")?.getAttribute("aria-haspopup"));
+    assert.ok(menuItem("Account")?.getAttribute("aria-haspopup"));
+    assert.equal(menuItem("Invoices"), undefined);
+    await React.act(async () => menuItem("Account")!.click());
+    assert.ok(menuItem("Invoices"));
+    await React.act(async () => menuItem("Invoices")!.click());
+    assert.equal(trigger().textContent, "Account·Invoices");
+    await React.act(async () => trigger().click());
+    await React.act(async () => {
+      const pages = menuItem("Pages")!;
+      pages.focus();
+      pages.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    assert.ok(menuItem("About us"));
+    await React.act(async () => menuItem("About us")!.click());
+    assert.equal(trigger().textContent, "Pages·About us");
+  } finally { await React.act(async () => root.unmount()); host.remove(); }
 });
 
 test("read-only workspace members can inspect the preview without editing or publishing", async () => {
@@ -780,7 +1392,10 @@ test("website is the starting page and its sections, account pages and saved con
     assert.equal(ui.host.querySelector(".cpa-sidebar"), null);
     const picker = ui.host.querySelector<HTMLSelectElement>('select[aria-label="Select portal page"]')!;
     assert.equal(picker.value, "website/home");
-    for (const id of ["website/home", "website/pages/about", "website/pages/contact", "home", "orders", "billing", "messages"]) assert.ok([...picker.options].some(option => option.value === id), id);
+    assert.deepEqual([...picker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Product template", "Category page", "Pages", "Account", "Sign in / Sign up"]);
+    assert.deepEqual([...picker.querySelectorAll<HTMLOptionElement>('optgroup[label="Pages"] option')].map(option => option.value), ["website/pages/about", "website/pages/contact"]);
+    assert.deepEqual([...picker.querySelectorAll<HTMLOptionElement>('optgroup[label="Account"] option')].map(option => option.value), ["home", "orders", "billing", "messages"]);
+    const initialPageCount = picker.options.length;
     assert.ok(ui.host.querySelector('[aria-label="Portal structure"]')?.textContent?.includes("Template"));
     assert.equal(ui.host.querySelector('[aria-label="Portal structure"]')?.textContent?.includes("Orders"), false);
     await input('[aria-label="Section heading"]', "Made for your next project");
@@ -794,8 +1409,13 @@ test("website is the starting page and its sections, account pages and saved con
     assert.equal(ui.host.querySelector(".pws-image"), null);
     await ui.click("Page settings");
     await ui.click("Manage website pages");
+    const pageTitle = [...ui.host.querySelectorAll<HTMLLabelElement>(".pb-panel label")].find(label => label.textContent === "New page title")?.querySelector("input");
+    assert.ok(pageTitle);
+    await editField(ui.host, pageTitle, "Sample requests");
     await ui.click("Add website page");
-    assert.equal(picker.options.length, 8);
+    assert.equal(picker.options.length, initialPageCount + 1);
+    assert.equal(picker.value, "website/pages/sample-requests");
+    assert.equal(picker.selectedOptions[0].parentElement?.getAttribute("label"), "Pages");
     assert.ok(ui.host.querySelector(".portal-website .pws-text"));
     await ui.click("Remove this page");
     assert.equal(picker.value, "website/home");
@@ -810,6 +1430,211 @@ test("website is the starting page and its sections, account pages and saved con
     assert.equal(ui.calls[0].design.heading, "");
     assert.equal(ui.calls[0].design.sections.length, 4);
   } finally { await ui.close(); }
+});
+
+test("catalog templates can be previewed and edited independently", async () => {
+  const ui = await mount();
+  try {
+    await selectEditor(ui.host, "Select portal page", "website/pages/category");
+    assert.ok(ui.host.querySelector(".pb-preview .portal-website"));
+    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, "Category page");
+    assert.equal(ui.calls.length, 0);
+
+    await selectEditor(ui.host, "Select portal page", "website/pages/product");
+    assert.ok(ui.host.querySelector(".pb-preview .portal-website"));
+    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, "Product template");
+    assert.match(ui.host.querySelector(".pb-editor")?.textContent ?? "", /Add an active product in the CRM to preview product details/);
+    assert.doesNotMatch(ui.host.querySelector(".pws-content")?.textContent ?? "", /Explore the features/);
+    const title = [...ui.host.querySelectorAll<HTMLLabelElement>(".pb-panel label")].find(label => label.textContent === "Template name")?.querySelector("input");
+    assert.ok(title);
+    await editField(ui.host, title, "Featured product");
+    await ui.click("Save");
+    assert.equal(ui.calls[0].design.website?.pages.find(page => page.id === "product")?.title, "Featured product");
+    assert.equal(ui.calls[0].design.website?.pages.some(page => page.id === "category"), false);
+    assert.equal(designTools.portalDesignSchema.safeParse(ui.calls[0].design).success, true);
+  } finally { await ui.close(); }
+});
+
+test("an existing Product page keeps its standalone content while CRM products omit unedited scaffolding", () => {
+  const draft = designTools.defaultPortalDesign();
+  draft.website = websiteTools.portalWebsiteEditorDesign(draft);
+  const productPage = draft.website.pages.find(page => page.id === "product")!;
+  const scaffold = productPage.sections[0];
+  productPage.sections.push({ ...websiteTools.createWebsiteSection("text", "handling"), title: "Storage and handling" });
+
+  const published = websiteTools.publicWebsiteDesign(draft).website!;
+  assert.deepEqual(published.pages.find(page => page.id === "product")?.sections.map(section => section.title), [scaffold.title, "Storage and handling"]);
+  assert.deepEqual(websiteTools.websiteProductTemplate(published)?.sections.map(section => section.title), ["Storage and handling"]);
+
+  productPage.sections[0] = { ...scaffold, title: "Ordering and fulfillment" };
+  assert.deepEqual(websiteTools.websiteProductTemplate(draft.website)?.sections.map(section => section.title), ["Ordering and fulfillment", "Storage and handling"]);
+  productPage.enabled = false;
+  assert.equal(websiteTools.websiteProductTemplate(draft.website), undefined);
+  assert.equal(websiteTools.websiteProductTemplate(draft.website, true)?.sections.length, 2);
+});
+
+test("account entry previews sign-in and sign-up without collecting credentials", async () => {
+  const ui = await mount();
+  const stylesheet = document.createElement("style");
+  stylesheet.textContent = `${readFileSync("app/globals.css", "utf8").replace(/^@import .*$/gm, "")}\n${readFileSync("app/customer/customer.css", "utf8")}`;
+  document.head.append(stylesheet);
+  const html = document.documentElement;
+  const previousClass = html.className;
+  const stopLocalization = createUiLocalizer(translateUiText).observe(document, "zh-CN");
+  const pagePicker = translateUiText("Select portal page", "zh-CN");
+  try {
+    assert.equal(ui.host.querySelector(".pb-preview")?.getAttribute("aria-label"), "门户预览");
+    await selectEditor(ui.host, pagePicker, "auth");
+    const entry = ui.host.querySelector<HTMLElement>(".pb-preview .portal-entry-preview")!;
+    assert.ok(entry);
+    assert.equal(entry.lang, "en");
+    assert.equal(entry.querySelector("h1")?.textContent, "Customer account");
+    assert.equal(entry.querySelector("h1 + p")?.textContent, "Sign in or create a customer account.");
+    assert.equal(entry.querySelector('[role="tablist"]')?.getAttribute("aria-label"), "Customer account access");
+    assert.equal(entry.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Sign in");
+    assert.equal(entry.querySelectorAll('input[type="password"]').length, 1);
+    html.className = "dark";
+    assert.equal(getComputedStyle(entry).colorScheme, "light");
+    assert.equal(getComputedStyle(entry.querySelector(".portal-entry-card")!).backgroundColor, "rgb(255, 255, 255)");
+    await React.act(async () => [...entry.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === "Sign up")!.click());
+    assert.equal(entry.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Sign up");
+    assert.equal(entry.querySelectorAll('input[type="password"]').length, 2);
+    assert.ok([...entry.querySelectorAll("input")].every(input => input.disabled));
+    assert.equal(entry.querySelector("form"), null);
+    await ui.click("Back to website");
+    assert.ok(ui.host.querySelector(".pb-preview .portal-website"));
+    await selectEditor(ui.host, pagePicker, "home");
+    const account = ui.host.querySelector<HTMLElement>(".pb-preview .portal-app")!;
+    assert.equal(account.lang, "en");
+    assert.equal(account.querySelector(".cpa-sidebar")?.getAttribute("aria-label"), "Customer sidebar");
+    assert.equal(account.querySelector(".cpa-metric p")?.textContent, "Outstanding balance");
+    assert.equal(ui.calls.length, 0);
+  } finally {
+    html.className = previousClass;
+    stylesheet.remove();
+    stopLocalization();
+    await ui.close();
+  }
+});
+
+test("theme settings can upload and save a logo without the AI editor", async () => {
+  const originalLogo = "https://cdn.example.com/old-logo.png";
+  const imageUrl = websiteImageTools.websiteImagePath("ae8e8849-3b64-4192-9f13-7fb5b7c48f22", "b0d772ec-e268-41d9-a24c-e627573eadf4");
+  const response = Promise.withResolvers<Response>();
+  const draft = { ...designTools.defaultPortalDesign(), logoUrl: originalLogo };
+  const file = new File(["image"], "logo.png", { type: "image/png" });
+  const uploadError = "Choose a valid JPG, PNG, WebP, GIF, or AVIF image.";
+  let uploads = 0;
+  const ui = await mount(true, { draft, request: async (url, init) => {
+    assert.equal(url, "/api/customer-portal/website-image");
+    assert.equal(init?.method, "POST");
+    assert.ok(init.body instanceof FormData);
+    const uploadedFile = init.body.get("file");
+    assert.ok(uploadedFile instanceof File);
+    assert.deepEqual([uploadedFile.name, uploadedFile.type, uploadedFile.size], [file.name, file.type, file.size]);
+    uploads += 1;
+    return uploads === 1 ? Response.json({ error: uploadError }, { status: 400 }) : response.promise;
+  } });
+  const previewLogo = () => ui.host.querySelector(".pws-header .pws-brand img")?.getAttribute("src");
+  function logoInput() {
+    const input = ui.host.querySelector<HTMLInputElement>('input[type="file"][aria-label="Logo image file"]');
+    assert.ok(input);
+    return input;
+  }
+  const chooseLogo = async () => {
+    const input = logoInput();
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await React.act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  try {
+    await ui.click("Theme settings");
+    assert.ok(ui.button("Theme settings").querySelector("svg.lucide-settings"));
+    assert.equal(ui.button("Theme settings").getAttribute("aria-pressed"), "true");
+    let openedPicker = false;
+    logoInput().addEventListener("click", () => { openedPicker = true; }, { once: true });
+    await ui.click("Upload logo");
+    assert.equal(openedPicker, true);
+    assert.equal(previewLogo(), originalLogo);
+
+    await chooseLogo();
+    assert.equal(ui.host.querySelector('.pb-panel [role="alert"]')?.textContent, uploadError);
+    assert.equal(previewLogo(), originalLogo);
+    assert.equal(ui.calls.length, 0);
+
+    await editField(ui.host, '.pb-panel input[inputmode="url"]', "https://cdn.example.com/revised-logo.png");
+    assert.equal(previewLogo(), "https://cdn.example.com/revised-logo.png");
+    assert.equal(ui.button("Save").disabled, false);
+    await chooseLogo();
+    assert.equal(ui.button("Save").disabled, true);
+    await React.act(async () => response.resolve(Response.json({ imageUrl })));
+
+    assert.equal(uploads, 2);
+    assert.equal(previewLogo(), imageUrl);
+    assert.equal(ui.host.querySelector('[alt="Theme logo preview"]')?.getAttribute("src"), imageUrl);
+    assert.equal(ui.host.querySelector('.pb-panel [role="alert"]'), null);
+    assert.equal(ui.calls.length, 0);
+    await ui.click("Save");
+    assert.equal(ui.calls[0].publish, false);
+    assert.equal(ui.calls[0].design.logoUrl, imageUrl);
+  } finally { await ui.close(); }
+});
+
+test("theme settings can preview an older logo URL with a trailing control character", async () => {
+  const draft = designTools.defaultPortalDesign();
+  const website = websiteTools.portalWebsiteDesign(draft);
+  const logoUrl = "https://cdn.example.com/logo.png";
+  const ui = await mount(true, { draft: { ...draft, logoUrl: `${logoUrl}\u001f`, website: {
+    ...website, header: { ...website.header, showLogo: false },
+  } } });
+  try {
+    await ui.click("Theme settings");
+    assert.equal(ui.host.querySelector('[alt="Theme logo preview"]')?.getAttribute("src"), logoUrl);
+    assert.equal(ui.button("Theme settings").getAttribute("aria-pressed"), "true");
+  } finally { await ui.close(); }
+});
+
+test("website appearance settings control the website and sign-in canvas independently of staff preferences", async () => {
+  const ui = await mount();
+  const stylesheet = document.createElement("style");
+  const globals = readFileSync("app/globals.css", "utf8").replace(/^@import .*$/gm, "");
+  stylesheet.textContent = `${globals}\n${readFileSync("components/portal-website.css", "utf8")}\n${readFileSync("app/customer/customer.css", "utf8")}`;
+  document.head.append(stylesheet);
+  const html = document.documentElement;
+  const previousClass = html.className;
+  try {
+    html.className = "light";
+    await ui.click("Theme settings");
+    await selectEditor(ui.host, "Website color mode", "dark");
+    await selectEditor(ui.host, "Website font", "serif");
+    await selectEditor(ui.host, "Website language", "zh-CN");
+    await editField(ui.host, '[aria-label="Website background hex"]', "#203044");
+    await editField(ui.host, '[aria-label="Website text color hex"]', "#f5edde");
+    const website = ui.host.querySelector<HTMLElement>(".portal-website")!;
+    assert.equal(website.lang, "zh-CN");
+    assert.equal(website.querySelector(".pws-hero h1")?.textContent, "Welcome to Filazoo");
+    assert.equal(website.querySelector(".pws-account span")?.textContent, "登录");
+    assert.equal(getComputedStyle(website).colorScheme, "dark");
+    assert.match(getComputedStyle(website).fontFamily, /^Georgia/);
+    assert.equal(getComputedStyle(website).backgroundColor, "rgb(32, 48, 68)");
+    assert.equal(getComputedStyle(website).color, "rgb(245, 237, 222)");
+    await selectEditor(ui.host, "Select portal page", "auth");
+    const signIn = ui.host.querySelector<HTMLElement>(".portal-entry-preview")!;
+    assert.equal(signIn.lang, "zh-CN");
+    assert.equal(signIn.querySelector("h1")?.textContent, translateUiText("Customer account", "zh-CN"));
+    for (const mode of ["light", "dark"]) {
+      html.className = mode;
+      assert.equal(getComputedStyle(signIn).colorScheme, "dark");
+      assert.match(getComputedStyle(signIn).fontFamily, /^Georgia/);
+      assert.equal(getComputedStyle(signIn.querySelector(".portal-entry-card")!).backgroundColor, "rgb(32, 48, 68)");
+      assert.equal(getComputedStyle(signIn.querySelector("h1")!).color, "rgb(245, 237, 222)");
+    }
+    await ui.click("Save");
+    assert.deepEqual(ui.calls[0].design.website?.appearance, { colorScheme: "dark", font: "serif", language: "zh-CN", background: "#203044", color: "#f5edde" });
+  } finally {
+    html.className = previousClass;
+    stylesheet.remove();
+    await ui.close();
+  }
 });
 
 test("compact editor views switch between sections, preview and settings without losing the selected page", async () => {
@@ -871,12 +1696,15 @@ test("theme library separates the live theme, saved drafts and templates and per
   let failChange = false;
   let addError = "";
   let refreshes = 0;
-  const { PortalThemeArtwork } = load("components/portal-theme-artwork.tsx", { "@/lib/portal-design": designTools, "@/lib/portal-design-defaults": designTools, "@/lib/portal-website-design": websiteTools, "@/lib/portal-website-blocks": blockTools });
+  const { PortalThemeArtwork } = load("components/portal-theme-artwork.tsx", { "@/lib/portal-website-design": websiteTools, "@/lib/portal-website-blocks": blockTools, "@/lib/portal-website-presentation": websitePresentation });
   const dialogParts = { Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? React.createElement("div", null, children) : null,
     DialogContent: native("div"), DialogHeader: native("header"), DialogFooter: native("footer"), DialogTitle: native("h2"), DialogDescription: native("p") };
   const { PortalThemePreview } = load("components/portal-theme-preview.tsx", {
     "next/dynamic": { default: () => PortalExperience }, "@/components/ui/dialog": dialogParts,
-    "@/components/portal-website": { PortalWebsite }, "@/lib/portal-preview": { portalPreviewData }, "@/lib/portal-themes": themeTools, "@/lib/portal-website-design": websiteTools,
+    "@/components/portal-website": { PortalWebsite }, "@/components/portal-account-entry-preview": portalAccountEntryPreview,
+    "@/components/use-website-catalog-preview": catalogPreviewHook(),
+    "@/lib/portal-preview": { portalPreviewData }, "@/lib/portal-themes": themeTools, "@/lib/portal-website-design": websiteTools, "@/lib/portal-editor-pages": pageTools,
+    "@/lib/portal-website-presentation": websitePresentation,
   });
   const { PortalLibraryDialog } = load("components/portal-library-dialog.tsx", { "@/components/ui/dialog": dialogParts });
   const menuParts = {
@@ -962,6 +1790,26 @@ test("theme library separates the live theme, saved drafts and templates and per
     assert.equal(row.querySelector(".ptl-draft-meta")?.textContent, "Ready to customize");
     await click("Preview Studio", row);
     assert.equal(host.querySelector(".ptl-preview-heading h2")?.textContent, "Studio");
+    const previewPicker = host.querySelector<HTMLSelectElement>('select[aria-label="Preview page"]')!;
+    assert.deepEqual([...previewPicker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Product template", "Category page", "Product catalog", "Pages", "Account", "Sign in / Sign up"]);
+    await selectEditor(host, "Preview page", "website/products");
+    assert.ok(host.querySelector(".ptl-preview-frame .pws-catalog-toolbar"));
+    await selectEditor(host, "Preview page", "website/pages/product");
+    assert.ok(host.querySelector(".ptl-preview-frame .portal-website"));
+    await selectEditor(host, "Preview page", "billing");
+    assert.ok(host.querySelector(".ptl-preview-frame .cpa-invoice-balance"));
+    await selectEditor(host, "Preview page", "auth");
+    const localizer = createUiLocalizer(translateUiText);
+    const entry = host.querySelector(".ptl-preview-frame .portal-entry-preview")!;
+    const localizedDialog = localizer.observe(document, "zh-CN");
+    try {
+      assert.equal(previewPicker.getAttribute("aria-label"), "预览页面");
+      assert.equal(entry.querySelector("h1")?.textContent, "Customer account");
+      assert.equal(entry.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Sign in");
+    } finally {
+      localizedDialog();
+      localizer.localize(document.body, "en");
+    }
     await click("Close preview");
     await click("Publish Studio", row);
     assert.deepEqual(publishes, []);
@@ -975,14 +1823,13 @@ test("theme library separates the live theme, saved drafts and templates and per
     const previews = [...host.querySelectorAll<HTMLElement>('.ptl-live-site[inert][aria-hidden="true"]')];
     assert.deepEqual(previews.map(site => site.style.width), ["1120px", "390px"]);
     assert.ok(previews.every(site => site.querySelector(".portal-website") && !site.querySelector("#website-content")));
-    const localizer = createUiLocalizer(translateUiText);
     const stopLocalization = localizer.observe(document, "zh-CN");
     try {
       assert.equal(header.querySelector("h1")?.textContent, translateUiText("Website", "zh-CN"));
       for (const site of previews) {
         assert.equal(site.querySelector("nav button")?.textContent, "Home");
         assert.equal(site.querySelector("nav")?.getAttribute("aria-label"), "Website pages");
-        assert.equal(site.querySelector(".pws-account span")?.textContent, "Customer account");
+        assert.equal(site.querySelector(".pws-account span")?.textContent, "Sign in / Register");
       }
       assert.equal(row.querySelector(".pta-website nav span")?.textContent, "Home");
     } finally {
@@ -1018,13 +1865,19 @@ test("theme library separates the live theme, saved drafts and templates and per
     await click("More actions for Studio");
     await click("Rename");
     await editField(host, ".ptl-name-field input", "Showcase");
+    const operationForm = () => host.querySelector(".ptl-dialog-actions")?.closest("form");
+    async function submitOperation() {
+      const form = operationForm();
+      assert.ok(form);
+      await React.act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    }
     failChange = true;
-    await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await submitOperation();
     assert.ok(host.querySelector('[role="alert"]')?.textContent?.includes("retry"));
     assert.equal(host.querySelector<HTMLInputElement>(".ptl-name-field input")?.value, "Showcase");
     assert.deepEqual(changes, []);
     failChange = false;
-    await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await submitOperation();
     assert.deepEqual(changes, ["rename"]);
     assert.equal(notices.at(-1), "Theme renamed.");
     assert.equal(host.textContent?.includes("Theme renamed."), false);
@@ -1036,18 +1889,18 @@ test("theme library separates the live theme, saved drafts and templates and per
     assert.equal(host.querySelector<HTMLButtonElement>('.ptl-update-theme')?.disabled, false);
     await click("Update");
     assert.deepEqual(publishes, ["saved-studio"]);
-    assert.ok(host.querySelector('form')?.textContent?.includes("Publish theme"));
+    assert.ok(operationForm()?.textContent?.includes("Publish theme"));
     await click("Cancel");
     await click("More actions for Showcase");
     await click("Restore published version");
     assert.deepEqual(changes, ["rename"]);
-    await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await submitOperation();
     assert.deepEqual(changes, ["rename", "restore"]);
     assert.equal(host.querySelector(".ptl-update-theme"), null);
     await click("More actions for My website");
     await click("Remove draft");
     assert.deepEqual(changes, ["rename", "restore"]);
-    await React.act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await submitOperation();
     assert.deepEqual(changes, ["rename", "restore", "remove"]);
     assert.equal(host.querySelectorAll(".ptl-draft-row").length, 0);
     assert.ok(host.querySelector(".ptl-empty-drafts"));
@@ -1065,7 +1918,10 @@ test("theme library separates the live theme, saved drafts and templates and per
     await click("Mobile preview", host.querySelector(".ptl-preview-dialog")!);
     assert.equal(host.querySelector(".ptl-preview-frame")?.getAttribute("data-device"), "mobile");
     assert.equal(host.querySelector(".ptl-preview-frame .cpa-sidebar"), null);
-    await React.act(async () => host.querySelector<HTMLButtonElement>(".ptl-preview-frame .pws-account")!.click());
+    await React.act(async () => host.querySelector<HTMLElement>(".ptl-preview-frame .pws-account")!.click());
+    await click("Sign up", host.querySelector(".ptl-preview-frame")!);
+    assert.equal(host.querySelector('.ptl-preview-frame [role="tab"][aria-selected="true"]')?.textContent, "Sign up");
+    await selectEditor(host, "Preview page", "home");
     assert.ok(host.querySelector(".ptl-preview-frame .cpa-metrics"));
     const orderLink = [...host.querySelectorAll<HTMLButtonElement>(".ptl-preview-frame .cpa-sidebar button")].find(button => button.textContent === "Orders")!;
     await React.act(async () => orderLink.click());
@@ -1189,7 +2045,7 @@ test("public website navigation, nested buttons and inline links stay under the 
     assert.ok(host.querySelector(`.pws-footer a[href="${basePath}/pages/about"]`));
     assert.ok(host.querySelector(`.pws-hero a[href="${basePath}/pages/about"]`));
     assert.ok(host.querySelector(`.pws-hero a[href="${basePath}/pages/contact"]`));
-    assert.ok(host.querySelector(`.pws-account[href="${basePath}/account"]`));
+    assert.ok(host.querySelector(`.pws-account[href="${basePath}/account/sign-in"]`));
     assert.ok(host.querySelector('.pws-hero a[href="mailto:team@example.com"]'));
     assert.ok(host.querySelector('.pws-hero a[href="https://example.com"]'));
     assert.equal(host.querySelector('a[href="/pages/about"]'), null);
@@ -1250,8 +2106,12 @@ test("all section presets expose working section content controls and interactiv
     assert.equal(ui.host.querySelector('.pws-element-edit'), null);
     await ui.click("Read our story");
     assert.equal(ui.host.querySelector<HTMLSelectElement>('[aria-label="Select portal page"]')?.value, "website/pages/about");
-    await ui.click("Customer account");
-    assert.ok(ui.host.querySelector('.cpa-sidebar'));
+    const accountMenu = ui.host.querySelector<HTMLElement>(".pws-account-menu summary");
+    if (accountMenu) {
+      await React.act(async () => accountMenu.click());
+      await ui.click("Sign in");
+    } else await ui.click("Sign in");
+    assert.equal(ui.host.querySelector('.portal-entry-preview [role="tab"][aria-selected="true"]')?.textContent, "Sign in");
     await ui.click("Return to editing");
     await selectEditor(ui.host, "Select portal page", "website/home");
     assert.ok(ui.host.querySelector('.pws-element-edit'));

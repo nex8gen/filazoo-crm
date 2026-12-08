@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { WorkspaceAiLaunchRequest } from "@/components/workspace-ai-assistant";
 import dynamic from "next/dynamic";
-import { usePathname, useRouter, useSelectedLayoutSegment, useSelectedLayoutSegments } from "next/navigation";
+import { usePathname, useRouter, useSearchParams, useSelectedLayoutSegment, useSelectedLayoutSegments } from "next/navigation";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Gauge, Menu, Search } from "lucide-react";
 import { navigation } from "@/lib/navigation";
@@ -37,6 +37,7 @@ const FlowActivityBell = dynamic(() => import("@/components/flow-activity-bell")
 
 export function AppShell({ children, userMenu }: { children: React.ReactNode; userMenu?: React.ReactNode }) {
   const currentPathname = usePathname();
+  const searchParams = useSearchParams();
   const companySegment = useSelectedLayoutSegment("company");
   const companyPopupOpen = isCompanyProfilePath(currentPathname) && (companySegment === "(.)companies" || companySegment === "companies");
   const backgroundSegments = useSelectedLayoutSegments();
@@ -80,8 +81,8 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
   const [homeAiMode, setHomeAiMode] = useState<WorkspaceAiLaunchDetail["mode"]>("chat");
   const [homePartnerState, setHomePartnerState] = useState<AiPartnerState>("ready");
   const navigationTriggerRef = useRef<HTMLButtonElement>(null);
-  const isPublicPage = isStandaloneRoute(pathname);
-  const hideWorkspaceChrome = isPublicPage || isPortalEditor;
+  const isStandalonePage = isStandaloneRoute(`${currentPathname}?${searchParams}`);
+  const hideWorkspaceChrome = isStandalonePage || isPortalEditor;
   // Only company views render server-owned customer tags. Inbox tags have
   // their own mailbox refresh; other pages don't need another polling request.
   useCustomerTagRefresh(companyPopupOpen || pathname === "/companies" || pathname.startsWith("/companies/"));
@@ -120,7 +121,7 @@ export function AppShell({ children, userMenu }: { children: React.ReactNode; us
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hideWorkspaceChrome, toggleVisibleSidebar]);
 
-  if (isPublicPage) return children;
+  if (isStandalonePage) return children;
   if (isPortalEditor) return <main id="workspace-content" tabIndex={-1} className="h-dvh min-h-0 w-full overflow-hidden text-foreground outline-none">{children}</main>;
 
   const navigate = (href: string) => {

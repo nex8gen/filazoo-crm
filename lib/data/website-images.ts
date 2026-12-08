@@ -33,6 +33,10 @@ export async function websiteImageWorkspaceId(workspaceId: string) {
 }
 
 export function websiteUsesImage(design: PublicWebsiteDesign, imageUrl: string) {
+  const header = design.website?.header;
+  if (design.logoUrl === imageUrl || (header?.enabled !== false && header?.showLogo !== false
+    && (header?.logoUrl === imageUrl || header?.mobileLogoUrl === imageUrl))) return true;
+
   function blockUsesImage(block: PortalWebsiteBlock): boolean {
     const rendersImage = ["image", "slide", "testimonial"].includes(block.type)
       || (block.type === "video" && block.link.startsWith("https://") && Boolean(safeWebsiteLink(block.link)));

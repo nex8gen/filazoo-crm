@@ -1,14 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useSelectedLayoutSegments } from "next/navigation";
-import { type AppLanguage, LANGUAGE_STORAGE_KEY } from "@/lib/app-language";
+import { type AppLanguage, CUSTOMER_PORTAL_LANGUAGE_STORAGE_KEY, LANGUAGE_STORAGE_KEY } from "@/lib/app-language";
 import { createUiLocalizer, type UiTranslator } from "@/lib/ui-localization";
 
 type LanguageContextValue = { language: AppLanguage; setLanguage: (language: AppLanguage) => void; t: (value: string) => string };
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const languageChangeEvent = "filazoo-language-change";
-let inMemoryLanguage: AppLanguage = "en";
 type Translator = UiTranslator;
 const identityTranslator: Translator = (value) => value;
 let translatorRequest: Promise<Translator> | undefined;
@@ -28,26 +27,81 @@ function subscribeToLanguage(onStoreChange: () => void) {
   };
 }
 
-function getLanguageSnapshot(): AppLanguage {
-  try {
-    return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "zh-CN" ? "zh-CN" : "en";
-  } catch {
-    return inMemoryLanguage;
-  }
+function createLanguagePreference(storageKey: string) {
+  let inMemoryLanguage: AppLanguage | null = null;
+  let languageRequest = 0;
+  return {
+    getSnapshot(): AppLanguage | null {
+      try {
+        const stored = window.localStorage.getItem(storageKey);
+        return stored === "en" || stored === "zh-CN" ? stored : null;
+      } catch {
+        return inMemoryLanguage;
+      }
+    },
+    select(next: AppLanguage, onTranslatorLoaded: (translate: Translator) => void) {
+      const request = ++languageRequest;
+      const apply = () => {
+        inMemoryLanguage = next;
+        try { window.localStorage.setItem(storageKey, next); } catch { /* Keep language switching available when storage is blocked. */ }
+        window.dispatchEvent(new Event(languageChangeEvent));
+      };
+      // Load the translations before committing a Chinese preference.
+      if (next === "zh-CN") void loadTranslator().then(translate => {
+        if (request !== languageRequest) return;
+        onTranslatorLoaded(translate);
+        apply();
+      }).catch(() => { /* Keep the current language; selecting again retries. */ });
+      else apply();
+    },
+  };
 }
 
-function getServerLanguageSnapshot(): AppLanguage {
-  return "en";
+const crmLanguage = createLanguagePreference(LANGUAGE_STORAGE_KEY);
+const customerPortalLanguage = createLanguagePreference(CUSTOMER_PORTAL_LANGUAGE_STORAGE_KEY);
+
+function getNoLanguagePreference() {
+  return null;
+}
+
+function selectCustomerPortalLanguage(language: AppLanguage) {
+  customerPortalLanguage.select(language, () => {});
+}
+
+export function useCustomerPortalLanguage(defaultLanguage: AppLanguage, allowOverride = true) {
+  const preferred = useSyncExternalStore(
+    subscribeToLanguage,
+    allowOverride ? customerPortalLanguage.getSnapshot : getNoLanguagePreference,
+    getNoLanguagePreference,
+  );
+  return [preferred ?? defaultLanguage, selectCustomerPortalLanguage] as const;
+}
+
+export function usePortalContentLanguage(language: AppLanguage) {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const [localizer, setLocalizer] = useState<ReturnType<typeof createUiLocalizer> | null>(null);
+  useEffect(() => {
+    if (language !== "zh-CN" || localizer) return;
+    let active = true;
+    void loadTranslator().then(translate => {
+      if (active) setLocalizer(createUiLocalizer(translate));
+    }).catch(() => { /* Keep default text if translations cannot be loaded. */ });
+    return () => { active = false; };
+  }, [language, localizer]);
+  useLayoutEffect(() => {
+    if (root && localizer) return localizer.observe(root.ownerDocument, language, root);
+  }, [root, language, localizer]);
+  return setRoot;
 }
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [surface, area] = useSelectedLayoutSegments();
   // Route segments also identify custom domains rewritten to /customer/domain.
   const publicWebsite = surface === "website" || (surface === "customer" && area === "domain");
-  const language = useSyncExternalStore(subscribeToLanguage, publicWebsite ? getServerLanguageSnapshot : getLanguageSnapshot, getServerLanguageSnapshot);
+  const preference = publicWebsite ? null : surface === "customer" ? customerPortalLanguage : crmLanguage;
+  const language = useSyncExternalStore(subscribeToLanguage, preference?.getSnapshot ?? getNoLanguagePreference, getNoLanguagePreference) ?? "en";
   const [translateUiText, setTranslator] = useState<Translator>(() => identityTranslator);
   const localizer = useMemo(() => createUiLocalizer((value, locale) => translateUiText(value, locale)), [translateUiText]);
-  const languageRequest = useRef(0);
   useEffect(() => {
     if (language !== "zh-CN") return;
     let active = true;
@@ -55,22 +109,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     return () => { active = false; };
   }, [language]);
   const setLanguage = useCallback((next: AppLanguage) => {
-    const request = ++languageRequest.current;
-    const apply = () => {
-      if (request !== languageRequest.current) return;
-      inMemoryLanguage = next;
-      try { window.localStorage.setItem(LANGUAGE_STORAGE_KEY, next); } catch { /* Keep language switching available when storage is blocked. */ }
-      window.dispatchEvent(new Event(languageChangeEvent));
-    };
-    // Load copy before committing the preference, so switching never selects a
-    // Chinese interface while its controls are still waiting for translations.
-    if (next === "zh-CN") void loadTranslator().then(translate => {
-      if (request !== languageRequest.current) return;
-      setTranslator(() => translate);
-      apply();
-    }).catch(() => { /* Keep the current language; selecting again retries. */ });
-    else apply();
-  }, []);
+    preference?.select(next, translate => setTranslator(() => translate));
+  }, [preference]);
   const t = useCallback((value: string) => translateUiText(value, language), [language, translateUiText]);
   const context = useMemo(() => ({ language, setLanguage, t }), [language, setLanguage, t]);
 

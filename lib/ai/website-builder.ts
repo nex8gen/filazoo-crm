@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { WebsiteBusinessContext } from "../data/website-business-context.ts";
 import type { AppLanguage } from "../i18n.ts";
 import {
-  portalDesignSchema, portalWebsitePageSchema, portalWebsiteSchema, portalWebsiteSectionSchema,
+  portalDesignSchema, portalWebsitePageLimit, portalWebsitePageSchema, portalWebsiteSchema, portalWebsiteSectionSchema,
   type PortalDesign, type PortalWebsite,
 } from "../portal-design.ts";
 import { portalThemeIdSchema } from "../portal-themes.ts";
@@ -42,8 +42,8 @@ const websitePatch = z.strictObject({
   header: portalWebsiteSchema.shape.header,
   footer: portalWebsiteSchema.shape.footer,
   navigation: portalWebsiteSchema.shape.navigation,
-  pages: z.array(pagePatch).max(12).optional(),
-  pageOrder: z.array(portalThemeIdSchema).max(12).optional(),
+  pages: z.array(pagePatch).max(portalWebsitePageLimit).optional(),
+  pageOrder: z.array(portalThemeIdSchema).max(portalWebsitePageLimit).optional(),
 });
 const resultSchema = z.strictObject({
   message: z.string().trim().min(1).max(1200),
@@ -68,7 +68,7 @@ const websitePatchGuide = JSON.stringify(z.toJSONSchema(websitePatch, { target: 
 const scopedEditingExamples = {
   section: `For hero, image, banner, and slideshow sections, use top-level height for desktop minimum height. Use style.mobileHeight for a mobile-only height request. For content-sized sections like text and FAQ, use style.paddingTop and style.paddingBottom to change vertical spacing. Use the current height for relative requests. For a 480 px hero and "make this section taller", return {"message":"I increased the hero height to 560 px.","patch":{"height":560}}. For "center this section", use {"alignment":"center"}. Section title is the visible headline and name is the editor label.`,
   block: `Use text for visible copy on headings, text blocks, and buttons. Use title for labels and FAQ questions, and text for FAQ answers. Use style.background for fill, style.color for text color, style.fontSize for text size, and link for the button destination. For "make this a blue filled button", return {"message":"I changed the button to blue with white text.","patch":{"style":{"background":"#2563eb","color":"#ffffff","buttonStyle":"solid"}}}. For "change this button's label to Get a quote", use {"text":"Get a quote"}.`,
-  global: `Use the site's selected header, footer, or announcement fields. Existing menus are available in the selection context. A navigation array replaces the current menu, so include all entries the request should keep. For "hide the header account link" when that link is selected, use {"showAccount":false}.`,
+  global: `Use the site's selected header, footer, or announcement fields. Existing menus are available in the selection context. A navigation array replaces the current menu, so include all entries the request should keep. For "hide the header account link" when that link is selected, use {"showSignIn":false,"showSignUp":false}.`,
 };
 
 export function websiteBuilderInstruction(language: AppLanguage, selection?: WebsiteAiSelection) {
@@ -81,16 +81,16 @@ When the request needs a new or replacement image and the user has not provided 
       ? "Use the available visibility field to hide the selected item. Set announcement text to an empty string to hide the announcement."
       : "Use remove:true only when deletion of the selected section or component is requested.";
     return `${developerInstruction}
-The request applies only to the website item identified by selection. That scope is fixed even if the request or conversation suggests editing anything else. Return patch fields directly for that item. Omit unchanged fields and identifiers. Use home or pages/<id> for page links and account for the customer account. Only include a blocks or children array when changing descendants. The array replaces existing descendants, so keep unrelated descendants when editing a selected parent. ${removal} When the request needs a different target, ask the user to select it or clear the mention. Omit the patch if there is no change to the selected item.
+The request applies only to the website item identified by selection. That scope is fixed even if the request or conversation suggests editing anything else. Return patch fields directly for that item. Omit unchanged fields and identifiers. Use home for the home page, pages/<id> for custom pages, products for the site's CRM catalog, and account for the customer account. Only include a blocks or children array when changing descendants. The array replaces existing descendants, so keep unrelated descendants when editing a selected parent. ${removal} When the request needs a different target, ask the user to select it or clear the mention. Omit the patch if there is no change to the selected item.
 ${scopedEditingExamples[selection.kind]}
 The patch must follow this JSON Schema: ${selectedWebsitePatchGuide(selection)}`;
   }
 
   return `${developerInstruction}
 In create mode, build a complete website with a visible home page, a specific headline and call to action, an intentional color palette with good contrast, and other pages or sections as the brief requires. In draft mode, build a complete website when asked to create one, replacing generic template content throughout the editable draft. For a specific revision to that draft or a live theme, preserve unrelated pages, sections, navigation, layout and brand settings.
-Use editable section styles and blocks where they help the design. Every new section needs a type and stable, descriptive ID. New pages need a title. The home page ID must be home. Use home or pages/<id> for internal links and use account only for the customer account. Avoid stock placeholder sections and leave unavailable media blank.
+Use editable section styles and blocks where they help the design. Every new section needs a type and stable, descriptive ID. New pages need a title. The home page ID must be home. Use home for the home page, pages/<id> for custom pages, blog for the blog, and account for the customer account. Use products to link to the searchable CRM catalog when a visible page has a visible products section. For a new catalog layout, add a products section to the category page or home page. Avoid stock placeholder sections and leave unavailable media blank.
 Use the selected page to resolve relative references. For existing records, use current IDs and only include changed fields. New records go at the end unless an order array is provided. An order array lists IDs to move to the front in order, and unlisted IDs stay in their relative order. Explicitly remove an item with remove:true and update any links affected by a removal.
-Use section title, body, imageUrl, buttonLabel, and buttonPage for simple sections. Style objects merge with existing style. The optional blocks array replaces the section's entire element tree. For customized block sections, section field edits also update corresponding bound elements. For independent blocks, copy the whole existing block tree and edit only the relevant blocks. For new custom blocks, include id, type, enabled, title, text, imageUrl, alt, and link. New multi-column, FAQ, gallery, slideshow and product sections need their own blocks to avoid showing generic template content. Omit the patch when a question or explanation is the only appropriate response.
+Use section title, body, imageUrl, buttonLabel, and buttonPage for simple sections. Style objects merge with existing style. The optional blocks array replaces the section's entire element tree. For customized block sections, section field edits also update corresponding bound elements. For independent blocks, copy the whole existing block tree and edit only the relevant blocks. For new custom blocks, include id, type, enabled, title, text, imageUrl, alt, and link. New multi-column, FAQ, gallery, and slideshow sections need their own blocks to avoid showing generic template content. A products section renders shared CRM products automatically. Use its blocks for supplementary copy or links. Omit the patch when a question or explanation is the only appropriate response.
 For "make the home hero taller and move Contact directly after it" with current hero height 480 px and section IDs hero, explore, and contact, return {"message":"I increased the hero height to 560 px and moved Contact below it.","patch":{"pages":[{"id":"home","sections":[{"id":"hero","height":560}],"sectionOrder":["hero","contact","explore"]}]}}. To add a page, supply a new page ID and a title. To add a section, give it a new section ID and a type on the target page. Include the new IDs in the order arrays when placement matters. A navigation array replaces the existing menu, so carry forward unrelated entries.
 The patch must follow this JSON Schema: ${websitePatchGuide}`;
 }

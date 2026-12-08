@@ -420,6 +420,7 @@ export const zhCNAdditional: Record<string, string> = {
   "Preparing invoice PDF…": "正在生成发票 PDF…",
   "Sending invoice email…": "正在发送发票邮件…",
   "Declining action…": "正在拒绝操作…",
+  "Checking action status…": "正在检查操作状态…",
   "Working in": "当前工作区域",
   "Opened from": "打开来源",
   "Opening your customer portal…": "正在打开客户门户…",

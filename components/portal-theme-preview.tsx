@@ -5,12 +5,16 @@ import dynamic from "next/dynamic";
 import { Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { PortalEditorSelect } from "@/components/portal-editor-select";
+import { PortalPagePicker } from "@/components/portal-page-picker";
+import { PortalAccountEntryPreview } from "@/components/portal-account-entry-preview";
 import { PortalWebsite } from "@/components/portal-website";
+import { useWebsiteCatalogPreview } from "@/components/use-website-catalog-preview";
+import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorPageSections, portalEditorPreviewPage, portalEditorProductTemplatePage, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
 import { portalPreviewData } from "@/lib/portal-preview";
-import { portalPages } from "@/lib/portal-themes";
-import { portalWebsiteDesign } from "@/lib/portal-website-design";
+import { portalWebsiteDesign, portalWebsiteEditorDesign, websiteProductTemplate } from "@/lib/portal-website-design";
+import { portalWebsitePresentation } from "@/lib/portal-website-presentation";
 import type { PortalDesign } from "@/lib/portal-design";
+import type { WebsiteCatalogPage } from "@/lib/website-catalog";
 
 const PortalExperience = dynamic(() => import("@/components/portal-experience").then(module => module.PortalExperience), {
   loading: () => <div role="status" className="min-h-80 p-6 text-sm text-muted-foreground">Loading customer account…</div>,
@@ -19,28 +23,40 @@ const PortalExperience = dynamic(() => import("@/components/portal-experience").
 export type PortalPreviewDevice = "desktop" | "mobile";
 
 /** Uses the actual website/account renderers; preview mode never creates a customer session. */
-export function PortalThemePreview({ name, design, initialDevice = "desktop", onClose, children }: { name: string; design: PortalDesign; initialDevice?: PortalPreviewDevice; onClose: () => void; children?: ReactNode }) {
+export function PortalThemePreview({ name, design, catalog: initialCatalog, initialDevice = "desktop", onClose, children }: { name: string; design: PortalDesign; catalog?: WebsiteCatalogPage; initialDevice?: PortalPreviewDevice; onClose: () => void; children?: ReactNode }) {
   const [page, setPage] = useState("website/home");
+  const [accountMode, setAccountMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [device, setDevice] = useState(initialDevice);
-  const website = portalWebsiteDesign(design);
-  const options = [
-    ...website.pages.filter(item => item.enabled).map(item => ({ value: `website/${item.id === "home" ? "home" : `pages/${item.id}`}`, label: item.title, group: "Website" })),
-    ...portalPages(design).map(item => ({ value: item.id, label: item.label, group: "Customer account" })),
-  ];
+  const { catalog, query, skuOnly, status, cancel, loadPage, search } = useWebsiteCatalogPreview(initialCatalog, page);
+  const website = portalWebsiteEditorDesign(design);
+  const sections = portalEditorPageSections(design, website, false, catalog);
+  const previewPage = portalEditorPreviewPage(page, catalog);
+  const starterPage = page === portalEditorProductTemplatePage ? websiteProductTemplate(website, true)
+    : previewPage.startsWith("pages/") ? website.pages.find(item => item.id === previewPage.slice("pages/".length)) : undefined;
+  function selectPage(next: string, mode: "sign-in" | "sign-up" = "sign-in") {
+    if (next !== page) cancel();
+    setAccountMode(mode);
+    setPage(next);
+  }
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className="ptl-preview-dialog">
       <DialogHeader className="ptl-preview-heading"><DialogTitle><span data-no-translate>{name}</span></DialogTitle><DialogDescription>Preview your website and customer account. Account pages show sample data.</DialogDescription></DialogHeader>
       <div className="ptl-preview-toolbar">
-        <div className="ptl-preview-pages"><PortalEditorSelect label="Preview page" value={page} options={options} onChange={setPage} /></div>
+        <div className="ptl-preview-pages"><PortalPagePicker label="Preview page" value={page} sections={sections} onChange={selectPage} /></div>
         <div className="ptl-device-toggle" role="group" aria-label="Preview size">
           <Button variant={device === "desktop" ? "secondary" : "ghost"} size="icon-sm" aria-label="Desktop preview" aria-pressed={device === "desktop"} onClick={() => setDevice("desktop")}><Monitor /></Button>
           <Button variant={device === "mobile" ? "secondary" : "ghost"} size="icon-sm" aria-label="Mobile preview" aria-pressed={device === "mobile"} onClick={() => setDevice("mobile")}><Smartphone /></Button>
         </div>
       </div>
-      <div className="ptl-preview-stage"><div className="ptl-preview-frame" data-device={device}>
+      {status === "error" && <p className="px-4 py-2 text-sm text-destructive" role="status">Unable to load website products. Try again.</p>}
+      <div className="ptl-preview-stage"><div className="ptl-preview-frame portal-website-theme" {...portalWebsitePresentation(design)} data-no-translate data-device={device}>
         {page.startsWith("website/")
-          ? <PortalWebsite design={design} preview page={page.slice(8)} onPageChange={next => setPage(next === "account" ? "home" : `website/${next}`)} />
-          : <PortalExperience data={portalPreviewData(design)} preview page={page} onPageChange={setPage} onWebsiteHome={() => setPage("website/home")} />}
+          ? <PortalWebsite design={design} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} catalogSearch={query} catalogSkuOnly={skuOnly} catalogLoading={status === "loading"}
+            onCatalogPageChange={number => void loadPage(number)} onCatalogSearch={(value, skuOnly) => { selectPage(portalEditorCatalogPage); void search(value, skuOnly); }}
+            onPageChange={next => selectPage(portalEditorWebsitePage(next, portalWebsiteDesign(design)), next === "account/sign-up" ? "sign-up" : "sign-in")} />
+          : page === portalAccountEntryPage.id
+            ? <PortalAccountEntryPreview design={design} initialMode={accountMode} onWebsiteHome={() => selectPage("website/home")} />
+            : <PortalExperience data={portalPreviewData(design)} preview page={page} onPageChange={selectPage} onWebsiteHome={() => selectPage("website/home")} />}
       </div></div>
       <div className="ptl-preview-footer"><span>Changes are only visible to customers after publishing.</span><div>{children}<Button variant="outline" size="sm" onClick={onClose}>Close preview</Button></div></div>
     </DialogContent>

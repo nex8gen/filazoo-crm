@@ -76,6 +76,18 @@ test("a transient database failure retries without repeating the successful auth
   assert.deepEqual(delays, [1000, 2000]);
 });
 
+test("startup recovers when the Supabase edge briefly returns HTTP 521", async () => {
+  const attempts = new Map<string, number>();
+  const errors = await checkLocalSupabase(localSupabaseConfig(environment), async (url: string) => {
+    const attempt = (attempts.get(url) ?? 0) + 1;
+    attempts.set(url, attempt);
+    return new Response(null, { status: attempt === 1 ? 521 : 200 });
+  }, async () => {});
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual([...attempts.values()], [2, 2]);
+});
+
 test("persistent timeouts stop after three attempts with a useful diagnosis", async () => {
   let calls = 0;
   const errors = await checkLocalSupabase(localSupabaseConfig(environment), async () => {

@@ -3,7 +3,12 @@
 @import "shadcn/tailwind.css";
 @source "../node_modules/streamdown/dist/*.js";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark {
+  &:is(.dark *):not(:where(.portal-website-theme, .portal-website-theme *)),
+  &:is([data-site-mode="dark"], [data-site-mode="dark"] *) {
+    @slot;
+  }
+}
 
 [data-workspace-shell] { --workspace-ai-width: min(var(--workspace-ai-preferred-width, 31rem), calc(100vw - 600px)); }
 .column-resize-handle { position: absolute; top: 0; bottom: 0; z-index: 30; width: 10px; transform: translateX(-50%); cursor: col-resize; touch-action: none; user-select: none; }
@@ -117,9 +122,57 @@ body:has(.column-resize-handle[data-dragging]) iframe { pointer-events: none; }
   --brand-soft: rgb(96 165 250 / 15%);
 }
 
+/* The website and customer account share their saved design within any host surface. */
+.portal-website-theme {
+  color-scheme: light;
+  --website-default-background: #ffffff;
+  --website-default-foreground: #171717;
+  --surface-font: Arial, Helvetica, sans-serif;
+  --background: var(--website-background, var(--website-default-background));
+  --foreground: var(--website-foreground, var(--website-default-foreground));
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --sidebar: var(--background);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --muted: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  --muted-foreground: color-mix(in srgb, var(--foreground) 72%, var(--background));
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
+  --border: color-mix(in srgb, var(--foreground) 12%, var(--background));
+  --input: var(--border);
+  --primary: var(--website-accent, #2563eb);
+  --primary-foreground: var(--website-on-accent, #ffffff);
+  --ring: var(--primary);
+  --action: var(--primary);
+  --action-foreground: var(--primary-foreground);
+  --action-hover: color-mix(in srgb, var(--action) 88%, var(--action-foreground));
+  --action-ring: var(--ring);
+  --destructive: #b42318;
+  --radius: 0.5rem;
+  font-family: var(--surface-font);
+}
+
+.portal-website-theme[data-site-mode="dark"] {
+  color-scheme: dark;
+  --website-default-background: #0a0a0a;
+  --website-default-foreground: #ededed;
+  --destructive: #fda29b;
+}
+
+.portal-website-theme[data-site-font="serif"] { --surface-font: Georgia, "Times New Roman", serif; }
+.portal-website-theme[data-site-font="mono"] { --surface-font: "Courier New", monospace; }
+
+.portal-website-account {
+  background: color-mix(in srgb, var(--muted) 30%, var(--background));
+  color: var(--foreground);
+}
+
 @theme inline {
-  --font-sans: var(--font-geist-sans);
-  --font-heading: var(--font-geist-sans);
+  --font-sans: var(--surface-font, var(--font-geist-sans));
+  --font-heading: var(--surface-font, var(--font-geist-sans));
   /* One hierarchy across navigation, workspaces, and portalled controls.
      Rem units preserve browser text-size and zoom preferences. */
   --text-xs: var(--ui-text-caption);

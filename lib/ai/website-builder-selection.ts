@@ -14,7 +14,7 @@ const globalPatches = {
   header,
   "header/brand": header.pick({ brandName: true, logoUrl: true, logoWidth: true, showBrand: true, showLogo: true }),
   "header/navigation": header.pick({ navigation: true, showNavigation: true }),
-  "header/account": header.pick({ accountLabel: true, showAccount: true }),
+  "header/account": header.pick({ accountLabel: true, showAccount: true, showSignIn: true, showSignUp: true }),
   footer,
   "footer/content": footer.pick({ brandName: true, text: true, showBrand: true }),
   "footer/contact": footer.pick({ supportEmail: true, showEmail: true }),

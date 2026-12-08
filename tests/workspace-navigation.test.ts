@@ -61,6 +61,29 @@ test("auth, onboarding and customer pages never become the Settings return desti
   assert.equal(navigation.getSnapshot(), "/email");
 });
 
+test("standalone website previews leave workspace navigation and the Settings return page alone", () => {
+  const storage = session();
+  const editor = "/customer-portal/pages?theme=main&page=about";
+  const preview = `${editor}&mode=preview`;
+  const navigation = createWorkspaceNavigation("staff");
+
+  assert.equal(navigation.visit(preview, storage), null);
+  assert.equal(navigation.visit(editor, storage), "/");
+  navigation.visit("/", storage);
+  navigation.visit("/email?folder=inbox", storage);
+  assert.equal(navigation.visit(preview, storage), null);
+  assert.equal(navigation.getSnapshot(), "/email?folder=inbox");
+
+  const reopened = createWorkspaceNavigation("staff");
+  assert.equal(reopened.visit(preview, storage), null);
+  assert.equal(reopened.visit("/settings", storage), null);
+  assert.equal(reopened.getSnapshot(), "/email?folder=inbox");
+
+  assert.equal(reopened.visit(editor, storage), null);
+  reopened.visit("/settings", storage);
+  assert.equal(reopened.getSnapshot(), editor);
+});
+
 test("accounts have separate session navigation", () => {
   const storage = session();
   const first = createWorkspaceNavigation("first");

@@ -33,7 +33,7 @@ vm.runInNewContext(code, {
 let animationRequests = 0;
 let animationUrls = 0;
 
-async function mount({ deviceReduced = false, crmReduced = false, alpha = 0, rejectPlayback = false } = {}) {
+async function mount({ deviceReduced = false, crmReduced = false, alpha = 0, rejectPlayback = false, expectedFallback = "/ai-partners/chat/greeting-motion.webp" } = {}) {
   const motion = new window.EventTarget();
   window.matchMedia = () => Object.assign(motion, { matches: deviceReduced }) as unknown as MediaQueryList;
   document.documentElement.dataset.reduceMotion = String(crmReduced);
@@ -48,7 +48,7 @@ async function mount({ deviceReduced = false, crmReduced = false, alpha = 0, rej
   };
   window.clearTimeout = (id?: number) => { if (id !== undefined) timers.delete(id); };
   window.fetch = async input => {
-    assert.equal(input, "/ai-partners/chat/greeting-motion.webp");
+    assert.equal(input, expectedFallback);
     animationRequests++;
     return Object.assign(new Response(), { blob: async () => new Blob(["animation"]) });
   };
@@ -82,8 +82,8 @@ async function mount({ deviceReduced = false, crmReduced = false, alpha = 0, rej
     video: () => host.querySelector("video"),
     animation: () => host.querySelector("img"),
     releasedUrls,
-    partner: () => host.querySelector('[data-chat-clip][aria-hidden="true"]'),
-    poster: () => host.querySelector<HTMLElement>('[data-chat-clip] span')?.style.backgroundImage,
+    partner: () => host.querySelector('[data-ai-partner][aria-hidden="true"]'),
+    poster: () => host.querySelector<HTMLElement>('[data-ai-partner] span')?.style.backgroundImage,
     get plays() { return plays; },
     get pauses() { return pauses; },
     close: async () => { await React.act(async () => root.unmount()); host.remove(); },
@@ -92,10 +92,10 @@ async function mount({ deviceReduced = false, crmReduced = false, alpha = 0, rej
 
 const chatWelcome = { role: "chat", welcome: true, animate: true } as const;
 
-test("compact, Agent, and still-only Chat surfaces don't request a video", async () => {
+test("compact and still-only partner surfaces don't request a video", async () => {
   const ui = await mount();
   try {
-    for (const props of [{ role: "agent", animate: true }, { ...chatWelcome, compact: true }, { role: "chat", state: "responding" }] as const) {
+    for (const props of [{ role: "agent", animate: true, compact: true }, { role: "agent", state: "working" }, { ...chatWelcome, compact: true }, { role: "chat", state: "responding" }] as const) {
       await ui.render(props);
       assert.equal(ui.video(), null);
     }
@@ -140,6 +140,62 @@ test("Chat selects the right clip and reuses the thinking video during lookup", 
       await ui.render({ role: "chat", animate: true, state });
       assert.equal(ui.video()?.getAttribute("src"), `/ai-partners/chat/${state}.webm`);
       assert.equal(ui.video()?.loop, state === "responding" || state === "ready");
+    }
+  } finally { await ui.close(); }
+});
+
+test("Agent plays its welcome and activity clips as the live state changes", async () => {
+  const ui = await mount();
+  const agent = { role: "agent", animate: true } as const;
+  try {
+    await ui.render({ ...agent, welcome: true });
+    const greeting = ui.video();
+    assert.ok(greeting);
+    assert.equal(greeting.getAttribute("src"), "/ai-partners/agent/greeting.webm");
+    assert.equal(greeting.muted, true);
+    assert.equal(greeting.playsInline, true);
+    assert.equal(greeting.loop, false);
+
+    await ui.render({ ...agent, state: "listening" });
+    assert.equal(ui.video()?.getAttribute("src"), "/ai-partners/agent/ready.webm");
+    assert.equal(ui.pauses, 1);
+    await ui.render({ ...agent, state: "thinking" });
+    const thinking = ui.video();
+    assert.equal(thinking?.getAttribute("src"), "/ai-partners/agent/thinking.webm");
+    for (const state of ["searching", "planning"] as const) {
+      await ui.render({ ...agent, state });
+      assert.equal(ui.video(), thinking);
+    }
+    for (const state of ["working", "responding"] as const) {
+      await ui.render({ ...agent, state });
+      assert.equal(ui.partner()?.getAttribute("data-agent-clip"), state);
+      assert.equal(ui.video()?.getAttribute("src"), `/ai-partners/agent/${state}.webm`);
+      assert.match(ui.poster() ?? "", new RegExp(`/agent/${state}-poster\\.webp`));
+      assert.equal(ui.video()?.loop, true);
+    }
+    await ui.render({ ...agent, state: "error" });
+    assert.equal(ui.video(), null);
+    assert.match(ui.poster() ?? "", /agent\/thinking-poster\.webp/);
+  } finally { await ui.close(); }
+});
+
+test("Agent review and completion play once and hold a still for the current action", async () => {
+  const ui = await mount();
+  try {
+    for (const [state, clip] of [["reviewing", "review"], ["clarifying", "review"], ["complete", "complete"]] as const) {
+      const props = { role: "agent", state, animate: true, animationKey: state } as const;
+      await ui.render(props);
+      assert.equal(ui.video()?.getAttribute("src"), `/ai-partners/agent/${clip}.webm`);
+      assert.equal(ui.video()?.loop, false);
+      await ui.fire("canplay");
+      await ui.fire("playing");
+      await ui.fire("ended");
+      await ui.render(props);
+      assert.equal(ui.video(), null);
+      assert.match(ui.poster() ?? "", new RegExp(`/agent/${clip}-poster\\.webp`));
+      assert.deepEqual(ui.timerDelays(), []);
+      await ui.render({ ...props, animationKey: `${state}-2` });
+      assert.ok(ui.video());
     }
   } finally { await ui.close(); }
 });
@@ -197,6 +253,9 @@ test("device and CRM reduced motion keep the transparent still without schedulin
       await ui.render({ role: "chat", animate: true, state: "listening" });
       assert.equal(ui.video(), null);
       assert.match(ui.poster() ?? "", /listening-poster\.webp/);
+      await ui.render({ role: "agent", animate: true, state: "working" });
+      assert.equal(ui.video(), null);
+      assert.match(ui.poster() ?? "", /agent\/working-poster\.webp/);
     } finally { await ui.close(); }
   }
 });
@@ -227,6 +286,18 @@ test("missing alpha, a rejected play, or a slow video starts the animated fallba
     } finally { await ui.close(); }
   }
   assert.equal(animationRequests, 1);
+});
+
+test("Agent falls back to its matching transparent animation when video alpha is unavailable", async () => {
+  const ui = await mount({ alpha: 255, expectedFallback: "/ai-partners/agent/working-motion.webp" });
+  try {
+    await ui.render({ role: "agent", state: "working", animate: true });
+    await ui.fire("canplay");
+    assert.equal(ui.video(), null);
+    assert.match(ui.animation()?.getAttribute("src") ?? "", /^blob:https:\/\/crm\.test\//);
+    await ui.fire("load", "img");
+    assert.equal(ui.animation()?.dataset.playing, "true");
+  } finally { await ui.close(); }
 });
 
 test("enabling CRM reduced motion while the greeting plays pauses and hides it", async () => {

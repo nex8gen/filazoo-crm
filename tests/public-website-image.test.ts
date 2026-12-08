@@ -89,4 +89,24 @@ test("draft media stays in its workspace and only appears anonymously after publ
   assert.equal((await get("https://shop.example")).status, 404);
   draft.website.pages[0].sections[2].style = { backgroundImageUrl: imageUrl };
   assert.equal((await get("https://shop.example")).status, 200);
+
+  delete draft.website.pages[0].sections[2].style;
+  draft.website.header = { logoUrl: imageUrl, showLogo: false };
+  assert.equal((await get("https://shop.example")).status, 404);
+  draft.website.header = { logoUrl: imageUrl, enabled: false };
+  assert.equal((await get("https://shop.example")).status, 404);
+  draft.website.header = { logoUrl: imageUrl };
+  assert.equal((await get("https://shop.example")).status, 200);
+  draft.website.header = { mobileLogoUrl: imageUrl };
+  assert.equal((await get("https://shop.example")).status, 200, "A published mobile logo uses the same image route.");
+  draft.website.header.enabled = false;
+  assert.equal((await get("https://shop.example")).status, 404);
+
+  draft.logoUrl = imageUrl;
+  draft.website.header = { enabled: false };
+  assert.equal((await get("https://shop.example")).status, 200, "Account branding uses the theme logo.");
+  published = false;
+  assert.equal((await get("https://shop.example")).status, 404);
+  signedIn = true;
+  assert.equal((await get()).status, 200, "A workspace viewer can see a saved theme logo.");
 });

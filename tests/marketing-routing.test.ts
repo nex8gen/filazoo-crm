@@ -5,18 +5,22 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import { NextRequest, NextResponse } from "next/server.js";
-import { chatPartnerClips, chatPartnerMediaDirectory, isChatPartnerVideoPath } from "../lib/ai/chat-partner-media.ts";
+import { agentPartnerClips, agentPartnerMediaDirectory, chatPartnerClips, chatPartnerMediaDirectory, isAiPartnerVideoPath } from "../lib/ai/chat-partner-media.ts";
 import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "../lib/marketing.ts";
 import { isPlatformHost, portalRequestHost } from "../lib/portal-domains.ts";
+import { isWebsiteRoute } from "../lib/portal-website-routes.ts";
+import { websiteRedirectSource } from "../lib/website-redirects.ts";
 
 const require = createRequire(import.meta.url);
 function fixture() {
   const calls = { session: 0, portal: 0 };
   const exports: { proxy?: (request: NextRequest) => Promise<Response> } = {};
   const dependencies: Record<string, unknown> = {
-    "@/lib/ai/chat-partner-media": { isChatPartnerVideoPath },
+    "@/lib/ai/chat-partner-media": { isAiPartnerVideoPath },
     "@/lib/marketing": { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH },
     "@/lib/portal-domains": { isPlatformHost: (host: string) => isPlatformHost(host, {}), portalRequestHost },
+    "@/lib/portal-website-routes": { isWebsiteRoute },
+    "@/lib/website-redirects": { websiteRedirectSource },
     "@/lib/supabase/proxy": { updateSession: async (request: NextRequest) => { calls.session++; return NextResponse.next({ request: { headers: request.headers } }); } },
     "@/lib/data/portal-domain-routing": { findPortalDomain: async () => { calls.portal++; return null; } },
   };
@@ -56,19 +60,28 @@ test("the Windows installer downloads publicly without opening other download pa
   assert.equal(calls.portal, 1);
 });
 
-test("only the bundled Chat videos bypass staff-session checks on the CRM host", async () => {
+test("only bundled Chat and Agent videos bypass staff-session checks for GET and HEAD on the CRM host", async () => {
   const { calls, proxy } = fixture();
-  for (const clip of chatPartnerClips) {
-    const response = await proxy(request("localhost:3000", `${chatPartnerMediaDirectory}/${clip}.webm`, { Range: "bytes=0-63" }));
-    assert.equal(response.headers.get("x-middleware-next"), "1");
+  const bundles = [[chatPartnerMediaDirectory, chatPartnerClips], [agentPartnerMediaDirectory, agentPartnerClips]] as const;
+  for (const [directory, clips] of bundles) {
+    for (const clip of clips) {
+      const path = `${directory}/${clip}.webm`;
+      const response = await proxy(request("localhost:3000", path, { Range: "bytes=0-63" }));
+      assert.equal(response.headers.get("x-middleware-next"), "1");
+      const head = await proxy(new NextRequest(`https://localhost:3000${path}`, { method: "HEAD" }));
+      assert.equal(head.headers.get("x-middleware-next"), "1");
+    }
   }
   assert.deepEqual(calls, { session: 0, portal: 0 });
-  const path = `${chatPartnerMediaDirectory}/greeting.webm`;
-  assert.equal((await proxy(request("www.newai.xin", path))).status, 404);
-  assert.equal((await proxy(request("customer.example.com", path))).status, 404);
+  for (const [directory] of bundles) {
+    const path = `${directory}/greeting.webm`;
+    assert.equal((await proxy(request("www.newai.xin", path))).status, 404);
+    assert.equal((await proxy(request("customer.example.com", path))).status, 404);
+    await proxy(request("localhost:3000", `${directory}/unknown.webm`));
+    await proxy(new NextRequest(`https://localhost:3000${path}`, { method: "POST" }));
+  }
   await proxy(request("localhost:3000", "/api/recordings/private.webm"));
-  await proxy(request("localhost:3000", `${chatPartnerMediaDirectory}/unknown.webm`));
-  assert.deepEqual(calls, { session: 2, portal: 1 });
+  assert.deepEqual(calls, { session: 5, portal: 2 });
 });
 
 test("pricing is public on marketing and platform hosts", async () => {

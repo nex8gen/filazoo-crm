@@ -19,70 +19,8 @@ const HomeAnswerText = dynamic(() => import("@/components/ui/ai-agent-response")
   loading: () => <p className="home-owner-answer-status" role="status">Preparing answer</p>,
 });
 
-const hubConnectionOffsets = [-0.63, -0.21, 0.21, 0.63];
-
 function promptMotionAllowed() {
   return document.documentElement.dataset.reduceMotion !== "true" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-}
-
-function HomePromptConnections({ children }: { children: ReactNode }) {
-  const id = useId();
-  const center = useRef<HTMLDivElement>(null);
-  const hub = useRef<HTMLDivElement>(null);
-  const [geometry, setGeometry] = useState({ width: 0, height: 0, radius: 0 });
-
-  useEffect(() => {
-    const centerElement = center.current;
-    const hubElement = hub.current;
-    if (!centerElement || !hubElement) return;
-
-    const observer = new ResizeObserver(() => {
-      const { width, height } = centerElement.getBoundingClientRect();
-      const radius = hubElement.getBoundingClientRect().width / 2;
-      setGeometry(current => current.width === width && current.height === height && current.radius === radius
-        ? current
-        : { width, height, radius });
-    });
-    observer.observe(centerElement);
-    observer.observe(hubElement);
-    return () => observer.disconnect();
-  }, []);
-
-  const { width, height, radius } = geometry;
-  const paths = hubConnectionOffsets.map((offset, row) => {
-    const startY = (row + 0.5) * height / hubConnectionOffsets.length;
-    const hubOffset = offset * radius;
-    const endY = height / 2 + hubOffset;
-    // Tuck the stroke inside the glow and meet both edges horizontally.
-    const endX = width / 2 - Math.sqrt(radius ** 2 - hubOffset ** 2) + 1;
-    return `M0 ${startY} C${endX * 0.35} ${startY} ${endX * 0.65} ${endY} ${endX} ${endY}`;
-  });
-  const beamFade = `radial-gradient(circle, transparent ${radius}px, #000 ${radius * 1.4}px)`;
-
-  return <div ref={center} className="home-ai-prompt-center">
-    {width > 0 && height > 0 && radius > 0 ? <svg aria-hidden="true" focusable="false" className="home-ai-prompt-beams" viewBox={`0 0 ${width} ${height}`} fill="none" style={{ maskImage: beamFade }}>
-      <defs>
-        {hubConnectionOffsets.map((offset, row) => {
-          const timing = { begin: Math.abs(offset) > 0.5 ? "-0.6s" : "-1.5s", dur: "4.6s", keyTimes: "0;0.7;1", repeatCount: "indefinite" };
-          return <linearGradient key={offset} id={`${id}-${row}`} x1="-30%" x2="0%">
-            <stop stopColor="var(--ai-highlight)" stopOpacity="0" />
-            <stop offset="0.48" stopColor="var(--ai-highlight)" />
-            <stop offset="0.78" stopColor="var(--ai-accent)" />
-            <stop offset="1" stopColor="var(--ai-accent)" stopOpacity="0" />
-            <animate attributeName="x1" values="-30%;100%;100%" {...timing} />
-            <animate attributeName="x2" values="0%;130%;130%" {...timing} />
-          </linearGradient>;
-        })}
-      </defs>
-      {["left", "right"].map(side => <g key={side} transform={side === "right" ? `translate(${width} 0) scale(-1 1)` : undefined}>
-        {paths.map((path, row) => <g key={hubConnectionOffsets[row]}>
-          <path d={path} className="home-ai-prompt-connection" vectorEffect="non-scaling-stroke" />
-          <path d={path} className="home-ai-prompt-pulse" stroke={`url(#${id}-${row})`} vectorEffect="non-scaling-stroke" />
-        </g>)}
-      </g>)}
-    </svg> : null}
-    <div ref={hub} className="home-ai-prompt-hub">{children}</div>
-  </div>;
 }
 
 export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManager }: { name: string; asOf: string; sales: ReactNode; isWorkspaceOwner: boolean; isBdManager: boolean }) {
@@ -102,6 +40,7 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
   const answerHeading = useRef<HTMLHeadingElement>(null);
   const answerHeadingId = useId();
   const thinkingHeadingId = `${answerHeadingId}-thinking`;
+  const promptsHeadingId = `${answerHeadingId}-prompts`;
   const { answer, run, stop, clear } = useHomeOwnerAnswer(isBdManager ? asOf : undefined);
   const inlineAnswer = isWorkspaceOwner || isBdManager ? answer : null;
   const showingAnswer = Boolean(inlineAnswer);
@@ -175,26 +114,35 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
         <p>Let’s keep your business moving.</p>
       </header>
       <div ref={promptStage} className="home-owner-prompt-stage" style={promptOrigin}>
-        <div ref={promptGroup} className="home-ai-suggestions" role="group" aria-label="Suggested CRM prompts" inert={showingAnswer} data-report-open={showingAnswer || undefined} data-report-expanded={showingAnswer && !thinking && !expanding || undefined}>
-          <HomePromptConnections>
-            <AiPartner role={mode} state={partnerState ?? (question.trim() ? "listening" : "ready")} animate={partnerMotionEnabled && mode === "chat" && !showingAnswer} className="size-full" />
-          </HomePromptConnections>
-          {prompts.map((item, index) => {
-            const descriptionId = `home-prompt-${item.id}-description`;
+        <div ref={promptGroup} className="home-ai-suggestions" role="group" aria-labelledby={promptsHeadingId} inert={showingAnswer} data-report-open={showingAnswer || undefined} data-report-expanded={showingAnswer && !thinking && !expanding || undefined}>
+          <header className="home-ai-prompt-header">
+            <h3 id={promptsHeadingId}>{t("Ask NewAI")}</h3>
+            <div className="home-ai-prompt-hub">
+              <AiPartner role={mode} state={partnerState ?? (question.trim() ? "listening" : "ready")} animate={partnerMotionEnabled && !showingAnswer} className="size-full" />
+            </div>
+          </header>
+          <div className="home-ai-prompt-grid">
+            {prompts.map(item => {
+              const label = t(item.label);
+              const descriptionId = `${promptsHeadingId}-${item.id}`;
 
-            return <button key={item.id} type="button" className="home-ai-prompt-chip" data-home-prompt={item.id} data-selected={inlineAnswer?.prompt.id === item.id || undefined} data-side={index % 2 === 0 ? "left" : "right"} aria-label={item.label} aria-describedby={descriptionId} onClick={event => selectPrompt(item, event.currentTarget)}>
-              <HomePromptIcon name={item.icon} size={18} />
-              <span className="home-ai-prompt-label">{item.label}</span>
-              <span id={descriptionId} className="sr-only">{item.description}</span>
-            </button>;
-          })}
+              return <button key={item.id} type="button" className="home-ai-prompt-chip" data-home-prompt={item.id} data-selected={inlineAnswer?.prompt.id === item.id || undefined} aria-label={label} aria-describedby={descriptionId} onClick={event => selectPrompt(item, event.currentTarget)}>
+                <span className="home-ai-prompt-icon"><HomePromptIcon name={item.icon} size={20} /></span>
+                <span className="home-ai-prompt-copy">
+                  <span className="home-ai-prompt-label">{label}</span>
+                  <span id={descriptionId} className="home-ai-prompt-description">{t(item.description)}</span>
+                </span>
+                <ArrowUpRight aria-hidden="true" className="home-ai-prompt-arrow" />
+              </button>;
+            })}
+          </div>
         </div>
         {inlineAnswer && (thinking || expanding) ? <section className="home-owner-transition" data-phase={expanding ? "expanding" : "loading"} data-entering={traveling || undefined} aria-labelledby={thinkingHeadingId} inert={expanding}>
           <h3 ref={thinkingHeading} id={thinkingHeadingId} tabIndex={-1} className="home-owner-transition-chip" onAnimationEnd={event => {
             if (event.target === event.currentTarget && event.animationName === "home-owner-prompt-arrive") setMotion("center");
           }}><HomePromptIcon name={inlineAnswer.prompt.icon} size={18} /><span>{t(inlineAnswer.prompt.label)}</span></h3>
           <div className="home-owner-transition-status">
-            <p className="home-owner-transition-thinking" role="status"><AiPartner role={reportMode} state={reportState} animate={partnerMotionEnabled && reportMode === "chat" && !expanding} className="size-12 shrink-0" />{t(inlineAnswer.status === "loading" ? reportProgress || "Connecting to assistant…" : "Preparing your answer")}</p>
+            <p className="home-owner-transition-thinking" role="status"><AiPartner role={reportMode} state={reportState} animate={partnerMotionEnabled && !expanding} className="size-12 shrink-0" />{t(inlineAnswer.status === "loading" ? reportProgress || "Connecting to assistant…" : "Preparing your answer")}</p>
             <div className="home-owner-transition-actions">
               {backButton}
               {inlineAnswer.status === "loading" ? <button type="button" className="home-owner-answer-action" onClick={stop}>{t("Stop response")}</button> : null}
@@ -207,7 +155,7 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
           <header className="home-owner-answer-header">
             <div className="home-owner-answer-heading">
               {backButton}
-              <AiPartner role={reportMode} state={inlineAnswer.status === "ready" ? "complete" : inlineAnswer.status === "error" ? "error" : "ready"} animate={partnerMotionEnabled && reportMode === "chat" && inlineAnswer.status === "error"} className="size-10 shrink-0" />
+              <AiPartner role={reportMode} state={inlineAnswer.status === "ready" ? "complete" : inlineAnswer.status === "error" ? "error" : "ready"} animate={partnerMotionEnabled && !expanding && (reportMode === "agent" ? inlineAnswer.status === "ready" : inlineAnswer.status === "error")} className="size-10 shrink-0" />
               <h3 id={answerHeadingId} ref={answerHeading} tabIndex={-1}>{t(inlineAnswer.prompt.label)}</h3>
             </div>
             {canRetry ? <button type="button" className="home-owner-answer-action" onClick={() => {

@@ -1,10 +1,10 @@
 import { LoadingRegion } from "@/components/page-skeletons";
-import surfaces from "@/components/analytics-surface.module.css";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
-  return <LoadingRegion label="Loading AI Leads" className="min-w-0 space-y-6">
-    <div className={`${surfaces.chartSurface} space-y-4 p-5 sm:p-9`}>
+  return <LoadingRegion label="Loading AI Leads" className="ai-leads-loading space-y-6">
+    <div className="relative isolate flex flex-col gap-4 p-5 sm:p-9">
+      <div className="workspace-grain-backdrop inset-0" />
       <Skeleton className="h-9 w-64 max-w-full" />
       <Skeleton className="h-4 w-96 max-w-full" />
       <Skeleton className="h-20 w-[34rem] max-w-full rounded-xl" />

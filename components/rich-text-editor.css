@@ -1,0 +1,24 @@
+.rich-text-editor { overflow: hidden; border: 1px solid var(--input); border-radius: 12px; }
+.rich-text-editor-toolbar { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; padding: 4px 6px; border-bottom: 1px solid var(--border); background: var(--muted); }
+.rich-text-editor-tools { display: flex; align-items: center; padding-inline: 4px; border-left: 1px solid var(--border); }
+.rich-text-editor-color { position: relative; display: grid; width: 28px; height: 28px; place-items: center; font-size: 14px; text-decoration: underline; }
+.rich-text-editor-color input { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; opacity: 0; }
+.rich-text-editor-content, .rich-text-editor-source { display: block; width: 100%; min-height: 220px; max-height: 500px; overflow: auto; padding: 14px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; outline: none; }
+.rich-text-editor-content:focus { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary) 25%, transparent); }
+.rich-text-editor-content:empty::before { color: var(--muted-foreground); content: attr(data-placeholder); pointer-events: none; }
+.rich-text-editor-content p { margin: 0 0 12px; }
+.rich-text-editor-content h1 { margin: 16px 0 10px; font-size: 26px; font-weight: 600; }
+.rich-text-editor-content h2 { margin: 16px 0 10px; font-size: 22px; font-weight: 600; }
+.rich-text-editor-content h3, .rich-text-editor-content h4 { margin: 14px 0 8px; font-size: 18px; font-weight: 600; }
+.rich-text-editor-content ul { margin: 8px 0 14px; padding-left: 28px; list-style-type: disc; }
+.rich-text-editor-content ol { margin: 8px 0 14px; padding-left: 28px; list-style-type: decimal; }
+.rich-text-editor-content a { color: var(--primary); text-decoration: underline; }
+.rich-text-editor-content blockquote { margin: 12px 0; padding-left: 16px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
+.rich-text-editor-content img { max-width: 100%; height: auto; border-radius: 8px; }
+.rich-text-editor-content table { width: 100%; margin: 12px 0; border-collapse: collapse; }
+.rich-text-editor-content :is(td, th) { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
+.rich-text-editor-source { resize: vertical; font-family: monospace; font-size: 12px; }
+.rich-text-editor-toolbar [data-slot="select-trigger"] { max-width: 120px; min-height: 28px; height: 28px; padding-block: 2px; font-size: 12px; }
+.rich-text-editor-source { border: 0; border-radius: 0; }
+.rich-text-editor[data-compact] :is(.rich-text-editor-content, .rich-text-editor-source) { min-height: 155px; }
+.rich-text-editor-content video { max-width: 100%; border-radius: 8px; }

@@ -20,6 +20,7 @@ import type { WebsitePerformanceSummary } from "@/lib/data/website-performance";
 import type { PortalDesign, PortalDesignView, PortalSavedTheme } from "@/lib/portal-design";
 import { createPortalTemplate, livePortalThemeId, portalLibraryThemes, portalThemeHasChanges, portalTemplates } from "@/lib/portal-theme-model";
 import type { PortalDomain } from "@/lib/portal-domains";
+import type { WebsiteCatalogPage } from "@/lib/website-catalog";
 import { changePortalTheme, createPortalTheme, publishPortalTheme } from "@/app/customer-portal/actions";
 import "@/app/invoices/invoices.css";
 import "@/app/customer/customer.css";
@@ -41,7 +42,7 @@ const PortalThemeMenu = dynamic(() => import("@/components/portal-theme-menu").t
   loading: () => <Button variant="ghost" size="icon-sm" disabled aria-label="Loading theme actions"><LoaderCircle className="animate-spin" /></Button>,
 });
 
-function PublishedWebsitePreview({ design, device, onOpen }: { design: PortalDesign; device: PortalPreviewDevice; onOpen: () => void }) {
+function PublishedWebsitePreview({ design, device, catalog, onOpen }: { design: PortalDesign; device: PortalPreviewDevice; catalog?: WebsiteCatalogPage; onOpen: () => void }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const isMobile = device === "mobile";
   const previewWidth = isMobile ? 390 : 1120;
@@ -69,13 +70,13 @@ function PublishedWebsitePreview({ design, device, onOpen }: { design: PortalDes
     </button>
     <div ref={viewportRef} className="ptl-live-viewport">
       <div className="ptl-live-site" style={{ width: previewWidth }} aria-hidden="true" inert>
-        <PublishedWebsite design={design} preview thumbnail />
+        <PublishedWebsite design={design} catalog={catalog} preview thumbnail />
       </div>
     </div>
   </div>;
 }
 
-export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSettings, publicWebsitePath, workspaceId, performance }: { initial: PortalDesignView; canWrite: boolean; workspaceName: string; domainSettings?: DomainSummary; publicWebsitePath?: string; workspaceId?: string; performance?: WebsitePerformanceSummary | null }) {
+export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSettings, publicWebsitePath, workspaceId, performance, catalog }: { initial: PortalDesignView; canWrite: boolean; workspaceName: string; domainSettings?: DomainSummary; publicWebsitePath?: string; workspaceId?: string; performance?: WebsitePerformanceSummary | null; catalog?: WebsiteCatalogPage }) {
   const router = useRouter();
   const { t } = useLanguage();
   const [localView, setView] = useState(initial);
@@ -175,7 +176,7 @@ export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSet
   const operationTitle = operation ? operation.action === "publish" ? `Publish ${operation.theme.name}?` : operation.action === "rename" ? "Rename theme" : operation.action === "restore" ? "Restore the published version?" : `Remove ${operation.theme.name}?` : "Theme settings";
 
   return <div className="portal-theme-page">
-    <div className="ptl-page-texture" aria-hidden="true"><GrainBackdrop tone="light" /></div>
+    <div className="workspace-grain-backdrop ptl-page-texture" aria-hidden="true"><GrainBackdrop tone="light" /></div>
     <PageActions>
       <Button variant="ghost" size="icon-sm" nativeButton={false} render={<Link href="/customer-portal/domains" />} aria-label="Domain settings" title="Domain settings"><Globe /></Button>
       {view.published && websiteUrl && <Button variant="outline" size="sm" className="max-sm:size-9 max-sm:p-0" nativeButton={false} render={<a href={websiteUrl} target="_blank" rel="noopener noreferrer" />} title={websiteLinkLabel}>
@@ -208,8 +209,8 @@ export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSet
         <WebsitePerformanceStrip workspaceId={workspaceId} published={Boolean(publishedPreview)} initial={performance} />
         {publishedPreview ? <div className="ptl-live-card">
           <div className="ptl-live-previews">
-            <PublishedWebsitePreview design={publishedPreview.design} device="desktop" onOpen={() => setPreview({ ...publishedPreview, device: "desktop" })} />
-            <PublishedWebsitePreview design={publishedPreview.design} device="mobile" onOpen={() => setPreview({ ...publishedPreview, device: "mobile" })} />
+            <PublishedWebsitePreview design={publishedPreview.design} catalog={catalog} device="desktop" onOpen={() => setPreview({ ...publishedPreview, device: "desktop" })} />
+            <PublishedWebsitePreview design={publishedPreview.design} catalog={catalog} device="mobile" onOpen={() => setPreview({ ...publishedPreview, device: "mobile" })} />
           </div>
           <div className="ptl-live-info">
             <div className="ptl-live-details">
@@ -256,7 +257,7 @@ export function PortalThemeLibrary({ initial, canWrite, workspaceName, domainSet
       <div className="ptl-template-grid">{portalTemplates.map(template => { const design = createPortalTemplate(template.id, view.revision === 0 ? workspaceName : view.draft.brandName); return <article key={template.id} className="ptl-template-card"><button type="button" className="ptl-template-preview" aria-label={`Preview ${template.name} template`} onClick={() => { setChoosing(false); showPreview(`template:${template.id}`, template.name, design, template.id); }}><PortalThemeArtwork design={design} /><span className="ptl-preview-hint"><Eye />Explore theme</span></button><div className="ptl-template-info"><div className="ptl-template-title"><h3 data-no-translate>{template.name}</h3>{template.tag && <Badge variant="secondary">{template.tag}</Badge>}</div><p>{template.description}</p><div className="ptl-template-actions"><Button variant="ghost" size="sm" onClick={() => { setChoosing(false); showPreview(`template:${template.id}`, template.name, design, template.id); }}><Eye />Preview</Button>{canWrite && <Button size="sm" variant="outline" disabled={Boolean(busy) || atLimit} onClick={() => void add({ templateId: template.id })}>{busy === template.id ? <LoaderCircle className="animate-spin" /> : <Plus />}Add theme</Button>}</div></div></article>; })}</div>
     </PortalLibraryDialog>}
 
-    {preview && <PortalThemePreview key={preview.id} name={preview.name} design={preview.design} initialDevice={preview.device} onClose={() => { if (!busy) { setPreview(null); setError(""); if (preview.templateId) setChoosing(true); } }}>
+    {preview && <PortalThemePreview key={preview.id} name={preview.name} design={preview.design} catalog={catalog} initialDevice={preview.device} onClose={() => { if (!busy) { setPreview(null); setError(""); if (preview.templateId) setChoosing(true); } }}>
       {error && <span className="ptl-dialog-error"><span role="alert">{error}</span>{conflictRecovery}</span>}{preview.templateId && canWrite && <Button size="sm" disabled={Boolean(busy) || atLimit} onClick={() => void add({ templateId: preview.templateId })}>{busy ? <LoaderCircle className="animate-spin" /> : <Plus />}Use this theme</Button>}{!preview.templateId && <Button size="sm" nativeButton={false} render={<Link href={editHref(preview.id === "published" ? liveId ?? "current" : preview.id)} />}><Pencil />{canWrite ? "Customize" : "View theme"}</Button>}
     </PortalThemePreview>}
 

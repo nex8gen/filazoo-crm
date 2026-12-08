@@ -1,10 +1,35 @@
 import type { NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/proxy";
 import { NextResponse } from "next/server";
-import { isChatPartnerVideoPath } from "@/lib/ai/chat-partner-media";
+import { isAiPartnerVideoPath } from "@/lib/ai/chat-partner-media";
 import { isPlatformHost, portalRequestHost } from "@/lib/portal-domains";
+import { isWebsiteRoute } from "@/lib/portal-website-routes";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
 import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "@/lib/marketing";
+import { websiteRedirectSource } from "@/lib/website-redirects";
+
+const customerHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
+
+async function websiteRedirect(request: NextRequest, workspaceId: string, path: string, basePath = "") {
+  if (request.method !== "GET" && request.method !== "HEAD") return undefined;
+  const source = websiteRedirectSource(path);
+  if (!source) return undefined;
+  try {
+    const { readPublishedWebsiteRedirect } = await import("@/lib/data/public-website");
+    const destination = await readPublishedWebsiteRedirect(workspaceId, source);
+    if (!destination) return undefined;
+    const target = new URL(destination, request.nextUrl);
+    if (destination.startsWith("/")) {
+      if (basePath) target.pathname = `${basePath}${target.pathname === "/" ? "" : target.pathname}`;
+    } else {
+      const host = portalRequestHost(target.host);
+      if (isPlatformHost(host) || await findPortalDomain(host)) return undefined;
+    }
+    return NextResponse.redirect(target, { status: 308, headers: customerHeaders });
+  } catch {
+    // A failed redirect lookup leaves ordinary website routing available.
+  }
+}
 
 export async function proxy(request: NextRequest) {
   const hostname = portalRequestHost(request.headers.get("host") || request.nextUrl.host);
@@ -62,21 +87,30 @@ export async function proxy(request: NextRequest) {
   }
   request.headers.delete("x-newai-marketing");
   if (!isPlatformHost(hostname)) {
-    const customerHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
     let domain;
     try { domain = await findPortalDomain(hostname); }
     catch { return new NextResponse("This portal is temporarily unavailable.", { status: 503, headers: customerHeaders }); }
     if (!domain || domain.status !== "connected") return new NextResponse("This portal domain is not connected.", { status: 404, headers: customerHeaders });
     if (request.nextUrl.pathname.startsWith("/customer/legacy/")) return new NextResponse("Page not found.", { status: 404, headers: customerHeaders });
-    if (request.nextUrl.pathname === "/" || /^\/(account|pages\/[A-Za-z0-9_-]{1,64})$/.test(request.nextUrl.pathname)) {
+    const redirect = await websiteRedirect(request, domain.workspace_id, request.nextUrl.pathname);
+    if (redirect) return redirect;
+    if (request.nextUrl.pathname === "/" || (request.nextUrl.pathname !== "/home" && isWebsiteRoute(request.nextUrl.pathname.slice(1)))) {
       const url = request.nextUrl.clone();
       url.pathname = `/customer/domain${request.nextUrl.pathname === "/" ? "" : request.nextUrl.pathname}`;
       return NextResponse.rewrite(url, { headers: customerHeaders });
     }
     if (!request.nextUrl.pathname.startsWith("/customer/") && !request.nextUrl.pathname.startsWith("/api/customer/")) return new NextResponse("Page not found.", { status: 404, headers: customerHeaders });
   }
-  // The bundled Chat clips are static media, like their posters in public/.
-  if ((request.method === "GET" || request.method === "HEAD") && isChatPartnerVideoPath(request.nextUrl.pathname)) {
+  if (isPlatformHost(hostname)) {
+    const hostedWebsite = /^\/website\/([^/]+)(\/.*)$/.exec(request.nextUrl.pathname);
+    if (hostedWebsite) {
+      const [, workspaceId, path] = hostedWebsite;
+      const redirect = await websiteRedirect(request, workspaceId, path, `/website/${workspaceId}`);
+      if (redirect) return redirect;
+    }
+  }
+  // The bundled character clips are static media, like their posters in public/.
+  if ((request.method === "GET" || request.method === "HEAD") && isAiPartnerVideoPath(request.nextUrl.pathname)) {
     return NextResponse.next();
   }
   return updateSession(request);

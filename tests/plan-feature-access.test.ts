@@ -83,6 +83,8 @@ test("Starter feature pages render an upgrade link for the selected workspace be
     { file: "../app/customer-portal/page.tsx", message: /publish a website/, imports: {
       "@/components/portal-theme-library": {}, "@/lib/portal-design": {}, "@/lib/data/portal-design": { getPortalDesign: readFeatureData },
       "@/lib/data/portal-domains": {}, "@/lib/data/public-website": {}, "@/lib/workspace-context": {},
+      "@/lib/data/website-performance": { readWebsitePerformance: readFeatureData },
+      "@/lib/data/website-catalog": { readWebsiteCatalog: readFeatureData },
     } },
     { file: "../app/workflow/page.tsx", message: /automate follow-ups/, imports: {
       "next/link": {}, "@/components/ui/notification-toast": {}, "@/components/flow-builder": {}, "@/lib/data/workspace-settings": { getWorkspaceSettings: readFeatureData },

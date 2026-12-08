@@ -15,8 +15,18 @@ export function defaultPortalDesign(brandName = "Filazoo"): PortalDesign {
   };
 }
 
-export function portalAccentForeground(color: string) {
+function portalColorLuminance(color: string) {
   const rgb = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16) / 255)
     .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-  return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > .179 ? "#111827" : "#ffffff";
+  return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+}
+
+const portalDarkAccentText = "#111827";
+const portalDarkAccentTextLuminance = portalColorLuminance(portalDarkAccentText);
+
+export function portalAccentForeground(color: string, { ensureTextContrast = false }: { ensureTextContrast?: boolean } = {}) {
+  const luminance = portalColorLuminance(color);
+  if (!(luminance > .179)) return "#ffffff";
+  if (!ensureTextContrast || (luminance + .05) / (portalDarkAccentTextLuminance + .05) >= 4.5) return portalDarkAccentText;
+  return 1.05 / (luminance + .05) >= 4.5 ? "#ffffff" : "#000000";
 }

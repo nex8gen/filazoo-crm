@@ -1,4 +1,6 @@
 import type { PortalWebsiteBlock, PortalWebsiteSection } from "./portal-design.ts";
+import { websiteRoutePattern } from "./portal-website-routes.ts";
+import { websiteSectionUsesCatalog } from "./website-catalog.ts";
 
 export const websiteElementTypes = [
   { value: "heading", label: "Heading", category: "Content" }, { value: "text", label: "Text", category: "Content" },
@@ -10,7 +12,13 @@ export const websiteElementTypes = [
   { value: "divider", label: "Divider", category: "Layout" }, { value: "spacer", label: "Spacer", category: "Layout" },
 ] as const;
 
-export type WebsiteBlockContext = { brandName: string; supportEmail: string; pages: { id: string; title: string; enabled: boolean }[]; pageId: string };
+export type WebsiteBlockContext = { brandName: string; supportEmail: string; pages: { id: string; title: string; enabled: boolean; sections?: PortalWebsiteSection[] }[]; pageId: string; catalogConnected?: boolean };
+
+function websitePageLink(page: WebsiteBlockContext["pages"][number]) {
+  if (page.id === "home") return "home";
+  if (["category", "products"].includes(page.id) && page.sections?.some(websiteSectionUsesCatalog)) return "products";
+  return `pages/${page.id}`;
+}
 export function blockCanContainChildren(block: PortalWebsiteBlock) { return ["group", "card", "slide", "faq"].includes(block.type); }
 
 export function createWebsiteBlock(type: PortalWebsiteBlock["type"], id: string): PortalWebsiteBlock {
@@ -61,14 +69,15 @@ export function websiteSectionBlocks(section: PortalWebsiteSection, context: Web
     element("text", "eyebrow", { title: "Eyebrow", text: `${context.brandName} · Business to business`, binding: "eyebrow", style: { fontSize: 11, fontWeight: "600" } }), ...intro, action,
   ];
   if (section.type === "image") return [element("image", "image", { title: "Image", imageUrl: section.imageUrl, alt: section.title, binding: "image", style: { imageAspect: "landscape" } }), element("group", "copy", { title: "Text & button", children: [...intro, action] })];
-  if (section.type === "links") return [...intro, element("group", "page-links", { title: "Page cards", style: { columns: 2, gap: 16 }, children: context.pages.filter(page => page.enabled && page.id !== "home" && page.id !== context.pageId).map((page, index) => {
-    const block = card(page.id.length <= 40 ? `page-${page.id}` : `page-${index}-${page.id.slice(0, 32)}`, page.title, `pages/${page.id}`);
+  if (section.type === "links") return [...intro, element("group", "page-links", { title: "Page cards", style: { columns: 2, gap: 16 }, children: context.pages.filter(page => page.enabled && page.id !== "home" && page.id !== "product" && page.id !== context.pageId).map((page, index) => {
+    const block = card(page.id.length <= 40 ? `page-${page.id}` : `page-${index}-${page.id.slice(0, 32)}`, page.title, websitePageLink(page));
     return { ...block, sourcePageId: page.id, children: block.children?.map(child => ({ ...child, ...(child.type === "heading" ? { binding: "page-title" as const, sourcePageId: page.id } : child.type === "button" ? { binding: "page-link" as const, sourcePageId: page.id } : {}) })) };
   }) })];
   if (section.type === "contact") return [...intro,
     element("button", "email", { title: "Email address", text: context.supportEmail, link: context.supportEmail ? `mailto:${context.supportEmail}` : "", binding: "email", style: { buttonStyle: "solid" } }),
     element("button", "account", { title: "Customer account link", text: "Already a customer?", link: "account", style: { buttonStyle: "text" } }),
   ];
+  if (section.type === "products" && context.catalogConnected) return intro;
   if (section.type === "columns" || section.type === "products") return [...intro, element("group", "cards", { title: section.type === "products" ? "Products" : "Columns", style: { columns: 3, gap: 20 }, children: [1, 2, 3].map(index => card(`card-${index}`, section.type === "products" ? `Product ${index}` : `Column ${index}`, "account", section.type === "products")) })];
   if (section.type === "gallery" || section.type === "logos") return [...intro, element("group", "images", { title: section.type === "logos" ? "Logos" : "Images", style: { columns: section.type === "logos" ? 4 : 3, gap: 20 }, children: [1, 2, 3].map(index => element("image", `image-${index}`, { title: `Image ${index}`, style: { imageAspect: section.type === "logos" ? "landscape" : "square", imageFit: section.type === "logos" ? "contain" : "cover" } })) })];
   if (section.type === "faq") return [...intro, ...[1, 2, 3].map(index => element("faq", `question-${index}`, { title: `Question ${index}`, text: "Add your answer here." }))];
@@ -78,6 +87,22 @@ export function websiteSectionBlocks(section: PortalWebsiteSection, context: Web
   if (section.type === "video") return [...intro, element("video", "video", { title: "Video", link: "" })];
   if (section.type === "spacer") return [element("spacer", "spacer", { style: { height: 48 } })];
   return [...intro, action];
+}
+
+/** Preserve the original editor paths while the live catalog replaces untouched starter cards. */
+export function websiteCatalogEditorialBlocks(blocks: PortalWebsiteBlock[]) {
+  return blocks.map(block => {
+    if (block.id !== "cards" || block.type !== "group" || !block.children) return block;
+    const children = block.children.map(child => {
+      const starter = /^card-([1-3])$/.exec(child.id);
+      if (child.type !== "card" || !starter || child.children?.length !== 4) return child;
+      const [image, heading, description, button] = child.children;
+      const hasStarterContent = image.type === "image" && !image.imageUrl && heading.type === "heading" && heading.text === `Product ${starter[1]}`
+        && description.type === "text" && !description.text && button.type === "button" && button.text === "Learn more" && button.link === "account";
+      return hasStarterContent ? { ...child, enabled: false } : child;
+    });
+    return { ...block, children, enabled: block.enabled && children.some(child => child.enabled) };
+  });
 }
 
 export function websiteBlockAt(blocks: PortalWebsiteBlock[], path: number[]): PortalWebsiteBlock | undefined {
@@ -117,7 +142,7 @@ export function resolveWebsiteBlocks(blocks: PortalWebsiteBlock[], context: Webs
       ...(!block.contentOverride && block.binding === "eyebrow" ? { text: `${context.brandName} · Business to business` } : {}),
       ...(!block.contentOverride && block.binding === "email" ? { text: context.supportEmail, link: context.supportEmail ? `mailto:${context.supportEmail}` : "" } : {}),
       ...(!block.contentOverride && block.binding === "page-title" && page ? { text: page.title } : {}),
-      ...(!block.contentOverride && block.binding === "page-link" && page ? { link: page.id === "home" ? "home" : `pages/${page.id}` } : {}),
+      ...(!block.contentOverride && block.binding === "page-link" && page ? { link: websitePageLink(page) } : {}),
       ...(block.children ? { children: resolveWebsiteBlocks(block.children, context) } : {}),
     };
   });
@@ -132,7 +157,7 @@ export function publicWebsiteBlocks(blocks: PortalWebsiteBlock[]): PortalWebsite
   return blocks.filter(block => block.enabled && !(block.style?.desktopVisible === false && block.style?.mobileVisible === false)).map(block => ({ ...block, children: block.children ? publicWebsiteBlocks(block.children) : undefined }));
 }
 export function safeWebsiteLink(value: string, basePath = "") {
-  if (/^(home|account|pages\/[A-Za-z0-9_-]{1,64})$/.test(value)) return value === "home" ? basePath || "/" : `${basePath}/${value}`;
+  if (websiteRoutePattern.test(value)) return value === "home" ? basePath || "/" : `${basePath}/${value}`;
   if (/^#[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(value) || /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || /^tel:\+?[0-9 ()-]{3,30}$/.test(value)) return value;
   try { const url = new URL(value); if (url.protocol === "https:" && !url.username && !url.password) return value; } catch {}
   return undefined;

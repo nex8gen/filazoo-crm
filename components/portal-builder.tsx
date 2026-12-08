@@ -1,19 +1,23 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CirclePlus, Copy, Eye, EyeOff, Globe, GripVertical, ImageIcon, LayoutTemplate, LoaderCircle, Monitor, Paintbrush, Plus, Redo2, Save, Settings2, Smartphone, Sparkles, Trash2, Undo2, Video, X } from "lucide-react";
+import { ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, CirclePlus, Copy, Eye, EyeOff, Globe, GripVertical, ImageIcon, LayoutTemplate, LoaderCircle, Monitor, Plus, Redo2, Save, Settings, Settings2, Smartphone, Sparkles, Trash2, Undo2, Upload, Video, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { PortalEditorSelect } from "@/components/portal-editor-select";
+import { PortalPagePicker } from "@/components/portal-page-picker";
+import { PortalAccountEntryPreview } from "@/components/portal-account-entry-preview";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { PortalExperience } from "@/components/portal-experience";
 import { PortalWebsite, type PortalWebsiteSectionArea } from "@/components/portal-website";
+import { useWebsiteCatalogPreview } from "@/components/use-website-catalog-preview";
 import { PortalElementTree } from "@/components/portal-element-tree";
 import { PortalElementSettings } from "@/components/portal-element-settings";
 import { PortalSectionAppearance } from "@/components/portal-section-appearance";
@@ -21,16 +25,21 @@ import { PortalSectionLibrary } from "@/components/portal-section-library";
 import { PortalAiSidebar, type WebsiteAiImageSource, type WebsiteAiMention, type WebsiteAiReply, type WebsiteAiTurn } from "@/components/portal-ai-sidebar";
 import { EditorColor, EditorRange, EditorSettingsGroup, EditorToggle } from "@/components/portal-editor-fields";
 import { portalPreviewData } from "@/lib/portal-preview";
-import { portalDesignSchema, type PortalDesign, type PortalDesignView, type PortalSection, type PortalWebsiteBlock, type PortalWebsitePage, type PortalWebsiteSection } from "@/lib/portal-design";
+import { portalDesignSchema, portalWebsiteRegularPageCount, portalWebsiteRegularPageLimit, websiteImageUrlSchema, type PortalDesign, type PortalDesignView, type PortalSection, type PortalWebsite as PortalWebsiteSettings, type PortalWebsiteBlock, type PortalWebsitePage, type PortalWebsiteSection, type WebsiteAppearance } from "@/lib/portal-design";
+import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorCatalogPageLabel, portalEditorPageSections, portalEditorPreviewPage, portalEditorProduct, portalEditorProductTemplateLabel, portalEditorProductTemplatePage, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
 import { livePortalThemeId, portalLibraryThemes, portalPages } from "@/lib/portal-themes";
-import { createWebsiteSection, portalWebsiteDesign, portalWebsiteEditorPages, websiteSectionTypes } from "@/lib/portal-website-design";
+import { createWebsiteSection, portalWebsiteAppearance, portalWebsiteDesign, portalWebsiteEditorDesign, portalWebsiteEditorPages, websiteCatalogLanding, websiteProductTemplate, websiteSectionTypes } from "@/lib/portal-website-design";
+import { websiteRoutePattern } from "@/lib/portal-website-routes";
 import { blockCanContainChildren, changeWebsiteBlock, changeWebsiteSiblings, countWebsiteBlocks, createWebsiteBlock, duplicateWebsiteBlock, updateWebsiteSectionContent, websiteBlockAt, websiteBlockPath, websiteBinding, websiteSectionBlocks } from "@/lib/portal-website-blocks";
 import type { AppLanguage } from "@/lib/app-language";
 import { readAiFailureDiagnostic } from "@/lib/ai/failure";
 import { applyWebsiteImage, explicitWebsiteImageRequest, resolveWebsiteImageQuestion, websiteAiImageQuestionSchema, websiteImageQuestionReply, type WebsiteAiImagePlacement } from "@/lib/ai/website-builder-image";
 import type { WebsiteAiSelection } from "@/lib/ai/website-builder";
 import { notifyAiCreditsChanged } from "@/lib/billing/credit-events";
-import { websiteImagePathPattern } from "@/lib/website-image";
+import { maxWebsiteImageUploadBytes, websiteImagePathPattern, websiteImageUploadTypes } from "@/lib/website-image";
+import type { WebsiteCatalogPage } from "@/lib/website-catalog";
+import { newWebsitePageId, updateWebsitePageDestination } from "@/lib/website-content";
+import { assignWebsiteMenu, websiteMenus } from "@/lib/website-menus";
 import { updatePortalDesign } from "@/app/customer-portal/actions";
 import "@/app/invoices/invoices.css";
 import "@/app/customer/customer.css";
@@ -38,8 +47,10 @@ import "./portal-builder.css";
 
 const colors = ["#16776b", "#5261d8", "#8867ac", "#ab644d", "#333b49", "#2879a5"];
 type SaveFeedback = { action: "draft" | "publish"; error?: string; context?: string };
+type LogoTarget = "theme" | "desktop" | "mobile";
 type EditorError =
   | { kind: "theme-field"; field: "name" | "accent"; message: string }
+  | { kind: "logo-upload"; target: LogoTarget; message: string }
   | { kind: "elements"; surface: "structure" | "settings"; pageId: string; sectionId: string; message: string };
 type ElementChangeOptions = { surface: "structure" | "settings"; selectId?: string };
 type GlobalAiTarget = Extract<WebsiteAiSelection, { kind: "global" }>["id"];
@@ -59,27 +70,72 @@ function websiteSectionLabel(section: PortalWebsiteSection) {
   return section.name || section.title || (websiteSectionTypes.find(item => item.value === section.type)?.label ?? section.type);
 }
 
-export function PortalBuilder({ initial, canWrite, themeId = "current", themeName = "My website", withAi = false }: { initial: PortalDesignView; canWrite: boolean; workspaceName: string; themeId?: string; themeName?: string; withAi?: boolean }) {
+const logoUploadLabels = {
+  theme: { title: "Theme logo", button: "Upload logo", file: "Logo image file" },
+  desktop: { title: "Desktop logo", button: "Upload desktop logo", file: "Desktop logo image file" },
+  mobile: { title: "Mobile logo", button: "Upload mobile logo", file: "Mobile logo image file" },
+};
+
+function LogoUploadField({ target, value, uploading, error, onUpload, onRemove }: {
+  target: LogoTarget;
+  value?: string;
+  uploading: boolean;
+  error?: string;
+  onUpload: (file: File) => void;
+  onRemove?: () => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const helpId = useId();
+  const { title, button, file } = logoUploadLabels[target];
+  const logoUrl = websiteImageUrlSchema.safeParse(value).data;
+  // Next Image rejects surrounding control characters that URL parsing accepts.
+  const preview = logoUrl && (logoUrl.startsWith("/") ? logoUrl.trim() : new URL(logoUrl).href);
+
+  return <div className="pb-field">
+    <span>{title}</span>
+    <div className="pb-logo-actions">
+      {preview && <Image src={preview} alt={`${title} preview`} width={84} height={44} unoptimized referrerPolicy="no-referrer" />}
+      <Button type="button" variant="outline" size="sm" aria-describedby={helpId} onClick={() => input.current?.click()}>
+        {uploading ? <><LoaderCircle className="animate-spin" aria-hidden="true" />Uploading logo…</> : <><Upload aria-hidden="true" />{button}</>}
+      </Button>
+      {value && onRemove && <Button type="button" variant="ghost" size="sm" onClick={onRemove}>
+        {target === "mobile" ? "Use desktop logo" : "Remove desktop logo"}
+      </Button>}
+    </div>
+    <input hidden ref={input} type="file" aria-label={file} accept={websiteImageUploadTypes.join(",")} onChange={event => {
+      const selected = event.currentTarget.files?.[0];
+      event.currentTarget.value = "";
+      if (selected) onUpload(selected);
+    }} />
+    <small id={helpId}>{target === "mobile" && !value && <><span>Uses the desktop logo by default.</span>{" "}</>}<span>JPG, PNG, WebP, GIF, or AVIF. Up to 4 MB.</span></small>
+    {error && <span className="pb-action-error" role="alert">{error}</span>}
+  </div>;
+}
+
+export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "current", themeName = "My website", withAi = false, catalog: initialCatalog }: { initial: PortalDesignView; initialPageId?: string; canWrite: boolean; workspaceName: string; themeId?: string; themeName?: string; withAi?: boolean; catalog?: WebsiteCatalogPage }) {
   const [saved, setSaved] = useState(initial);
   const [design, setDesign] = useState(initial.draft);
   const [name, setName] = useState(themeName);
   const [savedName, setSavedName] = useState(themeName);
-  const [page, setPage] = useState("website/home");
-  const [panel, setPanel] = useState(withAi ? "page" : "section");
-  const [block, setBlock] = useState(withAi ? "" : "hero");
+  const [page, setPage] = useState(() => initialPageId && initialPageId !== "home" && portalWebsiteDesign(initial.draft).pages.some(item => item.id === initialPageId) ? `website/pages/${initialPageId}` : "website/home");
+  const [accountMode, setAccountMode] = useState<"sign-in" | "sign-up">("sign-in");
+  const { catalog, query: catalogSearch, skuOnly: catalogSkuOnly, status: catalogStatus, cancel: cancelCatalogRequest, loadPage: loadCatalogPage, search: searchCatalog } = useWebsiteCatalogPreview(initialCatalog, page);
+  const [panel, setPanel] = useState(withAi || initialPageId ? "page" : "section");
+  const [block, setBlock] = useState(withAi || initialPageId ? "" : "hero");
   const [blockArea, setBlockArea] = useState<PortalWebsiteSectionArea>();
   const [elementPath, setElementPath] = useState<number[] | null>(null);
   const [elementParent, setElementParent] = useState<number[]>([]);
   const [expandedSections, setExpandedSections] = useState(() => new Set<string>());
   const [history, setHistory] = useState<{ past: { design: PortalDesign; name: string }[]; future: { design: PortalDesign; name: string }[] }>({ past: [], future: [] });
   const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
+  const [newPageTitle, setNewPageTitle] = useState("");
   const [showAiSidebar, setShowAiSidebar] = useState(withAi);
   const [aiMention, setAiMention] = useState<WebsiteAiMention>();
   const [mobilePanel, setMobilePanel] = useState<"sections" | "preview" | "settings">(withAi ? "sections" : "preview");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [showInspector, setShowInspector] = useState(!withAi);
   const [interacting, setInteracting] = useState(false);
-  const [busy, setBusy] = useState<"draft" | "publish" | "ai" | null>(null);
+  const [busy, setBusy] = useState<"draft" | "publish" | "ai" | `${LogoTarget}-logo` | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<SaveFeedback | null>(null);
   const [editorError, setEditorError] = useState<EditorError | null>(null);
   const [confirmPublish, setConfirmPublish] = useState(false);
@@ -91,18 +147,46 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
   const unpublished = !isLive || JSON.stringify(design) !== JSON.stringify(saved.published);
   const pages = portalPages(design, true);
   const website = portalWebsiteDesign(design);
-  const websitePages = portalWebsiteEditorPages(design, true);
-  const isWebsite = page.startsWith("website/");
-  const websitePage = website.pages.find(item => item.id === websitePages.find(item => item.id === page)?.pageId) ?? website.pages[0];
-  const selectedPage = isWebsite ? { id: page, label: websitePage.title, type: "content" as const, sectionId: undefined } : pages.find(item => item.id === page) ?? pages[0];
+  const websiteDraft = { ...design, website };
+  const catalogSource = websiteCatalogLanding(website);
+  const editorWebsite = portalWebsiteEditorDesign(websiteDraft);
+  const websitePages = portalWebsiteEditorPages(websiteDraft, true);
+  const pageSections = portalEditorPageSections(design, editorWebsite, true, catalog);
+  const canAddWebsitePage = portalWebsiteRegularPageCount(website.pages) < portalWebsiteRegularPageLimit;
+  const isBlog = page === "website/blog" || page.startsWith("website/blog/");
+  const isCatalog = page === portalEditorCatalogPage;
+  const isProduct = page.startsWith("website/products/");
+  const isProductTemplate = page === portalEditorProductTemplatePage;
+  const isProductPage = isProduct || isProductTemplate;
+  const isWebsite = page.startsWith("website/") && !isBlog && !isCatalog;
+  const hasWebsiteChrome = isWebsite || isCatalog;
+  const previewPage = portalEditorPreviewPage(page, catalog);
+  const product = portalEditorProduct(catalog, `website/${previewPage}`);
+  const isAccountEntry = page === portalAccountEntryPage.id;
+  const websitePageId = isProductPage ? "product" : page.startsWith("website/pages/") ? page.slice("website/pages/".length) : "home";
+  const websitePage = (isProductPage ? websiteProductTemplate(editorWebsite, true) : editorWebsite.pages.find(item => item.id === websitePageId))
+    ?? editorWebsite.pages.find(item => item.id === "home") ?? editorWebsite.pages[0];
+  const storedWebsitePage = website.pages.find(item => item.id === websitePage.id);
+  const websiteSectionCount = storedWebsitePage?.sections.length ?? websitePage.sections.length;
+  const starterPage = (isProductTemplate && !product) || (isWebsite && !storedWebsitePage && !isProductPage) ? websitePage : undefined;
+  const websitePageLabel = isProduct ? product?.name ?? "Product page"
+    : isProductTemplate ? portalEditorProductTemplateLabel
+    : isCatalog ? portalEditorCatalogPageLabel
+    : isBlog ? website.blogPosts?.find(post => page === `website/blog/${post.slug}`)?.title ?? "Blog"
+    : websitePage.title;
+  const selectedPage = page.startsWith("website/") || isAccountEntry
+    ? { id: page, label: isAccountEntry ? portalAccountEntryPage.label : websitePageLabel, type: "content" as const, sectionId: undefined }
+    : pages.find(item => item.id === page) ?? pages[0];
   const selected = design.sections.find(item => item.id === selectedPage.sectionId);
-  const selectedWebsiteSection = blockArea !== "global" ? websitePage.sections.find(item => item.id === block) : undefined;
-  const elementContext = { brandName: design.brandName, supportEmail: design.supportEmail, pages: website.pages, pageId: websitePage.id };
+  const selectedWebsiteSection = isWebsite && blockArea !== "global" && blockArea !== "product" ? websitePage.sections.find(item => item.id === block) : undefined;
+  const showingProductDetails = (isProduct && panel === "page") || (isProductPage && panel === "section" && blockArea === "product");
+  const elementContext = { brandName: design.brandName, supportEmail: design.supportEmail, pages: website.pages, pageId: websitePage.id, catalogConnected: Boolean(catalog || isProductPage) };
   const currentElements = selectedWebsiteSection ? websiteSectionBlocks(selectedWebsiteSection, elementContext) : [];
   const sectionHeading = websiteBinding(currentElements, "title");
   const sectionBody = websiteBinding(currentElements, "body");
   const sectionButton = websiteBinding(currentElements, "button");
   const selectedElement = elementPath ? websiteBlockAt(currentElements, elementPath) : undefined;
+  const appearance = portalWebsiteAppearance(design);
   const savedAction = saveFeedback && !saveFeedback.error ? saveFeedback.action : null;
   const themeFieldError = panel === "theme" && editorError?.kind === "theme-field" ? editorError : null;
   const pageElementError = editorError?.kind === "elements" && editorError.pageId === websitePage.id ? editorError : null;
@@ -111,7 +195,7 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
     {saveFeedback.context && <><span data-no-translate>{saveFeedback.context}</span>{": "}</>}<span>{saveFeedback.error}</span>
   </p>;
   const target = aiMention?.selection;
-  const targetSection = target && target.kind !== "global" && target.pageId === websitePage.id
+  const targetSection = isWebsite && target && target.kind !== "global" && target.pageId === websitePage.id
     ? websitePage.sections.find(item => item.id === target.sectionId)
     : undefined;
   const targetBlocks = target?.kind === "block" && targetSection ? websiteSectionBlocks(targetSection, elementContext) : [];
@@ -153,19 +237,36 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
     const next = source.at(-1); if (!next) return;
     setHistory(redo ? { past: [...history.past, { design, name }], future: history.future.slice(0, -1) } : { past: history.past.slice(0, -1), future: [...history.future, { design, name }] });
     setDesign(next.design); setName(next.name); setElementPath(null); clearFeedback();
-    const nextSite = portalWebsiteDesign(next.design);
-    const nextPage = nextSite.pages.find(item => item.id === websitePage.id);
-    if (isWebsite && !nextPage) { setPage("website/home"); setPanel("page"); }
+    const nextSite = portalWebsiteEditorDesign(next.design);
+    const nextPage = isProductPage ? websiteProductTemplate(nextSite, true) : nextSite.pages.find(item => item.id === websitePage.id);
+    if (isCatalog && !websiteCatalogLanding(portalWebsiteDesign(next.design))) { cancelCatalogRequest(); setPage("website/pages/category"); setPanel("page"); }
+    else if (isWebsite && !nextPage) { cancelCatalogRequest(); setPage("website/home"); setPanel("page"); }
     else if (panel === "element" || (isWebsite && !nextPage?.sections.some(item => item.id === block))) setPanel("page");
   }
   function updateSection(id: string, patch: Partial<PortalSection>) { update("sections", design.sections.map(section => section.id === id ? { ...section, ...patch } : section)); }
   function updateWebsitePage(patch: Partial<PortalWebsitePage>) {
-    update("website", { ...website, pages: website.pages.map(item => item.id === websitePage.id ? { ...item, ...patch } : item) });
+    const nextPage = { ...(storedWebsitePage ?? websitePage), ...patch };
+    if (isProductPage && storedWebsitePage && patch.sections) {
+      const scaffoldIndex = storedWebsitePage.sections.findIndex(section => !websitePage.sections.some(item => item.id === section.id));
+      if (scaffoldIndex >= 0) {
+        nextPage.sections = [...patch.sections];
+        nextPage.sections.splice(scaffoldIndex, 0, storedWebsitePage.sections[scaffoldIndex]);
+      }
+    }
+    update("website", { ...website, pages: storedWebsitePage ? website.pages.map(item => item.id === websitePage.id ? nextPage : item) : [...website.pages, nextPage] });
   }
   function updateWebsiteSection(patch: Partial<PortalWebsiteSection>) {
     updateWebsitePage({ sections: websitePage.sections.map(item => item.id === block ? updateWebsiteSectionContent(item, patch) : item) });
   }
   function updateWebsite(patch: Partial<NonNullable<PortalDesign["website"]>>) { update("website", { ...website, ...patch }); }
+  function updateWebsiteAppearance(patch: WebsiteAppearance) {
+    updateWebsite({ appearance: { ...website.appearance, ...patch } });
+  }
+  function designForPageEdit(pageId?: string) {
+    if (!pageId || website.pages.some(item => item.id === pageId)) return design;
+    const template = pageId === "product" ? websiteProductTemplate(editorWebsite, true) : editorWebsite.pages.find(item => item.id === pageId);
+    return template ? { ...design, website: { ...website, pages: [...website.pages, template] } } : design;
+  }
   function changeElements(sectionId: string, change: (elements: PortalWebsiteBlock[]) => PortalWebsiteBlock[], { surface, selectId }: ElementChangeOptions = { surface: "structure" }) {
     if (!canWrite || busy) return;
     const section = websitePage.sections.find(item => item.id === sectionId); if (!section) return;
@@ -215,7 +316,7 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
       ...(selectedElement.binding === "body" && patch.text !== undefined ? { body: patch.text } : {}),
       ...(selectedElement.binding === "image" && patch.imageUrl !== undefined ? { imageUrl: patch.imageUrl } : {}),
       ...(selectedElement.binding === "button" && patch.text !== undefined ? { buttonLabel: patch.text.slice(0, 60) } : {}),
-      ...(selectedElement.binding === "button" && patch.link !== undefined && /^(home|account|pages\/)/.test(patch.link) ? { buttonPage: patch.link } : {}),
+      ...(selectedElement.binding === "button" && patch.link !== undefined && websiteRoutePattern.test(patch.link) ? { buttonPage: patch.link } : {}),
     });
   }
   function openElements(sectionId: string, parent: number[] = []) {
@@ -243,18 +344,22 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
       const next = [...siblings]; const [item] = next.splice(source, 1); next.splice(target, 0, item); return next;
     }));
   }
-  function selectPage(next: string) {
+  function selectPage(next: string, mode: "sign-in" | "sign-up" = "sign-in") {
+    const opensProduct = next.startsWith("website/products/");
+    if (next !== page) cancelCatalogRequest();
     setEditorError(null);
+    setAccountMode(mode);
     setPage(next); setPanel("page"); setBlock(""); setBlockArea(undefined); setElementPath(null); setMobilePanel("preview"); setSectionPickerOpen(false);
     setAiMention(undefined);
-    if (!withAi) setShowInspector(true);
+    if (!withAi || opensProduct || next === portalEditorProductTemplatePage || next === portalEditorCatalogPage) setShowInspector(true);
+    if (withAi && (opensProduct || next === portalEditorCatalogPage)) setShowAiSidebar(false);
   }
   function selectBlock(id: string, area?: PortalWebsiteSectionArea, fromPreview = false) {
-    if (withAi && isWebsite) {
-      const section = area !== "global" && websitePage.sections.find(item => item.id === id);
+    if (withAi && hasWebsiteChrome) {
+      const section = isWebsite && area !== "global" && area !== "product" && websitePage.sections.find(item => item.id === id);
       if (section) {
         setAiMention({ selection: { kind: "section", pageId: websitePage.id, sectionId: id }, label: websiteSectionLabel(section) });
-      } else if (area !== "page" && Object.hasOwn(globalAiLabels, id)) {
+      } else if (area === "global" && Object.hasOwn(globalAiLabels, id)) {
         const targetId = id as GlobalAiTarget;
         setAiMention({ selection: { kind: "global", id: targetId }, label: globalAiLabels[targetId] });
       } else {
@@ -276,24 +381,28 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
   function openSettings(next: string) { setPanel(next); setShowInspector(true); setMobilePanel("settings"); }
   function addPage(area: "website" | "account") {
     if (!canWrite || busy) return;
-    const id = crypto.randomUUID();
     if (area === "website") {
-      if (website.pages.length >= 12) return;
-      update("website", { ...website, pages: [...website.pages, { id, title: "New page", enabled: true, sections: [createWebsiteSection("text", `text-${id}`)] }] });
+      if (!canAddWebsitePage) return;
+      const title = newPageTitle.trim() || "New page";
+      const id = newWebsitePageId(website.pages, title);
+      const section = { ...createWebsiteSection("text", "content"), title };
+      update("website", { ...website, pages: [...website.pages, { id, title, enabled: true, sections: [section] }] });
+      setNewPageTitle("");
       selectPage(`website/pages/${id}`);
     } else {
       if (design.sections.length >= 12) return;
+      const id = crypto.randomUUID();
       const section: PortalSection = { id, type: "content", title: "New page", body: "", enabled: true };
       update("sections", [...design.sections, section]); selectPage(`pages/${id}`);
     }
   }
   function addSection(type: PortalWebsiteSection["type"]) {
-    if (!canWrite || busy || websitePage.sections.length >= 20) return;
+    if (!canWrite || busy || websiteSectionCount >= 20 || (isProductPage && type === "products")) return;
     const section = createWebsiteSection(type, crypto.randomUUID());
     updateWebsitePage({ sections: [...websitePage.sections, section] }); selectBlock(section.id); setSectionPickerOpen(false);
   }
   function duplicateSection(id: string) {
-    if (!canWrite || busy || websitePage.sections.length >= 20) return;
+    if (!canWrite || busy || websiteSectionCount >= 20) return;
     const section = websitePage.sections.find(item => item.id === id); if (!section) return;
     const copy = { ...section, id: crypto.randomUUID(), name: `${(section.name || section.title || section.type).slice(0, 115)} copy`, blocks: websiteSectionBlocks(section, elementContext).map(element => duplicateWebsiteBlock(element, true)) };
     const index = websitePage.sections.indexOf(section);
@@ -313,10 +422,12 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
   }
   async function askAi(prompt: string, turns: WebsiteAiTurn[], language: AppLanguage, selection?: WebsiteAiSelection): Promise<WebsiteAiReply> {
     if (!withAi || !canWrite || operationInProgress.current) throw new Error("Wait for the current edit to finish.");
-    const draft = portalDesignSchema.safeParse(design);
+    if (blockArea === "product" && selection?.kind !== "global") return { error: "Edit product details in the CRM." };
+    const pageId = isWebsite ? websitePage.id : undefined;
+    const targetPageId = selection?.kind === "global" ? undefined : selection?.pageId ?? pageId;
+    const draft = portalDesignSchema.safeParse(designForPageEdit(targetPageId));
     if (!draft.success) throw new Error("Check your website settings before sending this request.");
     clearFeedback();
-    const pageId = isWebsite ? websitePage.id : undefined;
     const imageRequest = explicitWebsiteImageRequest(prompt);
     if (imageRequest) return websiteImageQuestionReply(draft.data, imageRequest, selection, pageId, language);
 
@@ -339,8 +450,10 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
       if (JSON.stringify(next.data) !== JSON.stringify(draft.data)) {
         remember();
         setDesign(next.data);
-        const nextPages = new Set(portalWebsiteEditorPages(next.data, true).map(item => item.id));
-        setPage(current => current.startsWith("website/") && nextPages.has(current) ? current : "website/home");
+        const nextPages = new Set(portalWebsiteEditorPages({ ...next.data, website: portalWebsiteEditorDesign(next.data) }, true).map(item => item.id));
+        if (websiteCatalogLanding(portalWebsiteDesign(next.data))) nextPages.add(portalEditorCatalogPage);
+        cancelCatalogRequest();
+        setPage(current => (nextPages.has(current) || portalEditorProduct(catalog, current)) ? current : "website/home");
         setPanel("page");
         setBlock("");
         setBlockArea(undefined);
@@ -356,7 +469,7 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
   async function addAiImage(source: WebsiteAiImageSource, selection: WebsiteAiSelection,
     placement: WebsiteAiImagePlacement, language: AppLanguage = "en"): Promise<WebsiteAiReply> {
     if (!withAi || !canWrite || operationInProgress.current) return { error: "Wait for the current edit to finish." };
-    const draft = portalDesignSchema.safeParse(design);
+    const draft = portalDesignSchema.safeParse(designForPageEdit(selection.kind === "global" ? undefined : selection.pageId));
     if (!draft.success) return { error: "Check your website settings before sending this request." };
     if (!resolveWebsiteImageQuestion(draft.data, placement, selection)) {
       return { error: "The selected section or image is no longer available." };
@@ -390,6 +503,45 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
       return { message };
     } finally {
       if (source.source === "generate") notifyAiCreditsChanged();
+      operationInProgress.current = false;
+      setBusy(null);
+    }
+  }
+  async function uploadLogo(target: LogoTarget, file: File) {
+    if (!canWrite || operationInProgress.current) return;
+    const showError = (message: string) => setEditorError({ kind: "logo-upload", target, message });
+    if (!file.size || !websiteImageUploadTypes.some(type => type === file.type)) {
+      showError("Choose a JPG, PNG, WebP, GIF, or AVIF image.");
+      return;
+    }
+    if (file.size > maxWebsiteImageUploadBytes) {
+      showError("Choose an image up to 4 MB.");
+      return;
+    }
+
+    const body = new FormData();
+    body.set("file", file);
+    const fallbackError = "Could not upload the logo. Try again.";
+    operationInProgress.current = true;
+    setBusy(`${target}-logo`);
+    clearFeedback();
+    try {
+      const response = await fetch("/api/customer-portal/website-image", { method: "POST", body });
+      const result: { imageUrl?: unknown; error?: unknown } | null = await response.json().catch(() => null);
+      if (!response.ok || typeof result?.imageUrl !== "string" || !websiteImagePathPattern.test(result.imageUrl)) {
+        showError(typeof result?.error === "string" ? result.error : fallbackError);
+        return;
+      }
+      remember();
+      if (target === "theme") {
+        setDesign({ ...design, logoUrl: result.imageUrl });
+      } else {
+        const logo = target === "desktop" ? { logoUrl: result.imageUrl } : { mobileLogoUrl: result.imageUrl };
+        setDesign({ ...design, website: { ...website, header: { ...website.header, ...logo, showLogo: true } } });
+      }
+    } catch {
+      showError(fallbackError);
+    } finally {
       operationInProgress.current = false;
       setBusy(null);
     }
@@ -444,55 +596,42 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
     }
     finally { operationInProgress.current = false; setBusy(null); }
   }
-  const sectionRow = (id: string, label: string, hidden = false, type?: PortalWebsiteSection["type"]) => {
+  const sectionRow = (id: string, label: string, hidden = false, type?: PortalWebsiteSection["type"], area: PortalWebsiteSectionArea = type ? "page" : "global") => {
     const Icon = type === "video" ? Video : type && ["hero", "image", "gallery", "slideshow", "logos"].includes(type) ? ImageIcon : LayoutTemplate;
-    const area = type ? "page" : "global";
-    const active = ["section", "elements"].includes(panel) && block === id && (!blockArea || blockArea === area);
+    const active = area === "product" ? showingProductDetails : ["section", "elements"].includes(panel) && block === id && (!blockArea || blockArea === area);
     return <button type="button" className={`pb-section-button ${active ? "is-selected" : ""}`} aria-pressed={active} onClick={() => selectBlock(id, area)}><Icon className={type ? "pb-row-type-icon" : undefined} />{type && <GripVertical className="pb-row-drag-handle" aria-hidden="true" />}<span>{label}</span>{hidden && <EyeOff className="pb-hidden-indicator" aria-label="Hidden" />}</button>;
   };
   const globalSection = (id: string, label: string, hidden: boolean, children: ReactNode) => <div className="pb-section-item"><div className="pb-section-heading-row"><button type="button" className="pb-section-expander" aria-label={`${expandedSections.has(id) ? "Collapse" : "Expand"} ${label} elements`} aria-expanded={expandedSections.has(id)} onClick={() => toggleSection(id)}>{expandedSections.has(id) ? <ChevronDown /> : <ChevronRight />}</button>{sectionRow(id, label, hidden)}</div>{expandedSections.has(id) && <div className="pb-global-elements">{children}</div>}</div>;
-  const pageDestinations = [...websitePages.filter(item => item.enabled).map(item => ({ value: item.pageId === "home" ? "home" : `pages/${item.pageId}`, label: item.label })), { value: "account", label: "Customer account" }];
-  const navigation = website.navigation ?? website.pages.map(item => ({ id: item.id, label: item.id === "home" ? "Home" : item.title.slice(0, 60), link: item.id === "home" ? "home" : `pages/${item.id}`, enabled: item.enabled }));
-  const websiteHeader = isWebsite ? website.header : undefined;
-  const websiteFooter = isWebsite ? website.footer : undefined;
-  const websiteAnnouncement = isWebsite ? website.announcement : undefined;
-  const headerLogo = websiteHeader?.logoUrl ?? design.logoUrl;
-  function updateHeaderIdentity(key: "brandName" | "logoUrl", value: string) {
-    if (websiteHeader?.[key] === undefined) update(key, value);
-    else updateWebsite({ header: { ...websiteHeader, [key]: value } });
+  const blogDestinations = website.blogPosts?.filter(post => post.enabled).map(post => ({ value: `blog/${post.slug}`, label: post.title })) ?? [];
+  const pageDestinations = [...websitePages.filter(item => item.enabled).map(item => ({ value: item.pageId === "home" ? "home" : `pages/${item.pageId}`, label: item.label })),
+    ...(catalogSource ? [{ value: "products", label: "Products" }] : []),
+    { value: "account", label: "Customer account" }, ...(blogDestinations.length ? [{ value: "blog", label: "Blog" }, ...blogDestinations] : [])];
+  const websiteHeader = hasWebsiteChrome ? website.header : undefined;
+  const websiteFooter = hasWebsiteChrome ? website.footer : undefined;
+  const websiteAnnouncement = hasWebsiteChrome ? website.announcement : undefined;
+  const desktopLogoWidth = websiteHeader?.logoWidth ?? 150;
+  const menuOptions = hasWebsiteChrome ? websiteMenus(website).map(menu => ({ value: menu.id, label: menu.name })) : [];
+  const manageMenus = <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/customer-portal/menu" onNavigate={event => {
+    if (dirty && !window.confirm("Leave the editor and discard unsaved changes?")) event.preventDefault();
+  }} />}>Manage menus</Button>;
+  function updateHeader(patch: Partial<NonNullable<PortalWebsiteSettings["header"]>>) {
+    updateWebsite({ header: { ...websiteHeader, ...patch } });
+  }
+  function logoUploadError(target: LogoTarget) {
+    return editorError?.kind === "logo-upload" && editorError.target === target ? editorError.message : undefined;
   }
   function updateFooterContent(key: "text" | "supportEmail", value: string) {
     if (websiteFooter?.[key] === undefined) update(key === "text" ? "footer" : key, value);
     else updateWebsite({ footer: { ...websiteFooter, [key]: value } });
   }
-  function menuLinks(items: typeof navigation, onChange: (items: typeof navigation) => void) {
-    function updateLink(id: string, patch: Partial<(typeof items)[number]>) {
-      onChange(items.map(item => item.id === id ? { ...item, ...patch } : item));
-    }
-    function moveLink(index: number, offset: number) {
-      const reordered = [...items];
-      const destination = index + offset;
-      [reordered[index], reordered[destination]] = [reordered[destination], reordered[index]];
-      onChange(reordered);
-    }
-    return <EditorSettingsGroup title="Menu links">
-      {items.map((item, index) => <div key={item.id} className="pb-menu-item">
-        <Label className="pb-field">Link label<Input aria-label={`Menu link ${index + 1} label`} value={item.label} maxLength={60} onChange={event => updateLink(item.id, { label: event.target.value })} /></Label>
-        <Label className="pb-field">Destination<Input aria-label={`Menu link ${index + 1} destination`} value={item.link} maxLength={2000} onChange={event => updateLink(item.id, { link: event.target.value })} /></Label>
-        <div className="pb-element-actions">
-          <Button variant="ghost" size="icon-sm" aria-label={`Move menu link ${index + 1} up`} disabled={index === 0} onClick={() => moveLink(index, -1)}><ArrowUp /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Move menu link ${index + 1} down`} disabled={index === items.length - 1} onClick={() => moveLink(index, 1)}><ArrowDown /></Button>
-          <Button variant="ghost" size="sm" onClick={() => updateLink(item.id, { enabled: !item.enabled })}>{item.enabled ? <Eye /> : <EyeOff />}{item.enabled ? "Hide link" : "Show link"}</Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Remove menu link ${index + 1}`} onClick={() => onChange(items.filter(link => link.id !== item.id))}><Trash2 /></Button>
-        </div>
-      </div>)}
-      <Button variant="outline" size="sm" disabled={items.length >= 16} onClick={() => onChange([...items, { id: crypto.randomUUID(), label: "New link", link: "account", enabled: true }])}><Plus />Add menu link</Button>
-    </EditorSettingsGroup>;
-  }
-  const inspectorTitle = panel === "element" ? selectedElement?.title || "Element settings" : panel === "elements" ? "Add element" : panel === "library" ? "Section library" : panel === "section" ? (selectedWebsiteSection?.name || selectedWebsiteSection?.title) || (block.startsWith("header") ? "Header" : block.startsWith("footer") ? "Footer" : block === "announcement" ? "Announcement bar" : selected?.title) || "Section settings" : "Settings";
+  const pageSettingsLabel = isProduct ? "Product settings" : isProductTemplate ? "Product template settings" : isCatalog ? "Catalog preview" : "Page settings";
+  const inspectorTitle = showingProductDetails ? "Product details" : (isCatalog || isProductTemplate) && panel === "page" ? pageSettingsLabel : panel === "theme" ? "Theme settings" : panel === "element" ? selectedElement?.title || "Element settings" : panel === "elements" ? "Add element" : panel === "library" ? "Section library" : panel === "section" ? (selectedWebsiteSection?.name || selectedWebsiteSection?.title) || (block.startsWith("header") ? "Header" : block.startsWith("footer") ? "Footer" : block === "announcement" ? "Announcement bar" : selected?.title) || "Section settings" : "Settings";
   const sectionControls = <>
-    <div className="pb-section-group"><h3>Header</h3>{isWebsite ? <><div className="pb-section-leaf">{sectionRow("announcement", "Announcement bar", !(website.announcement ?? design.announcement))}</div>{globalSection("header", "Header", website.header?.enabled === false, <>{sectionRow("header/brand", "Logo & brand")}{sectionRow("header/navigation", "Navigation")}{sectionRow("header/account", "Customer account link")}</>)}</> : <div className="pb-section-leaf">{sectionRow("header", "Account header")}</div>}</div>
-    <div className="pb-section-group"><h3>Template</h3>{isWebsite ? websitePage.sections.map((section, index) => {
+    <div className="pb-section-group"><h3>Header</h3>
+      {hasWebsiteChrome && <div className="pb-section-leaf">{sectionRow("announcement", "Announcement bar", !(website.announcement ?? design.announcement))}</div>}
+      <div className="pb-section-leaf">{sectionRow("header", hasWebsiteChrome ? "Header" : "Account header", websiteHeader?.enabled === false)}</div>
+    </div>
+    <div className="pb-section-group"><h3>{isProductPage ? portalEditorProductTemplateLabel : "Template"}</h3>{isProductPage && product && <div className="pb-section-leaf">{sectionRow("product-details", "Product details", false, undefined, "product")}</div>}{isWebsite ? websitePage.sections.map((section, index) => {
       const expanded = expandedSections.has(section.id);
       const elements = websiteSectionBlocks(section, elementContext);
       return <div key={section.id} className="pb-section-item"><div className="pb-section-row" draggable={canWrite && !busy} onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-filazoo-section", JSON.stringify({ page: websitePage.id, section: section.id })); }} onDragOver={event => { if (canWrite && !busy && event.dataTransfer.types.includes("application/x-filazoo-section")) event.preventDefault(); }} onDrop={event => {
@@ -505,18 +644,15 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
     {pageElementError?.surface === "structure" && pageElementError.sectionId === section.id && <p className="pb-action-error pb-section-error" role="alert">{pageElementError.message}</p>}
     {expanded && <div className="pb-section-nested"><PortalElementTree blocks={elements} scope={`${websitePage.id}:${section.id}`} selected={block === section.id && elementPath && panel === "element" ? elementPath.join(".") : undefined} canWrite={canWrite && !busy} canAdd={countWebsiteBlocks(elements) < 60} onSelect={path => selectElement(section.id, path)} onToggle={path => changeElements(section.id, items => changeWebsiteBlock(items, path, item => ({ ...item, enabled: !item.enabled })))} onRemove={path => changeElements(section.id, items => changeWebsiteBlock(items, path, () => null))} onMove={(path, target) => moveElement(section.id, path, target)} onAdd={parent => openElements(section.id, parent)} /><Button type="button" variant="ghost" size="sm" className="pb-add-element" disabled={!canWrite || Boolean(busy) || countWebsiteBlocks(elements) >= 60} onClick={() => openElements(section.id)}><Plus />Add element</Button></div>}</div>;
     }) : <>{selected && sectionRow(selected.id, selectedPage.type === "home" ? "Payment overview" : selected.title, !selected.enabled)}{selectedPage.type === "home" && sectionRow("shortcuts", "Account navigation")}</>}
-    {isWebsite && <div className="pb-add-section"><Popover open={sectionPickerOpen} onOpenChange={setSectionPickerOpen}><PopoverTrigger render={<Button variant="ghost" size="sm" disabled={!canWrite || Boolean(busy) || websitePage.sections.length >= 20} />}><CirclePlus />Add section</PopoverTrigger><PopoverContent className="pb-section-picker" side="right" align="start" sideOffset={12} aria-label="Add a section"><PortalSectionLibrary compact mode="section" disabled={!canWrite || Boolean(busy) || websitePage.sections.length >= 20} onAdd={type => addSection(type as PortalWebsiteSection["type"])} /></PopoverContent></Popover></div>}</div>
-    <div className="pb-section-group"><h3>Footer</h3>{isWebsite ? globalSection("footer", "Footer", website.footer?.enabled === false, <>{sectionRow("footer/content", "Brand & text")}{sectionRow("footer/contact", "Contact information")}{sectionRow("footer/navigation", "Footer navigation")}</>) : <div className="pb-section-leaf">{sectionRow("footer", "Footer")}</div>}</div>
+    {isWebsite && <div className="pb-add-section"><Popover open={sectionPickerOpen} onOpenChange={setSectionPickerOpen}><PopoverTrigger render={<Button variant="ghost" size="sm" disabled={!canWrite || Boolean(busy) || websiteSectionCount >= 20} />}><CirclePlus />Add section</PopoverTrigger><PopoverContent className="pb-section-picker" side="right" align="start" sideOffset={12} aria-label="Add a section"><PortalSectionLibrary compact mode="section" includeCatalog={!isProductPage} disabled={!canWrite || Boolean(busy) || websiteSectionCount >= 20} onAdd={type => addSection(type as PortalWebsiteSection["type"])} /></PopoverContent></Popover></div>}</div>
+    <div className="pb-section-group"><h3>Footer</h3>{hasWebsiteChrome ? globalSection("footer", "Footer", website.footer?.enabled === false, <>{sectionRow("footer/content", "Brand & text")}{sectionRow("footer/contact", "Contact information")}{sectionRow("footer/navigation", "Footer navigation")}</>) : <div className="pb-section-leaf">{sectionRow("footer", "Footer")}</div>}</div>
   </>;
   return <div className="portal-builder">
     <header className="pb-topbar"><div className="pb-theme-title"><Link href="/customer-portal" aria-label="Back to theme library" onClick={event => { if (dirty && !window.confirm("Leave the editor and discard unsaved changes?")) event.preventDefault(); }}><span className="pb-back-text" aria-hidden="true"><span className="pb-back-name">Themes</span><span className="pb-back-action">Back</span></span></Link><span aria-hidden="true">/</span><div><div><strong>{name}</strong><Badge variant="secondary">{isLive ? "Live" : "Draft"}</Badge></div></div>
       {!canWrite && <Badge variant="outline" title="Preview access. A workspace admin can edit and publish themes.">Read-only access</Badge>}
       <div className="pb-toolbar-tools" role="group" aria-label="Edit history"><Button variant="ghost" size="icon-sm" aria-label="Undo edit" disabled={!canWrite || Boolean(busy) || history.past.length === 0} onClick={() => undo()}><Undo2 /></Button><Button variant="ghost" size="icon-sm" aria-label="Redo edit" disabled={!canWrite || Boolean(busy) || history.future.length === 0} onClick={() => undo(true)}><Redo2 /></Button></div></div>
-      <div className="pb-page-picker"><PortalEditorSelect label="Select portal page" value={selectedPage.id} options={[
-        ...websitePages.map(item => ({ value: item.id, label: item.label + (!item.enabled ? " (hidden)" : ""), group: "B2B website" })),
-        ...pages.map(item => ({ value: item.id, label: `Customer account · ${item.label}${!item.enabled ? " (hidden)" : ""}`, group: "Customer account" })),
-      ]} onChange={selectPage} /></div>
-      <div className="pb-save-actions"><div className="pb-toolbar-tools"><Button variant="ghost" size="icon-sm" aria-label="Theme settings" aria-pressed={showInspector && panel === "theme"} onClick={() => openSettings("theme")}><Paintbrush /></Button><Button type="button" variant="ghost" size="icon-sm" aria-label={interacting ? "Return to editing" : "Interact with preview"} aria-pressed={interacting} onClick={() => { setInteracting(value => !value); setMobilePanel("preview"); }}><Eye /></Button><div className="pb-device-toggle" role="group" aria-label="Preview size"><Button type="button" variant="ghost" size="icon-sm" aria-label="Desktop preview" aria-pressed={device === "desktop"} onClick={() => { setDevice("desktop"); setMobilePanel("preview"); }}><Monitor /></Button><Button type="button" variant="ghost" size="icon-sm" aria-label="Mobile preview" aria-pressed={device === "mobile"} onClick={() => { setDevice("mobile"); setMobilePanel("preview"); }}><Smartphone /></Button></div></div>
+      <div className="pb-page-picker"><PortalPagePicker label="Select portal page" value={selectedPage.id} sections={pageSections} onChange={selectPage} /></div>
+      <div className="pb-save-actions"><div className="pb-toolbar-tools"><Button type="button" variant="ghost" size="icon-sm" aria-label="Theme settings" title="Theme settings" aria-pressed={showInspector && panel === "theme"} onClick={() => openSettings("theme")}><Settings aria-hidden="true" /></Button><Button type="button" variant="ghost" size="icon-sm" aria-label={interacting ? "Return to editing" : "Interact with preview"} aria-pressed={interacting} onClick={() => { setInteracting(value => !value); setMobilePanel("preview"); }}><Eye /></Button><div className="pb-device-toggle" role="group" aria-label="Preview size"><Button type="button" variant="ghost" size="icon-sm" aria-label="Desktop preview" aria-pressed={device === "desktop"} onClick={() => { setDevice("desktop"); setMobilePanel("preview"); }}><Monitor /></Button><Button type="button" variant="ghost" size="icon-sm" aria-label="Mobile preview" aria-pressed={device === "mobile"} onClick={() => { setDevice("mobile"); setMobilePanel("preview"); }}><Smartphone /></Button></div></div>
         <div className="pb-toolbar-commands">
           <div className="pb-toolbar-buttons">
             <Button size="sm" variant="outline" aria-label="Save" aria-describedby={!confirmPublish && actionError && saveFeedback?.action === "draft" ? saveErrorId : undefined}
@@ -553,14 +689,21 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
             mention={mention} onClearMention={clearAiMention} onPrompt={askAi} onImageSource={addAiImage} onPreview={() => setMobilePanel("preview")} />
         </>}
         <div className={withAi ? "pb-ai-sections" : "contents"} hidden={withAi && showAiSidebar}>
-          <div className="pb-structure-heading"><h2>{selectedPage.label}</h2><Button variant="ghost" size="icon-sm" aria-label="Page settings" onClick={() => openSettings("page")}><Settings2 /></Button></div>
-          <div className="pb-structure-scroll">{sectionControls}</div>
+          <div className="pb-structure-heading"><h2 data-no-translate={isProduct && Boolean(product) || undefined}>{selectedPage.label}</h2><Button variant="ghost" size="icon-sm" aria-label={pageSettingsLabel} onClick={() => openSettings("page")}><Settings2 /></Button></div>
+          {!isAccountEntry && !isBlog && !isCatalog && <div className="pb-structure-scroll">{sectionControls}</div>}
+          {isCatalog && <div className="pb-structure-scroll"><div className="pb-section-group"><h3>Catalog layout</h3><div className="pb-section-leaf"><p className="pb-help" data-no-translate={Boolean(catalogSource) || undefined}>{catalogSource?.title ?? "Category page"}</p>
+            <Button variant="outline" size="sm" onClick={() => selectPage(catalogSource?.id === "home" ? "website/home" : `website/pages/${catalogSource?.id ?? "category"}`)}>{canWrite ? "Edit catalog layout" : "View catalog layout"}</Button>
+          </div></div></div>}
+          {isBlog && <div className="pb-structure-scroll"><Button variant="outline" size="sm" nativeButton={false} render={<Link href="/customer-portal/blog-posts" onNavigate={event => { if (dirty && !window.confirm("Leave the editor and discard unsaved changes?")) event.preventDefault(); }} />}>Manage blog posts</Button></div>}
         </div>
       </aside>
-      {showInspector && <aside className="pb-editor pb-glass" aria-label="Theme editor settings"><div className="pb-inspector-heading"><div className="pb-inspector-title"><span className="pb-inspector-icon">{panel === "theme" ? <Paintbrush /> : <LayoutTemplate />}</span><h2>{inspectorTitle}</h2><button type="button" aria-label="Close editor settings" onClick={() => { setShowInspector(false); setMobilePanel("preview"); }}><X /></button></div><div className="pb-inspector-mode"><PortalEditorSelect label="Editor settings" value={panel} options={[{ value: "section", label: "Section settings" }, { value: "element", label: "Element settings" }, ...(isWebsite ? [{ value: "library", label: "Section library" }] : []), ...(isWebsite && selectedWebsiteSection ? [{ value: "elements", label: "Add element" }] : []), { value: "page", label: "Page settings" }, { value: "theme", label: "Theme settings" }, { value: "pages", label: "Pages & navigation" }, { value: "features", label: "Customer permissions" }]} onChange={setPanel} />
-        {settingsElementError && <p className="pb-action-error mt-2" role="alert">{settingsElementError}</p>}
-      </div></div><div className="pb-panel"><fieldset disabled={!canWrite || Boolean(busy)}>
-        {panel === "library" && isWebsite && <PortalSectionLibrary mode="section" disabled={!canWrite || Boolean(busy) || websitePage.sections.length >= 20} onAdd={type => addSection(type as PortalWebsiteSection["type"])} />}
+      {showInspector && <aside className="pb-editor pb-glass" aria-label="Theme editor settings"><div className="pb-inspector-heading"><div className="pb-inspector-title"><span className="pb-inspector-icon">{panel === "theme" ? <Settings aria-hidden="true" /> : <LayoutTemplate />}</span><h2>{inspectorTitle}</h2><button type="button" aria-label="Close editor settings" onClick={() => { setShowInspector(false); setMobilePanel("preview"); }}><X /></button></div>
+        {panel !== "section" && <div className="pb-inspector-mode">
+          <PortalEditorSelect label="Editor settings" value={panel} options={[...(!isCatalog ? [{ value: "section", label: "Section settings" }, { value: "element", label: "Element settings" }] : []), ...(isWebsite ? [{ value: "library", label: "Section library" }] : []), ...(isWebsite && selectedWebsiteSection ? [{ value: "elements", label: "Add element" }] : []), { value: "page", label: pageSettingsLabel }, { value: "theme", label: "Theme settings" }, { value: "pages", label: "Pages & navigation" }, { value: "features", label: "Customer permissions" }]} onChange={setPanel} />
+          {settingsElementError && <p className="pb-action-error mt-2" role="alert">{settingsElementError}</p>}
+        </div>}
+      </div><div className="pb-panel"><fieldset disabled={!canWrite || Boolean(busy)}>
+        {panel === "library" && isWebsite && <PortalSectionLibrary mode="section" includeCatalog={!isProductPage} disabled={!canWrite || Boolean(busy) || websiteSectionCount >= 20} onAdd={type => addSection(type as PortalWebsiteSection["type"])} />}
         {panel === "elements" && isWebsite && selectedWebsiteSection && <PortalSectionLibrary key={`${block}:${elementParent.join(".")}`} mode="element" depth={elementParent.length} disabled={!canWrite || Boolean(busy) || countWebsiteBlocks(currentElements) >= 60} onAdd={type => addElement(type as PortalWebsiteBlock["type"])} />}
         {panel === "element" && selectedElement && elementPath && <PortalElementSettings key={`${block}:${selectedElement.id}`} block={selectedElement} path={elementPath} canAdd={countWebsiteBlocks(currentElements) < 60} pages={pageDestinations} onChange={updateElement} onBack={() => selectBlock(block)} onDuplicate={() => duplicateElement(block, elementPath)} onRemove={() => changeElements(block, elements => changeWebsiteBlock(elements, elementPath, () => null), { surface: "settings" })} onAddChild={type => {
           const element = createWebsiteBlock(type, crypto.randomUUID());
@@ -571,9 +714,19 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
           changeElements(block, elements => changeWebsiteSiblings(elements, elementPath, siblings => [...siblings, element]), { surface: "settings", selectId: element.id });
         }} />}
         {panel === "element" && !selectedElement && <p className="pb-help">Expand a section and select an element to edit it.</p>}
-        {panel === "pages" && <><div className="pb-section-intro"><h2>Pages & navigation</h2><p>Switch between pages using the top dropdown.</p></div><h3 className="pb-setting-label">B2B website</h3>{websitePages.map(item => <Button key={item.id} variant="ghost" className="pb-manage-page" onClick={() => selectPage(item.id)}>{item.label}{!item.enabled && <EyeOff />}</Button>)}<Button variant="outline" size="sm" disabled={website.pages.length >= 12} onClick={() => addPage("website")}><Plus />Add website page</Button><h3 className="pb-setting-label">Customer account</h3>{pages.map(item => <Button key={item.id} variant="ghost" className="pb-manage-page" onClick={() => selectPage(item.id)}>{item.label}{!item.enabled && <EyeOff />}</Button>)}<Button variant="outline" size="sm" disabled={design.sections.length >= 12} onClick={() => addPage("account")}><Plus />Add account page</Button></>}
+        {panel === "pages" && <>
+          <div className="pb-section-intro"><h2>Pages & navigation</h2><p>Switch between pages using the top dropdown.</p></div>
+          {pageSections.map(section => "pages" in section ? <div key={section.id}>
+            <h3 className="pb-setting-label">{section.label}</h3>
+            {section.pages.map(item => <Button key={item.id} variant="ghost" className="pb-manage-page" onClick={() => selectPage(item.id)}>{item.label}{!item.enabled && <EyeOff aria-label="Hidden" />}</Button>)}
+            {section.id === "pages"
+              ? <><Label className="pb-field">New page title<Input value={newPageTitle} maxLength={80} disabled={!canAddWebsitePage} onChange={event => setNewPageTitle(event.target.value)} onKeyDown={event => { if (event.key === "Enter") addPage("website"); }} /></Label><Button variant="outline" size="sm" disabled={!canAddWebsitePage} onClick={() => addPage("website")}><Plus />Add website page</Button></>
+              : section.id === "account" && <Button variant="outline" size="sm" disabled={design.sections.length >= 12} onClick={() => addPage("account")}><Plus />Add account page</Button>}
+          </div> : <Button key={section.id} variant="ghost" className="pb-manage-page" onClick={() => selectPage(section.id)}>{section.label}{!section.enabled && <EyeOff aria-label="Hidden" />}</Button>)}
+        </>}
         {panel === "section" && isWebsite && selectedWebsiteSection && <>
           <div className="pb-feature"><Label htmlFor="pb-section-visible">Visible on page</Label><Switch id="pb-section-visible" checked={selectedWebsiteSection.enabled} onCheckedChange={enabled => updateWebsiteSection({ enabled })} /></div>
+          {selectedWebsiteSection.type === "products" && catalog && !isProductPage && <div className="pb-section-intro"><p>Active products in the shared CRM catalog appear here automatically.</p><Link className="pb-text-link" href="/products" target="_blank" rel="noopener noreferrer">Manage products<ArrowUpRight /></Link></div>}
           <Label className="pb-field">Section name<Input aria-label="Section name" value={selectedWebsiteSection.name ?? ""} placeholder={selectedWebsiteSection.title || selectedWebsiteSection.type} maxLength={120} onChange={event => updateWebsiteSection({ name: event.target.value })} /><small>Shown in the editor only.</small></Label>
           {sectionHeading && <Label className="pb-field">Heading<Input aria-label="Section heading" value={sectionHeading.text} maxLength={120} onChange={event => updateWebsiteSection({ title: event.target.value })} /></Label>}
           {sectionBody && <Label className="pb-field">Text<Textarea aria-label="Section text" value={sectionBody.text} maxLength={4000} rows={5} onChange={event => updateWebsiteSection({ body: event.target.value })} /></Label>}
@@ -581,40 +734,112 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
           {["hero", "image", "banner", "slideshow"].includes(selectedWebsiteSection.type) && <EditorRange label="Section height" min={160} max={900} step={10} value={selectedWebsiteSection.height} onChange={height => updateWebsiteSection({ height })} />}
           <Label className="pb-field">Alignment<PortalEditorSelect label="Section alignment" value={selectedWebsiteSection.alignment} options={[{ value: "left", label: "Left" }, { value: "center", label: "Center" }]} onChange={next => updateWebsiteSection({ alignment: next as "left" | "center" })} /></Label>
           {sectionButton && <><Label className="pb-field">Button label<Input aria-label="Section button label" value={sectionButton.text} maxLength={60} onChange={event => updateWebsiteSection({ buttonLabel: event.target.value })} /></Label>
-          <Label className="pb-field">Button destination<PortalEditorSelect label="Button destination" value={pageDestinations.some(item => item.value === sectionButton.link) ? sectionButton.link : "custom"} options={[{ value: "custom", label: "Custom link (edit the button element)" }, ...websitePages.filter(item => item.enabled).map(item => ({ value: item.pageId === "home" ? "home" : `pages/${item.pageId}`, label: item.label })), { value: "account", label: "Customer account" }]} onChange={buttonPage => { if (buttonPage !== "custom") updateWebsiteSection({ buttonPage }); }} /></Label></>}
+          <Label className="pb-field">Button destination<PortalEditorSelect label="Button destination" value={pageDestinations.some(item => item.value === sectionButton.link) ? sectionButton.link : "custom"} options={[{ value: "custom", label: "Custom link (edit the button element)" }, ...pageDestinations]} onChange={buttonPage => { if (buttonPage !== "custom") updateWebsiteSection({ buttonPage }); }} /></Label></>}
           {selectedWebsiteSection.type === "contact" && <Label className="pb-field">Contact email<Input type="email" value={design.supportEmail} maxLength={254} onChange={event => update("supportEmail", event.target.value)} /></Label>}
-          <div className="pb-element-actions"><Button variant="outline" size="sm" disabled={countWebsiteBlocks(currentElements) >= 60} onClick={() => openElements(block)}><Plus />Add element</Button><Button variant="outline" size="sm" disabled={websitePage.sections.length >= 20} onClick={() => duplicateSection(block)}><Copy />Duplicate section</Button></div>
+          <div className="pb-element-actions"><Button variant="outline" size="sm" disabled={countWebsiteBlocks(currentElements) >= 60} onClick={() => openElements(block)}><Plus />Add element</Button><Button variant="outline" size="sm" disabled={websiteSectionCount >= 20} onClick={() => duplicateSection(block)}><Copy />Duplicate section</Button></div>
           <PortalSectionAppearance section={selectedWebsiteSection} onChange={updateWebsiteSection} />
           <Button variant="destructive" size="sm" onClick={() => removeSection(block)}><Trash2 />Remove section</Button>
         </>}
-        {panel === "section" && !selectedWebsiteSection && !selected && !["announcement", "header", "footer", "shortcuts"].includes(block.split("/")[0]) && <p className="pb-help">Choose a section on the left or add a section to start editing.</p>}
+        {panel === "section" && !showingProductDetails && !selectedWebsiteSection && !selected && !["announcement", "header", "footer", "shortcuts"].includes(block.split("/")[0]) && <p className="pb-help">Choose a section on the left or add a section to start editing.</p>}
         {panel === "section" && blockArea !== "page" && block === "announcement" && <Label className="pb-field">Announcement text<Textarea value={websiteAnnouncement ?? design.announcement} maxLength={300} onChange={event => {
           if (websiteAnnouncement === undefined) update("announcement", event.target.value);
           else updateWebsite({ announcement: event.target.value });
         }} /><small>Leave empty to hide the announcement bar.</small></Label>}
-        {panel === "section" && blockArea !== "page" && (block === "header" || block.startsWith("header/")) && <>
-          <Label className="pb-field">Brand name<Input value={websiteHeader?.brandName ?? design.brandName} maxLength={80} onChange={event => updateHeaderIdentity("brandName", event.target.value)} /></Label>
-          <Label className="pb-field">Logo URL<Input type="url" value={headerLogo} maxLength={2000} onChange={event => updateHeaderIdentity("logoUrl", event.target.value)} /></Label>{isWebsite && <>
-          <EditorSettingsGroup title="Header elements"><EditorToggle label="Show header" checked={website.header?.enabled ?? true} onChange={enabled => updateWebsite({ header: { ...website.header, enabled } })} /><EditorToggle label="Show brand name" checked={website.header?.showBrand ?? !headerLogo} onChange={showBrand => updateWebsite({ header: { ...website.header, showBrand } })} /><EditorToggle label="Show logo" checked={website.header?.showLogo ?? true} onChange={showLogo => updateWebsite({ header: { ...website.header, showLogo } })} /><EditorRange label="Logo width" min={40} max={240} value={website.header?.logoWidth ?? 150} onChange={logoWidth => updateWebsite({ header: { ...website.header, logoWidth } })} /><EditorToggle label="Sticky header" checked={website.header?.sticky ?? false} onChange={sticky => updateWebsite({ header: { ...website.header, sticky } })} /><EditorToggle label="Show navigation" checked={website.header?.showNavigation ?? true} onChange={showNavigation => updateWebsite({ header: { ...website.header, showNavigation } })} /><EditorToggle label="Show customer account link" checked={website.header?.showAccount ?? true} onChange={showAccount => updateWebsite({ header: { ...website.header, showAccount } })} /><Label className="pb-field">Customer account label<Input value={website.header?.accountLabel ?? "Customer account"} maxLength={60} onChange={event => updateWebsite({ header: { ...website.header, accountLabel: event.target.value } })} /></Label></EditorSettingsGroup>
-          <EditorSettingsGroup title="Header appearance"><EditorColor label="Header background" value={website.header?.background ?? ""} fallback="#ffffff" onChange={background => updateWebsite({ header: { ...website.header, background } })} /><EditorColor label="Header text color" value={website.header?.color ?? ""} onChange={color => updateWebsite({ header: { ...website.header, color } })} /><EditorRange label="Header padding" min={8} max={64} value={website.header?.padding ?? 22} onChange={padding => updateWebsite({ header: { ...website.header, padding } })} /></EditorSettingsGroup>
-          {menuLinks(websiteHeader?.navigation ?? navigation, links => {
-            if (websiteHeader?.navigation === undefined) updateWebsite({ navigation: links });
-            else updateWebsite({ header: { ...websiteHeader, navigation: links } });
-          })}
-        </>}<Button variant="outline" size="sm" onClick={() => setPanel("pages")}><LayoutTemplate />Manage pages</Button></>}
+        {panel === "section" && blockArea !== "page" && (block === "header" || block.startsWith("header/")) && (hasWebsiteChrome ? <>
+          <EditorSettingsGroup title="Logo">
+            <LogoUploadField target="desktop" value={websiteHeader?.logoUrl ?? design.logoUrl} uploading={busy === "desktop-logo"} error={logoUploadError("desktop")}
+              onUpload={file => void uploadLogo("desktop", file)} onRemove={() => updateHeader({ logoUrl: "" })} />
+            <EditorRange label="Desktop logo width" min={40} max={240} value={desktopLogoWidth}
+              onChange={logoWidth => updateHeader({ logoWidth, mobileLogoWidth: websiteHeader?.mobileLogoWidth ?? desktopLogoWidth })} />
+            <LogoUploadField target="mobile" value={websiteHeader?.mobileLogoUrl} uploading={busy === "mobile-logo"} error={logoUploadError("mobile")}
+              onUpload={file => void uploadLogo("mobile", file)} onRemove={() => updateHeader({ mobileLogoUrl: undefined })} />
+            <EditorRange label="Mobile logo width" min={40} max={240} value={websiteHeader?.mobileLogoWidth ?? desktopLogoWidth}
+              onChange={mobileLogoWidth => updateHeader({ mobileLogoWidth })} />
+          </EditorSettingsGroup>
+          <EditorSettingsGroup title="Menus">
+            <Label className="pb-field">Main menu<PortalEditorSelect label="Main menu" value={websiteHeader?.menuId ?? ""}
+              options={[{ value: "", label: "Theme links" }, ...menuOptions]}
+              onChange={menuId => update("website", assignWebsiteMenu(website, "header", menuId || undefined))} /></Label>
+            <Label className="pb-field">Mobile menu<PortalEditorSelect label="Mobile menu" value={websiteHeader?.mobileMenuId ?? ""}
+              options={[{ value: "", label: "Same as main menu" }, ...menuOptions]}
+              onChange={menuId => update("website", assignWebsiteMenu(website, "mobile", menuId || undefined))} /></Label>
+            {manageMenus}
+          </EditorSettingsGroup>
+          {catalogSource && <EditorSettingsGroup title="Support links">
+            <Label className="pb-field">Help link<Input aria-label="Help link" value={websiteHeader?.helpLink ?? ""} placeholder="/pages/contact or https://…" maxLength={2000}
+              onChange={event => updateHeader({ helpLink: event.target.value.trim() ? event.target.value : undefined })} /></Label>
+            <Label className="pb-field">Support phone<Input aria-label="Support phone" type="tel" value={websiteHeader?.supportPhone ?? ""} maxLength={30}
+              onChange={event => updateHeader({ supportPhone: event.target.value.trim() ? event.target.value : undefined })} /></Label>
+            <Label className="pb-field">Chat support URL<Input aria-label="Chat support URL" type="url" value={websiteHeader?.supportChatUrl ?? ""} placeholder="https://…" maxLength={2000}
+              onChange={event => updateHeader({ supportChatUrl: event.target.value.trim() ? event.target.value : undefined })} /></Label>
+          </EditorSettingsGroup>}
+          <EditorSettingsGroup title="Colors">
+            <EditorColor label="Header background" value={websiteHeader?.background ?? ""} fallback={appearance.colorScheme === "dark" ? "#0a0a0a" : "#ffffff"}
+              onChange={background => updateHeader({ background })} />
+            <EditorColor label="Header text color" value={websiteHeader?.color ?? ""} fallback={appearance.colorScheme === "dark" ? "#ededed" : "#171717"}
+              onChange={color => updateHeader({ color })} />
+          </EditorSettingsGroup>
+          <EditorSettingsGroup title="Visibility">
+            <EditorToggle label="Show header" checked={websiteHeader?.enabled ?? true} onChange={enabled => updateHeader({ enabled })} />
+            <EditorToggle label="Show navigation" checked={websiteHeader?.showNavigation ?? true} onChange={showNavigation => updateHeader({ showNavigation })} />
+            <EditorToggle label="Show sign in" checked={websiteHeader?.showSignIn ?? websiteHeader?.showAccount ?? true} onChange={showSignIn => updateHeader({ showSignIn })} />
+            <EditorToggle label="Show sign up" checked={websiteHeader?.showSignUp ?? Boolean(catalogSource)} onChange={showSignUp => updateHeader({ showSignUp })} />
+            <EditorToggle label="Show quote cart" checked={websiteHeader?.showQuoteCart ?? true} onChange={showQuoteCart => updateHeader({ showQuoteCart })} />
+            <EditorToggle label="Show search" checked={websiteHeader?.showSearch ?? true} onChange={showSearch => updateHeader({ showSearch })} />
+          </EditorSettingsGroup>
+        </> : <>
+          <Label className="pb-field">Brand name<Input value={design.brandName} maxLength={80} onChange={event => update("brandName", event.target.value)} /></Label>
+          <Label className="pb-field">Logo URL<Input type="url" value={design.logoUrl} maxLength={2000} onChange={event => update("logoUrl", event.target.value)} /></Label>
+          <Button variant="outline" size="sm" onClick={() => setPanel("pages")}><LayoutTemplate />Manage pages</Button>
+        </>)}
         {panel === "section" && blockArea !== "page" && (block === "footer" || block.startsWith("footer/")) && <>
           {websiteFooter?.brandName !== undefined && <Label className="pb-field">Brand name<Input value={websiteFooter.brandName} maxLength={80} onChange={event => updateWebsite({ footer: { ...websiteFooter, brandName: event.target.value } })} /></Label>}
           <Label className="pb-field">Footer text<Textarea value={websiteFooter?.text ?? design.footer} maxLength={200} onChange={event => updateFooterContent("text", event.target.value)} /></Label>
           <Label className="pb-field">Support email<Input type="email" value={websiteFooter?.supportEmail ?? design.supportEmail} maxLength={254} onChange={event => updateFooterContent("supportEmail", event.target.value)} /></Label>
-          {isWebsite && <>
+          {hasWebsiteChrome && <>
             <EditorSettingsGroup title="Footer elements"><EditorToggle label="Show footer" checked={website.footer?.enabled ?? true} onChange={enabled => updateWebsite({ footer: { ...website.footer, enabled } })} /><EditorToggle label="Footer brand name" checked={website.footer?.showBrand ?? true} onChange={showBrand => updateWebsite({ footer: { ...website.footer, showBrand } })} /><EditorToggle label="Footer support email" checked={website.footer?.showEmail ?? true} onChange={showEmail => updateWebsite({ footer: { ...website.footer, showEmail } })} /><EditorToggle label="Footer navigation" checked={website.footer?.showNavigation ?? false} onChange={showNavigation => updateWebsite({ footer: { ...website.footer, showNavigation } })} /></EditorSettingsGroup>
             <EditorSettingsGroup title="Footer appearance"><EditorColor label="Footer background" value={website.footer?.background ?? ""} fallback="#ffffff" onChange={background => updateWebsite({ footer: { ...website.footer, background } })} /><EditorColor label="Footer text color" value={website.footer?.color ?? ""} onChange={color => updateWebsite({ footer: { ...website.footer, color } })} /><EditorRange label="Footer padding" min={8} max={100} value={website.footer?.padding ?? 32} onChange={padding => updateWebsite({ footer: { ...website.footer, padding } })} /></EditorSettingsGroup>
-            {websiteFooter?.navigation !== undefined && menuLinks(websiteFooter.navigation, links => updateWebsite({ footer: { ...websiteFooter, navigation: links } }))}
+            {manageMenus}
           </>}
         </>}
         {panel === "section" && block === "shortcuts" && <><p className="pb-help">Account navigation shows the enabled account pages.</p><Button variant="outline" onClick={() => setPanel("pages")}>Manage account pages</Button><Button variant="ghost" onClick={() => setPanel("features")}>Customer permissions</Button></>}
-        {panel === "page" && isWebsite && <><div className="pb-section-intro"><h2>{websitePage.title}</h2><p>B2B website page</p></div><Label className="pb-field">Page title<Input value={websitePage.title} maxLength={80} onChange={event => updateWebsitePage({ title: event.target.value })} /></Label>{websitePage.id !== "home" && <div className="pb-feature"><Label htmlFor="pb-website-visible">Visible in website</Label><Switch id="pb-website-visible" checked={websitePage.enabled} onCheckedChange={enabled => updateWebsitePage({ enabled })} /></div>}<Button variant="outline" size="sm" onClick={() => setPanel("pages")}><Plus />Manage website pages</Button>{websitePage.id !== "home" && <Button variant="destructive" size="sm" className="pb-remove-page" onClick={() => { update("website", { ...website, pages: website.pages.filter(item => item.id !== websitePage.id) }); selectPage("website/home"); }}><Trash2 />Remove this page</Button>}</>}
-        {!isWebsite && (panel === "page" || (panel === "section" && selected && block === selected.id)) && <>
+        {showingProductDetails && (product ? <div className="pb-section-intro">
+          <h2 className="break-words" data-no-translate>{product.name}</h2>
+          <p>Product details are managed in the shared CRM catalog.</p>
+          <dl className="my-4 grid gap-2 text-sm">
+            {[["SKU", product.sku], ["Material", product.material], ["Diameter", product.diameter], ["Weight", product.weight]].filter(([, value]) => value).map(([label, value]) => <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2" key={label}>
+              <dt className="text-muted-foreground">{label}</dt><dd className="break-words" data-no-translate>{value}</dd>
+            </div>)}
+          </dl>
+          <Link className="pb-text-link" href={`/products/${encodeURIComponent(product.sku)}`} target="_blank" rel="noopener noreferrer">{canWrite ? "Edit product in CRM" : "View product in CRM"}<ArrowUpRight /></Link>
+          <p>Edits to shared sections apply to every product page.</p>
+        </div> : <p className="pb-help">This product is unavailable.</p>)}
+        {panel === "page" && isProductTemplate && <>
+          <div className="pb-section-intro"><p>Edits to shared sections apply to every product page.</p>
+            {!product && <p>Add an active product in the CRM to preview product details.</p>}
+          </div>
+          <Label className="pb-field">Template name<Input value={websitePage.title} maxLength={80} onChange={event => updateWebsitePage({ title: event.target.value })} /></Label>
+          {storedWebsitePage && <div className="pb-feature">
+            <Label htmlFor="pb-product-template-visible">Show template sections</Label><Switch id="pb-product-template-visible" checked={websitePage.enabled} onCheckedChange={enabled => updateWebsitePage({ enabled })} />
+          </div>}
+          <Link className="pb-text-link" href="/products" target="_blank" rel="noopener noreferrer">Manage products<ArrowUpRight /></Link>
+        </>}
+        {panel === "page" && isCatalog && <div className="pb-section-intro"><p>Active products in the shared CRM catalog appear here automatically.</p><Link className="pb-text-link" href="/products" target="_blank" rel="noopener noreferrer">Manage products<ArrowUpRight /></Link></div>}
+        {panel === "page" && isWebsite && !isProductPage && <>
+          <div className="pb-section-intro"><h2>{websitePage.title}</h2><p>B2B website page</p></div>
+          <Label className="pb-field">Page title<Input value={websitePage.title} maxLength={80} onChange={event => updateWebsitePage({ title: event.target.value })} /></Label>
+          {starterPage && <Button variant="outline" size="sm" onClick={() => updateWebsitePage({})}><Plus />Add template to website</Button>}
+          {websitePage.id !== "home" && !starterPage && <div className="pb-feature">
+            <Label htmlFor="pb-website-visible">Visible in website</Label><Switch id="pb-website-visible" checked={websitePage.enabled} onCheckedChange={enabled => updateWebsitePage({ enabled })} />
+          </div>}
+          <Button variant="outline" size="sm" onClick={() => setPanel("pages")}><Plus />Manage website pages</Button>
+          {websitePage.id !== "home" && !starterPage && <Button variant="destructive" size="sm" className="pb-remove-page" onClick={() => {
+            update("website", updateWebsitePageDestination({ ...website, pages: website.pages.filter(item => item.id !== websitePage.id) }, websitePage.id));
+            selectPage("website/home");
+          }}><Trash2 />Remove this page</Button>}
+        </>}
+        {panel === "page" && (isAccountEntry || isBlog) && <Button variant="outline" size="sm" onClick={() => setPanel("pages")}>Manage pages</Button>}
+        {!hasWebsiteChrome && !isAccountEntry && !isBlog && (panel === "page" || (panel === "section" && selected && block === selected.id)) && <>
           
           {selected && <div className="pb-feature"><div><Label htmlFor="pb-page-visible">{selectedPage.type === "home" ? "Show payment overview" : "Visible to customers"}</Label></div><Switch id="pb-page-visible" checked={selected.enabled} onCheckedChange={enabled => updateSection(selected.id, { enabled })} /></div>}
           {selectedPage.type === "home" ? <><Label className="pb-field">Home heading (optional)<Input value={design.heading} maxLength={120} onChange={event => update("heading", event.target.value)} /></Label><Label className="pb-field">Home text (optional)<Textarea value={design.welcome} maxLength={300} rows={4} onChange={event => update("welcome", event.target.value)} /></Label></> : selected && <><Label className="pb-field">Page title<Input value={selected.title} maxLength={80} onChange={event => updateSection(selected.id, { title: event.target.value })} /></Label><Label className="pb-field">{selected.type === "content" ? "Page content" : "Page description"}<Textarea value={selected.body} maxLength={2000} rows={selected.type === "content" ? 9 : 4} onChange={event => updateSection(selected.id, { body: event.target.value })} /></Label></>}
@@ -625,11 +850,27 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
             <Input aria-label="Theme name" aria-invalid={themeFieldError?.field === "name" || undefined} aria-describedby={themeFieldError?.field === "name" ? fieldErrorId : undefined} value={name} maxLength={80} onChange={event => updateName(event.target.value)} />
             {themeFieldError?.field === "name" && <span id={fieldErrorId} className="pb-action-error" role="alert">{themeFieldError.message}</span>}
           </Label>
-          <Label className="pb-field">Brand name<Input value={design.brandName} maxLength={80} onChange={event => update("brandName", event.target.value)} /></Label><Label className="pb-field">Logo URL<Input type="url" value={design.logoUrl} placeholder="https://yourbrand.com/logo.png" maxLength={2000} onChange={event => update("logoUrl", event.target.value)} /></Label>
+          <Label className="pb-field">Brand name<Input value={design.brandName} maxLength={80} onChange={event => update("brandName", event.target.value)} /></Label>
+          <LogoUploadField target="theme" value={design.logoUrl} uploading={busy === "theme-logo"} error={logoUploadError("theme")}
+            onUpload={file => void uploadLogo("theme", file)} />
+          <Label className="pb-field">Logo URL<Input inputMode="url" value={design.logoUrl} placeholder="https://yourbrand.com/logo.png" maxLength={2000} onChange={event => update("logoUrl", event.target.value)} /></Label>
           <div className="pb-field"><span>Brand color</span><div className="pb-colors">{colors.map(color => <button type="button" key={color} aria-label={`Use ${color}`} aria-pressed={design.accent === color} style={{ background: color }} onClick={() => update("accent", color)} />)}<input type="color" aria-label="Custom brand color" value={/^#[0-9a-f]{6}$/i.test(design.accent) ? design.accent : "#16776b"} onChange={event => update("accent", event.target.value)} /></div>
             <Input aria-label="Brand color hex code" aria-invalid={themeFieldError?.field === "accent" || undefined} aria-describedby={themeFieldError?.field === "accent" ? fieldErrorId : undefined} value={design.accent} maxLength={7} onChange={event => update("accent", event.target.value)} />
             {themeFieldError?.field === "accent" && <span id={fieldErrorId} className="pb-action-error" role="alert">{themeFieldError.message}</span>}
           </div>
+          <EditorSettingsGroup title="Website appearance">
+            <Label className="pb-field">Website color mode
+              <PortalEditorSelect label="Website color mode" value={appearance.colorScheme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} onChange={colorScheme => updateWebsiteAppearance({ colorScheme: colorScheme as WebsiteAppearance["colorScheme"] })} />
+            </Label>
+            <Label className="pb-field">Website font
+              <PortalEditorSelect label="Website font" value={appearance.font} options={[{ value: "sans", label: "Sans serif" }, { value: "serif", label: "Serif" }, { value: "mono", label: "Monospace" }]} onChange={font => updateWebsiteAppearance({ font: font as WebsiteAppearance["font"] })} />
+            </Label>
+            <Label className="pb-field">Website language
+              <PortalEditorSelect label="Website language" value={appearance.language} options={[{ value: "en", label: "English" }, { value: "zh-CN", label: "Chinese" }]} onChange={language => updateWebsiteAppearance({ language: language as AppLanguage })} />
+            </Label>
+            <EditorColor label="Website background" value={website.appearance?.background ?? ""} fallback={appearance.colorScheme === "dark" ? "#0a0a0a" : "#ffffff"} onChange={background => updateWebsiteAppearance({ background })} />
+            <EditorColor label="Website text color" value={website.appearance?.color ?? ""} fallback={appearance.colorScheme === "dark" ? "#ededed" : "#171717"} onChange={color => updateWebsiteAppearance({ color })} />
+          </EditorSettingsGroup>
           <Label className="pb-field">Visual style<PortalEditorSelect label="Visual style" value={design.theme} options={[{ value: "minimal", label: "Minimal" }, { value: "soft", label: "Soft" }, { value: "bold", label: "Bold" }]} onChange={next => update("theme", next as PortalDesign["theme"])} /></Label><Label className="pb-field">Announcement<Textarea value={design.announcement} maxLength={300} placeholder="" onChange={event => update("announcement", event.target.value)} /></Label><Label className="pb-field">Footer<Input value={design.footer} maxLength={200} onChange={event => update("footer", event.target.value)} /></Label><Label className="pb-field">Support email<Input type="email" value={design.supportEmail} maxLength={254} placeholder="support@yourbrand.com" onChange={event => update("supportEmail", event.target.value)} /></Label>
         </>}
         {panel === "features" && <>{([
@@ -637,12 +878,22 @@ export function PortalBuilder({ initial, canWrite, themeId = "current", themeNam
           ["sendMessages", "Send messages", "Turn off for read-only messages."],
           ["languageSwitcher", "Choose a language", ""],
         ] as const).map(([key, label, description]) => <div className="pb-feature" key={key}><div><Label htmlFor={`pb-feature-${key}`}>{label}</Label><p>{description}</p></div><Switch id={`pb-feature-${key}`} checked={design.features[key]} onCheckedChange={enabled => update("features", { ...design.features, [key]: enabled })} /></div>)}<Link href="/companies" className="pb-text-link">Go to companies<ArrowUp /></Link></>}
-      </fieldset></div><div className="pb-editor-footer"><span><span className="pb-preview-dot" />Live preview</span><Button size="sm" variant="ghost" disabled={!canWrite || Boolean(busy) || !dirty} onClick={() => { setDesign(saved.draft); setName(savedName); setHistory({ past: [], future: [] }); selectPage("website/home"); clearFeedback(); }}><Undo2 />Discard edits</Button></div></aside>}
-      <section className="pb-preview" aria-label="Portal preview"><div className={`pb-browser pb-device-${device}`}><div className="pb-portal-frame">{isWebsite ? <PortalWebsite design={design} preview page={page.slice("website/".length)}
+      </fieldset></div>
+        {panel !== "section" && <div className="pb-editor-footer">
+          <span><span className="pb-preview-dot" />Live preview</span>
+          <Button size="sm" variant="ghost" disabled={!canWrite || Boolean(busy) || !dirty} onClick={() => { setDesign(saved.draft); setName(savedName); setHistory({ past: [], future: [] }); selectPage("website/home"); clearFeedback(); }}><Undo2 />Discard edits</Button>
+        </div>}
+      </aside>}
+      <section className="pb-preview" aria-label="Portal preview"><div className={`pb-browser pb-device-${device}`}>
+        {catalogStatus === "error" && <p className="pb-action-error px-4 py-2" role="status">Unable to load website products. Try again.</p>}
+        <div className="pb-portal-frame">{hasWebsiteChrome || isBlog ? <PortalWebsite design={design} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} catalogSearch={catalogSearch} catalogSkuOnly={catalogSkuOnly} catalogLoading={catalogStatus === "loading"} onCatalogPageChange={number => void loadCatalogPage(number)}
+        onCatalogSearch={(query, skuOnly) => { selectPage(portalEditorCatalogPage); void searchCatalog(query, skuOnly); }}
         selectedSection={canvasSection} selectedSectionArea={canvasSectionArea} selectedElement={canvasElement}
-        onSectionSelect={interacting ? undefined : (id, area) => selectBlock(id, area, true)}
-        onElementSelect={interacting ? undefined : (id, path) => selectElement(id, path, true)}
-        onPageChange={next => selectPage(next === "account" ? "home" : `website/${next}`)} /> : <PortalExperience data={portalPreviewData(design)} preview page={selectedPage.id} onPageChange={selectPage} onWebsiteHome={() => selectPage("website/home")} />}</div></div>
+        onSectionSelect={interacting || isBlog || isCatalog ? undefined : (id, area) => selectBlock(id, area, true)}
+        onElementSelect={interacting || !isWebsite ? undefined : (id, path) => selectElement(id, path, true)}
+        onPageChange={next => selectPage(portalEditorWebsitePage(next, website), next === "account/sign-up" ? "sign-up" : "sign-in")} /> : isAccountEntry
+          ? <PortalAccountEntryPreview design={design} initialMode={accountMode} onWebsiteHome={() => selectPage("website/home")} />
+          : <PortalExperience data={portalPreviewData(design)} preview page={selectedPage.id} onPageChange={selectPage} onWebsiteHome={() => selectPage("website/home")} />}</div></div>
       </section>
     </div>
   </div>;

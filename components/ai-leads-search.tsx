@@ -6,9 +6,9 @@ import { useLanguage } from "@/components/language-provider";
 import { LeadCountryPicker } from "@/components/lead-country-picker";
 import { Button } from "@/components/ui/button";
 import { GeoGlobe } from "@/components/ui/geo-globe";
+import { GrainBackdrop } from "@/components/ui/grain-backdrop";
 import { Switch } from "@/components/ui/switch";
 import { LEAD_CATALOG_PRODUCT_MAX_LENGTH } from "@/lib/ai-lead-catalog";
-import surfaces from "./analytics-surface.module.css";
 import "./ai-leads-search.css";
 
 type SearchMode = "companies" | "contacts";
@@ -42,10 +42,7 @@ export function AiLeadsSearch({
   const isCompany = mode === "companies";
 
   return (
-    <section className={`lead-catalog-hero lead-search-hero ${surfaces.chartSurface}`} data-compact={searched} aria-labelledby={searched ? undefined : "lead-catalog-heading"}>
-      <div className="lead-search-art" aria-hidden="true" inert>
-        <GeoGlobe className="lead-search-live-globe" autoRotate />
-      </div>
+    <section className="lead-catalog-hero lead-search-hero" data-compact={searched} aria-labelledby={searched ? undefined : "lead-catalog-heading"}>
       <div className="lead-catalog-hero-content lead-search-content">
         <div className="lead-catalog-intro" aria-hidden={searched}>
           <div className="lead-catalog-intro-content">
@@ -101,6 +98,12 @@ export function AiLeadsSearch({
             {pending ? t("Searching…") : t("Search")}
           </Button>
         </form>
+      </div>
+      <div className="lead-search-art" inert={searched}>
+        <div className="workspace-grain-backdrop inset-0" aria-hidden="true">
+          {searched ? null : <GrainBackdrop tone="light" />}
+        </div>
+        <GeoGlobe className="lead-search-live-globe" routeStyle="streak" autoRotate zoomable={false} />
       </div>
     </section>
   );

@@ -19,7 +19,7 @@ export function createWorkspaceNavigation(accountId: string) {
     getServerSnapshot: () => "/",
     visit(href: string, storage: SessionStorage | null): "/" | null {
       const path = pathname(href);
-      if (isStandaloneRoute(path)) return null;
+      if (isStandaloneRoute(href)) return null;
       const previous = lastPage;
       let redirectHome = false;
       if (!initialized) {
@@ -27,7 +27,7 @@ export function createWorkspaceNavigation(accountId: string) {
         let saved: { started?: boolean; lastPage?: unknown } | null = null;
         try { saved = JSON.parse(storage?.getItem(key) || "null"); } catch { /* Storage may be unavailable. */ }
         const restored = safeInternalPath(saved?.lastPage);
-        if (!isStandaloneRoute(pathname(restored)) && !isSettings(pathname(restored))) lastPage = restored;
+        if (!isStandaloneRoute(restored) && !isSettings(pathname(restored))) lastPage = restored;
         redirectHome = saved?.started !== true && href !== "/";
       }
       // Never remember a stale restored tab as the page preceding Settings.

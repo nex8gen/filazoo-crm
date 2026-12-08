@@ -13,7 +13,8 @@ export function localSupabaseConfig(environment) {
   return { url, publicKey, secretKey, errors };
 }
 
-const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
+// The Supabase gateway can briefly return edge errors before the API recovers.
+const transientStatuses = new Set([408, 429, 500, 502, 503, 504, 520, 521, 522, 524]);
 const transientCodes = new Set(["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET"]);
 
 function connectionFailure(error) {

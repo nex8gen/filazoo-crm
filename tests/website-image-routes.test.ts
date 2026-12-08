@@ -61,7 +61,10 @@ function privateImageStore(storageError?: { body: object; status: number }) {
     "@/lib/data/public-website": { workspaceWebsitePath: async (id: string) => `/website/${id === "legacy" ? workspaceId : id}` },
     "@/lib/supabase/admin": { createSupabaseAdmin: () => admin },
   });
-  return { images, uploads };
+  const imageUpload = load<typeof import("../lib/data/website-image-upload")>("lib/data/website-image-upload.ts", {
+    "server-only": {}, "@/lib/data/website-images": images, "@/lib/website-image": websiteImage,
+  });
+  return { images, imageUpload, uploads };
 }
 
 test("website images are decoded and stored in a private per-workspace path", async () => {
@@ -80,7 +83,7 @@ function loadPost({ allowGeneration = true, paidGeneration = false, storageError
   paidGeneration?: boolean;
   storageError?: Parameters<typeof privateImageStore>[0];
 } = {}) {
-  const { images, uploads } = privateImageStore(storageError);
+  const { images, imageUpload, uploads } = privateImageStore(storageError);
   let libraryReads = 0;
   let generations = 0;
   const policy = aiPolicy.defaultAiPolicy();
@@ -90,6 +93,7 @@ function loadPost({ allowGeneration = true, paidGeneration = false, storageError
     "@/lib/portal-design": portalDesign, "@/lib/product-media": productMedia, "@/lib/website-image": websiteImage,
     "@/lib/workspace-context": workspaceContext, "@/lib/ai-policy": aiPolicy, "@/lib/ai/image-generation": imageGeneration,
     "@/lib/data/website-images": images, "@/lib/data/documents": { DocumentError: class extends Error {} },
+    "@/lib/data/website-image-upload": imageUpload,
     "@/lib/data/ai-settings": { requireAiFeature: async (feature: string) => { assert.equal(feature, "chat"); return policy; } },
     "@/lib/data/product-media": { readProductLibraryImage: async (url: string, userId: string) => {
       libraryReads++;
@@ -127,6 +131,58 @@ function loadPost({ allowGeneration = true, paidGeneration = false, storageError
   }));
   return { submit, uploads, libraryReads: () => libraryReads, generations: () => generations };
 }
+
+function loadWebsiteImageUpload(activeViewer: typeof viewer | null = viewer, hasWebsite = true) {
+  const { images, imageUpload, uploads } = privateImageStore();
+  class WorkspaceFeatureUnavailableError extends Error {}
+  const { POST } = load<typeof import("../app/api/customer-portal/website-image/route")>("app/api/customer-portal/website-image/route.ts", {
+    "@/lib/auth": { getWorkspaceViewer: async () => activeViewer },
+    "@/lib/billing/feature-access": { WorkspaceFeatureUnavailableError, requireWorkspaceFeature: async (id: string, feature: string) => {
+      assert.equal(id, activeViewer?.workspaceId);
+      assert.equal(feature, "website");
+      assert.equal(workspaceContext.currentWorkspaceContext()?.workspaceId, id);
+      if (!hasWebsite) throw new WorkspaceFeatureUnavailableError("The current plan does not include the website.");
+    } },
+    "@/lib/data/website-images": images, "@/lib/data/website-image-upload": imageUpload,
+    "@/lib/portal-design": portalDesign, "@/lib/workspace-context": workspaceContext,
+  });
+  const submit = (file: File, origin = "http://localhost:3000") => {
+    const form = new FormData();
+    form.set("file", file);
+    return POST(new Request("http://localhost:3000/api/customer-portal/website-image", {
+      method: "POST", headers: { Origin: origin }, body: form,
+    }));
+  };
+  return { submit, uploads };
+}
+
+test("Theme settings uploads an image independently of AI and validates image content and size", async () => {
+  const { submit, uploads } = loadWebsiteImageUpload({ ...viewer, workspaceId: "legacy" });
+  const logo = new File([png], "logo.png", { type: "image/png" });
+  const result = await submit(logo);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { imageUrl });
+  assert.equal(uploads[0].path, `${workspaceId}/website-images/${imageId}.webp`);
+  assert.equal((await submit(logo, "https://untrusted.example")).status, 403);
+  assert.equal((await submit(new File(["not a PNG"], "logo.png", { type: "image/png" }))).status, 400);
+  const tooLarge = new File([new Uint8Array(websiteImage.maxWebsiteImageUploadBytes + 1)], "large.png", { type: "image/png" });
+  assert.equal((await submit(tooLarge)).status, 413);
+  assert.equal(uploads.length, 1);
+});
+
+test("Theme settings image uploads require an active workspace administrator with the website feature", async () => {
+  const logo = new File([png], "logo.png", { type: "image/png" });
+  const cases = [
+    { ...loadWebsiteImageUpload(null), status: 401 },
+    { ...loadWebsiteImageUpload({ ...viewer, role: "operator" }), status: 403 },
+    { ...loadWebsiteImageUpload({ ...viewer, subscriptionActive: false }), status: 403 },
+    { ...loadWebsiteImageUpload(viewer, false), status: 403 },
+  ];
+  for (const { submit, uploads, status } of cases) {
+    assert.equal((await submit(logo)).status, status);
+    assert.equal(uploads.length, 0);
+  }
+});
 
 test("computer and company image choices use the same private storage and do not call generation", async () => {
   const { submit, uploads, libraryReads, generations } = loadPost();

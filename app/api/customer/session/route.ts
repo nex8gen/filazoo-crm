@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getInvoice } from "@/lib/data/invoices";
+import { findPublishedPortalDesign } from "@/lib/data/portal-design";
 import { checkPortalOrigin, issuePortalSession, portalAccount, portalCookie, portalError, portalHeaders, portalLimit, portalSession, PortalError } from "@/lib/data/customer-portal";
 import { customerPortalSecret } from "@/lib/customer-portal-links";
+import type { PortalEntryDesign } from "@/lib/customer-portal";
 import { hashPortalPassword, portalEmail, portalHash, validPortalKey, verifyPortalPassword } from "@/lib/customer-portal-crypto";
 import { passwordSchema } from "@/lib/password";
 import { cookies } from "next/headers";
@@ -25,8 +27,16 @@ async function openSession(request: Request) {
     if (created.error) throw created.error;
     const account = await portalAccount(email);
     if (!account) throw new PortalError("Unable to open customer account.", 503);
+    const design = await findPublishedPortalDesign().catch(() => null);
+    const entryDesign: PortalEntryDesign | undefined = design ? {
+      accent: design.accent,
+      brandName: design.brandName,
+      logoUrl: design.logoUrl,
+      theme: design.theme,
+      website: design.website?.appearance ? { appearance: design.website.appearance } : undefined,
+    } : undefined;
     await issuePortalSession(invoice.id, email, account.credential_version, "qr");
-    return Response.json({ email, requiresLogin: Boolean(account.password_hash) }, { headers: portalHeaders });
+    return Response.json({ email, requiresLogin: Boolean(account.password_hash), entryDesign }, { headers: portalHeaders });
   } catch (error) { return portalError(error instanceof z.ZodError ? new PortalError("Invalid customer link.") : error); }
 }
 export async function PATCH(request: Request) {

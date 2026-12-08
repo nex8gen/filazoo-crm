@@ -12,6 +12,7 @@ import * as responsePresentation from "../lib/ai/response-presentation.ts";
 import * as sessionRecovery from "../lib/ai/session-recovery-fetch.ts";
 import * as sessionResponse from "../lib/workspace-session-response.ts";
 import * as failures from "../lib/ai/failure.ts";
+import type { AgentProposal } from "../lib/ai/agent-actions.ts";
 import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import { MAX_CHAT_ATTACHMENTS, type ChatFile } from "../lib/ai/image-input.ts";
 import { MAX_IMAGE_PROMPT_LENGTH } from "../lib/ai/image-generation.ts";
@@ -26,17 +27,23 @@ function findMatching(value: unknown, match: (element: Element) => boolean): Ele
   return match(element) ? element : findMatching(element.props?.children, match);
 }
 const find = (value: unknown, type: unknown) => findMatching(value, element => element.type === type);
+const partnerDock = (tree: Element) => findMatching(tree, element => element.props?.className === "workspace-ai-partner-dock");
+const activityDock = (tree: Element) => findMatching(partnerDock(tree), element => element.props?.["data-partner-activity"] === true);
 
-for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect", "parallel", "clarification", "image", "dashboard-expand", "dashboard-send", "dashboard-image"] as const) {
+for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect", "parallel", "clarification", "agent-action", "image", "dashboard-expand", "dashboard-send", "dashboard-image"] as const) {
   const parallel = outcome === "parallel";
   const clarification = outcome === "clarification";
+  const agentAction = outcome === "agent-action";
   const image = outcome === "image";
   const dashboard = outcome.startsWith("dashboard-");
-  if ((parallel || clarification || image || dashboard) && (surface !== "home" || mode !== "chat")) continue;
+  if ((parallel || image || dashboard) && (surface !== "home" || mode !== "chat")) continue;
+  if (clarification && surface !== "home") continue;
+  if (agentAction && (surface !== "home" || mode !== "agent")) continue;
   const fail = outcome === "failure";
   const titles = {
     parallel: "two saved chats finish independently across history switches and a closed NewAI view",
-    clarification: "Chat shows clarification choices above the composer and continues after a choice",
+    clarification: `${mode === "chat" ? "Chat" : "Agent"} shows clarification choices above the composer and completes a new reply after a choice`,
+    "agent-action": "the full-page Agent dock moves from review to execution to confirmed completion",
     image: "Home keeps shortcuts in Agent and sends image descriptions from Chat",
     "dashboard-expand": "Home and full-page composers share Chat and Agent controls and keep the Agent draft when expanding",
     "dashboard-send": "Home sends an attachment-only draft once through the full-page Chat composer",
@@ -72,10 +79,19 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     function AttachmentPanel() {}
     function ProjectPicker() {}
     function ApprovalMenu() {}
+    function ActionCard() {}
     function SearchOption() {}
     function Partner() {}
     const ui = new Proxy({}, { get: () => () => null });
     const requests: Record<string, unknown>[] = [];
+    const actionRequests: Record<string, unknown>[] = [];
+    const actionCompletion = Promise.withResolvers<Response>();
+    const proposal: AgentProposal = {
+      id: "company-note",
+      approvalMode: "ask",
+      expiresAt: "2099-01-01T00:00:00Z",
+      action: { type: "add_company_note", companyId: "customer", companyName: "Customer", note: "Follow up next week." },
+    };
     const nextClarification = Promise.withResolvers<void>();
     const periodQuestion = "Which sales period?";
     const periodOptions = ["Last 30 days", "This quarter"];
@@ -114,7 +130,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     };
     const dependencies: Record<string, unknown> = {
       "@/lib/home-prompts": { homePrompts },
-      react, "next/navigation": { usePathname: () => pathname, useRouter: () => ({}) }, "motion/react": { motion: ui },
+      react, "next/navigation": { usePathname: () => pathname, useRouter: () => ({ refresh() {} }) }, "motion/react": { motion: ui },
       "react-dom": { createPortal: (children: unknown, target: unknown) => { portalTarget = target; return children; } },
       "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
       "@/components/use-ai-conversation": { useAiConversation: (input: history.ConversationInput, onRestore: typeof restore, _enabled: boolean, all: boolean, resume: boolean, page: boolean) => {
@@ -140,6 +156,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       },
       "@/components/ui/ai-project-picker": { AiProjectPicker: ProjectPicker },
       "@/components/agent-approval-menu": { AgentApprovalMenu: ApprovalMenu },
+      "@/components/agent-action-card": { AgentActionCard: ActionCard },
       "@/components/ai-partner": { AiPartner: Partner },
       "@/components/ui/customer-research": { WebSearchOption: SearchOption },
       "@/lib/ai/chat-history": history, "@/lib/ai/research-request": researchRequest, "@/lib/ai/research-progress": researchProgress,
@@ -150,17 +167,29 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       "@/lib/ai/page-context": { readAssistantPageContext: () => ({}), assistantRecordScope: () => "" },
       "@/lib/ai/image-input": { MAX_CHAT_ATTACHMENTS, chatImageLimitError: () => null },
       "@/lib/ai/image-generation": { MAX_IMAGE_PROMPT_LENGTH },
-      "@/lib/ai/agent-progress": { requestedWorkProgress: () => undefined, pageWorkArea: () => "home" },
+      "@/lib/ai/agent-progress": {
+        requestedWorkProgress: () => undefined, pageWorkArea: () => "home",
+        actionWorkProgress: () => ({ area: "company", label: "Adding customer note…", detail: "Customer" }),
+      },
     };
     const code = ts.transpileModule(readFileSync(new URL("../components/workspace-ai-assistant.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
     const exports: Record<string, (props: unknown) => Element> = {};
     vm.runInNewContext(code, {
       exports, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : ((name: string) => name === "react/jsx-runtime" ? require(name) : dependencies[name] ?? ui)(name),
-      AbortController, performance, crypto, requestAnimationFrame: (callback: () => void) => callback(),
+      AbortController, performance, crypto, CustomEvent, setTimeout() {}, clearTimeout() {},
+      requestAnimationFrame: (callback: () => void) => callback(),
       document: { querySelector: () => ({ innerText: "Home sales overview" }) },
+      window: { dispatchEvent() {} },
       MutationObserver: class { observe() {} disconnect() {} },
       fetch: async (url: string, init: RequestInit) => {
-        assert.equal(url, "/api/ai/assistant", "opening Home must never execute an agent action");
+        if (agentAction && url === "/api/ai/assistant/action") {
+          actionRequests.push(JSON.parse(init.body as string));
+          return actionCompletion.promise;
+        }
+        if (agentAction && url === `/api/ai/assistant/action?id=${proposal.id}`) {
+          return Response.json({ status: "running", progress: { area: "company", label: "Saving customer note…", detail: "Customer" } });
+        }
+        assert.equal(url, "/api/ai/assistant");
         if (outcome === "reconnect" && sessionInterruptions === 0) { sessionInterruptions++; return sessionResponse.workspaceSessionUnavailableResponse(); }
         const payload = JSON.parse(init.body as string);
         requests.push(payload);
@@ -182,6 +211,10 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
         if (fail) return Response.json({ error: "Temporarily unavailable" }, { status: 503 });
         return researchProgress.withResearchProgress(new Request("https://crm.test", { headers: { Accept: researchProgress.researchStreamType } }), async (_report, track, activity) => {
           await track("Loading workspace context", async () => {});
+          if (agentAction && requests.length === 1) {
+            await track("Preparing the action plan", async () => {});
+            return Response.json({ output: "The note is ready for review.", activity, actions: [proposal] });
+          }
           await track("Preparing your answer", async () => {});
           if (clarification && requests.length === 1) return Response.json({ output: periodQuestion, clarification: { question: periodQuestion, options: periodOptions }, activity });
           if (clarification && requests.length === 2) {
@@ -360,16 +393,14 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       assert.equal((activeControl?.props?.children as unknown[] | undefined)?.at(-1), mode === "chat" ? "Chat" : "Agent");
       const welcome = findMatching(page, element => element.props?.["data-ai-empty"] === true);
       assert.ok(welcome, "a new conversation groups the welcome heading and composer");
-      assert.ok(find(welcome, "h1"));
-      assert.equal(Boolean(find(welcome, Partner)?.props?.welcome), mode === "chat", "only Chat's welcome opts into the greeting");
-      assert.equal(find(welcome, Composer)?.props?.compact, true);
-      const chatWelcome = findMatching(welcome, element => element.props?.className === "workspace-ai-chat-welcome");
-      if (mode === "chat") {
-        assert.equal(find(chatWelcome, Partner)?.props?.animate, true);
-        assert.equal(find(chatWelcome, Composer), find(welcome, Composer));
-      } else {
-        assert.equal(chatWelcome, undefined);
-      }
+      const dock = partnerDock(welcome);
+      assert.equal(find(dock, "h1")?.props?.children, mode === "chat" ? "What are you working on?" : "What should the agent handle?");
+      const portrait = find(dock, Partner);
+      assert.equal(portrait?.props?.role, mode);
+      assert.equal(portrait?.props?.welcome, true);
+      assert.equal(portrait?.props?.animate, true);
+      assert.equal(find(dock, Composer), find(welcome, Composer));
+      assert.equal(find(dock, Composer)?.props?.compact, true);
       assert.ok(findMatching(welcome, element => element.props?.["aria-label"] === "Suggested prompts"));
       assert.equal(findMatching(welcome, element => element.props?.role === "log"), undefined);
       assert.equal(findMatching(page, element => element.props?.["aria-label"] === "Conversation files"), undefined);
@@ -446,9 +477,48 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       return;
     }
     const result = render();
+    if (agentAction) {
+      const dockPortrait = (tree: Element) => find(activityDock(tree), Partner)?.props;
+      const reply = find(result, StreamingText)!;
+      assert.equal(reply.props?.text, "The note is ready for review.");
+      (reply.props?.onComplete as () => void)();
+      const reviewing = render();
+      assert.equal(dockPortrait(reviewing)?.role, "agent");
+      assert.equal(dockPortrait(reviewing)?.animate, true);
+      assert.equal(dockPortrait(reviewing)?.state, "reviewing");
+      assert.equal(actionRequests.length, 0, "the proposed action waits for approval");
+      const followUp = "Summarize sales first";
+      (find(reviewing, Composer)?.props?.onChange as (prompt: string) => void)(followUp);
+      (find(render(), Composer)?.props?.onSend as (prompt: string) => void)(followUp);
+      await new Promise(resolve => setImmediate(resolve));
+      const newerReply = findMatching(render(), element => element.type === StreamingText && element.props?.text === "Here is your sales summary.");
+      assert.ok(newerReply);
+      (newerReply.props?.onComplete as () => void)();
+      const newerTurn = render();
+      assert.equal(dockPortrait(newerTurn)?.state, "complete");
+      assert.ok(findMatching(activityDock(newerTurn), element => element.props?.children === "Reply ready"));
+
+      const card = find(newerTurn, ActionCard)!;
+      (card.props?.onApprove as () => void)();
+      const working = render();
+      assert.deepEqual(actionRequests, [{ id: proposal.id, decision: "approve", approval: "manual" }]);
+      assert.equal(dockPortrait(working)?.state, "working");
+      await new Promise(resolve => setImmediate(resolve));
+      const progress = find(activityDock(render()), ThinkingState)?.props?.activity as { label?: string } | undefined;
+      assert.equal(progress?.label, "Saving customer note…");
+      actionCompletion.resolve(Response.json({ status: "completed", success: "Customer note added." }));
+      await new Promise(resolve => setImmediate(resolve));
+      const completedTurn = render();
+      const completed = dockPortrait(completedTurn);
+      assert.equal(completed?.state, "complete");
+      assert.equal(completed?.animate, true);
+      assert.ok(findMatching(activityDock(completedTurn), element => element.props?.children === "Work complete"));
+      return;
+    }
     if (clarification) {
-      const dock = findMatching(result, element => element.props?.["data-chat-activity"] === true);
+      const dock = activityDock(result);
       const partner = findMatching(dock, element => element.type === Partner && element.props?.state === "clarifying");
+      assert.equal(partner?.props?.role, mode);
       assert.equal(partner?.props?.animate, true);
       assert.equal(typeof partner?.props?.animationKey, "string");
       assert.equal(find(result, StreamingText), undefined, "the structured clarification is not a streamed answer");
@@ -493,8 +563,12 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       assert.equal(requests.length, 3);
       assert.equal(requests[2].answeringClarification, true);
       assert.deepEqual(requests[2].messages, [{ role: "user", content: scopeOptions[1], images: [], files: [] }]);
-      assert.equal(find(answered, StreamingText)?.props?.text, "Here is your sales summary.");
+      const reply = find(answered, StreamingText);
+      assert.equal(reply?.props?.text, "Here is your sales summary.");
       assert.equal(findMatching(composerArea(answered), isQuestion(scopeQuestion)), undefined);
+      assert.equal(find(activityDock(answered), Partner)?.props?.state, "responding");
+      (reply?.props?.onComplete as () => void)();
+      assert.equal(find(activityDock(render()), Partner)?.props?.state, "complete");
       return;
     }
     if (fail) {

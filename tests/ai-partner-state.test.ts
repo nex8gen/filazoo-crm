@@ -43,7 +43,24 @@ test("chat gives priority to the current action over a clarification or finished
   assert.equal(aiPartnerActivity({ ...chat, needsClarification: true, failed: true }).state, "error");
   assert.equal(aiPartnerActivity({ ...chat, replyComplete: true, writing: true }).state, "responding");
   assert.equal(aiPartnerActivity({ ...chat, replyComplete: true, readyForDisplay: false }).state, "ready");
-  assert.equal(aiPartnerActivity({ ...agent, needsClarification: true, replyComplete: true }).state, "ready");
+});
+
+test("the agent asks for details and completes text replies while giving priority to action results", () => {
+  assert.deepEqual(aiPartnerActivity({ ...agent, needsClarification: true, replyComplete: true }), {
+    state: "clarifying", label: "Waiting for more detail",
+  });
+  assert.equal(aiPartnerActivity({ ...agent, needsClarification: true, hasDraft: true }).state, "listening");
+  const reply = { ...agent, replyComplete: true };
+  assert.deepEqual(aiPartnerActivity(reply), { state: "complete", label: "Reply ready" });
+  assert.equal(aiPartnerActivity({ ...reply, writing: true }).state, "responding");
+  assert.equal(aiPartnerActivity({ ...reply, readyForDisplay: false }).state, "ready");
+  assert.equal(aiPartnerActivity({ ...reply, actions: [{ proposal }] }).state, "reviewing");
+  assert.equal(aiPartnerActivity({ ...reply, actions: [{ proposal, result: { status: "running" } }] }).state, "working");
+  assert.equal(aiPartnerActivity({ ...reply, actions: [{ proposal, result: { status: "failed" } }] }).state, "error");
+  assert.equal(aiPartnerActivity({ ...reply, actions: [{ proposal, result: { status: "declined" } }] }).state, "ready");
+  assert.deepEqual(aiPartnerActivity({ ...reply, actions: [{ proposal, result: { status: "completed" } }] }), {
+    state: "complete", label: "Work complete",
+  });
 });
 
 test("real lookup steps win over background planning, and completed steps do not keep the character searching", () => {

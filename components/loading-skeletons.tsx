@@ -12,7 +12,7 @@ export function PageLoadingSkeleton({ fullScreen = false }: { fullScreen?: boole
 }
 
 function WebsitePlaceholder() {
-  return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+  return <div className="portal-website-theme flex h-full min-h-0 flex-col overflow-hidden bg-background">
     <div className="flex h-20 shrink-0 items-center justify-between gap-6 border-b px-6"><Skeleton className="h-8 w-28" /><div className="hidden gap-6 sm:flex"><Skeleton className="h-4 w-12" /><Skeleton className="h-4 w-16" /><Skeleton className="h-4 w-14" /></div><Skeleton className="h-8 w-28" /></div>
     <div className="flex min-h-0 flex-1 flex-col justify-center gap-5 bg-muted/20 px-6 py-12 sm:px-12"><Skeleton className="h-3 w-32" /><Skeleton className="h-10 w-4/5 max-w-lg" /><Skeleton className="h-10 w-3/5 max-w-sm" /><Skeleton className="mt-2 h-4 w-full max-w-md" /><Skeleton className="h-4 w-4/5 max-w-sm" /><Skeleton className="mt-3 h-10 w-32" /></div>
     <div className="grid shrink-0 gap-4 border-t p-6 sm:grid-cols-2"><Skeleton className="h-20 w-full" /><Skeleton className="hidden h-20 w-full sm:block" /></div>
@@ -20,7 +20,7 @@ function WebsitePlaceholder() {
 }
 
 export function WebsiteLoadingSkeleton() {
-  return <LoadingRegion label="Loading website" className="h-dvh overflow-hidden bg-background"><WebsitePlaceholder /></LoadingRegion>;
+  return <LoadingRegion label="Loading website" className="h-dvh overflow-hidden"><WebsitePlaceholder /></LoadingRegion>;
 }
 
 export function PortalEditorSkeleton() {

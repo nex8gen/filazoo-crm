@@ -9,6 +9,7 @@ import * as themeTools from "../lib/portal-themes.ts";
 import { portalWebsiteDesign } from "../lib/portal-website-design.ts";
 import { createWebsiteBlock, websiteSectionBlocks } from "../lib/portal-website-blocks.ts";
 import { websiteImagePath } from "../lib/website-image.ts";
+import * as sharedContent from "../lib/website-shared-content.ts";
 
 test("every library template is valid and older saved portals retain their draft and live theme", () => {
   assert.equal(themeTools.portalTemplates.length, 6);
@@ -104,9 +105,11 @@ test("the first AI draft replaces only the virtual starter theme and needs an av
   const initial = await empty.getPortalDesign("Another business");
   const ai = themeTools.websiteAiTheme(initial, "Another business")!;
   const generated = { ...ai.design, website: portalWebsiteDesign(ai.design) };
+  generated.website.pages.push({ id: "services", title: "Services", enabled: true, bodyHtml: "<p>Printing services</p>", sections: [] });
   const live = await empty.savePortalDesign(generated, initial.revision, true, "admin", ai.id);
   assert.deepEqual(live.themes?.map(theme => theme.id), [ai.id]);
   assert.equal(live.liveThemeId, ai.id);
+  assert.equal(live.published?.website?.pages.find(page => page.id === "services")?.bodyHtml, "<p>Printing services</p>");
 
   const full = dataModule().api;
   let revision = 0;
@@ -151,13 +154,105 @@ function dataModule(requireProductionWebsiteSupport: (design: designTools.Portal
     };
     return chain;
   } };
-  const deps: Record<string, unknown> = { "server-only": {}, "../supabase/admin": { createSupabaseAdmin: () => db }, "../portal-design": designTools, "../portal-themes": themeTools, "../website-publication": { requireProductionWebsiteSupport } };
+  const deps: Record<string, unknown> = { "server-only": {}, "../supabase/admin": { createSupabaseAdmin: () => db },
+    "../supabase/control": { createSupabaseControl: () => { throw new Error("Unexpected external redirect lookup"); } },
+    "../portal-domains": {}, "../portal-design": designTools, "../portal-themes": themeTools, "../website-publication": { requireProductionWebsiteSupport },
+    "../portal-website-design": { portalWebsiteDesign }, "../website-shared-content": sharedContent };
   const require = createRequire(import.meta.url);
   const exports = {} as typeof import("../lib/data/portal-design.ts");
   const code = ts.transpileModule(readFileSync("lib/data/portal-design.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(code, { exports, crypto, console, require: (name: string) => deps[name] ?? require(name) });
   return { api: exports, row: () => row };
 }
+
+test("website content saves across themes without publishing layout or other content drafts", async () => {
+  const { api } = dataModule();
+  const forma = await api.addPortalTheme(0, "admin", { templateId: "forma" });
+  const formaDesign = forma.saved.themes!.find(theme => theme.id === forma.themeId)!.design;
+  const live = await api.savePortalDesign(formaDesign, forma.saved.revision, true, "admin", forma.themeId);
+  const bloom = await api.addPortalTheme(live.revision, "admin", { templateId: "bloom" });
+  const appearanceDraft = await api.savePortalDesign({ ...formaDesign, accent: "#002244" }, bloom.saved.revision, false, "admin", forma.themeId);
+  const draftWebsite = portalWebsiteDesign(appearanceDraft.draft);
+  const blogPosts = [{ id: "announcement", slug: "announcement", title: "Announcement", excerpt: "", body: "Our update.", enabled: true }];
+  const blogSaved = await api.saveWorkspaceWebsiteContent({ ...draftWebsite, blogPosts }, appearanceDraft.revision, false, "admin", "blog-posts");
+  assert.equal(blogSaved.published?.website?.blogPosts, undefined);
+  for (const theme of blogSaved.themes!) assert.deepEqual(theme.design.website?.blogPosts, blogPosts);
+
+  const menus = [{ id: "main", handle: "main", name: "Main menu", items: [{ id: "news", label: "News", link: "blog/announcement", enabled: true }] }];
+  const draftWithBlog = portalWebsiteDesign(blogSaved.draft);
+  const menuPublished = await api.saveWorkspaceWebsiteContent({ ...draftWithBlog, menus, header: { ...draftWithBlog.header, menuId: "main" } },
+    blogSaved.revision, true, "admin", "menu");
+  assert.equal(menuPublished.liveThemeId, forma.themeId);
+  assert.equal(menuPublished.published?.accent, formaDesign.accent);
+  assert.equal(menuPublished.published?.website?.blogPosts, undefined);
+  assert.deepEqual(menuPublished.published?.website?.menus, menus);
+  for (const theme of menuPublished.themes!) {
+    assert.deepEqual(theme.design.website?.menus, menus);
+    assert.deepEqual(theme.design.website?.blogPosts, blogPosts);
+  }
+
+  const newTheme = await api.addPortalTheme(menuPublished.revision, "admin", { templateId: "ocean" });
+  const ocean = newTheme.saved.themes!.find(theme => theme.id === newTheme.themeId)!;
+  assert.deepEqual(ocean.design.website?.menus, menus);
+  assert.deepEqual(ocean.design.website?.blogPosts, blogPosts);
+  assert.notDeepEqual(ocean.design.website?.pages.find(page => page.id === "home")?.sections, menuPublished.published?.website?.pages.find(page => page.id === "home")?.sections);
+  await assert.rejects(api.saveWorkspaceWebsiteContent(draftWithBlog, blogSaved.revision, true, "admin", "blog-posts"), /updated/);
+
+  const publishedBlog = await api.saveWorkspaceWebsiteContent(portalWebsiteDesign(newTheme.saved.draft), newTheme.saved.revision, true, "admin", "blog-posts");
+  const updatedBlog = await api.saveWorkspaceWebsiteContent({ ...portalWebsiteDesign(publishedBlog.draft), blogPosts: [{ ...blogPosts[0], slug: "our-news" }] },
+    publishedBlog.revision, true, "admin", "blog-posts");
+  assert.equal(updatedBlog.published?.website?.menus?.[0].items[0].link, "blog/our-news");
+  for (const theme of updatedBlog.themes!) assert.equal(theme.design.website?.menus?.[0].items[0].link, "blog/our-news");
+  const updatedOcean = updatedBlog.themes!.find(theme => theme.id === ocean.id)!;
+  const switched = await api.savePortalDesign(updatedOcean.design, updatedBlog.revision, true, "admin", updatedOcean.id);
+  assert.equal(switched.liveThemeId, updatedOcean.id);
+  assert.equal(switched.published?.website?.blogPosts?.[0].slug, "our-news");
+  assert.equal(switched.published?.website?.menus?.[0].items[0].link, "blog/our-news");
+});
+
+test("a page handle change preserves theme layouts and updates links in drafts and the published website", async () => {
+  const { api } = dataModule();
+  const added = await api.addPortalTheme(0, "admin", { templateId: "forma" });
+  const active = added.saved.themes!.find(theme => theme.id === added.themeId)!;
+  const initial = structuredClone(active.design);
+  initial.website!.pages.find(page => page.id === "home")!.sections[0].buttonPage = "pages/about";
+  initial.website!.pages.find(page => page.id === "about")!.sections[0].title = "Published layout";
+  const live = await api.savePortalDesign(initial, added.saved.revision, true, "admin", active.id);
+  initial.website!.pages.find(page => page.id === "about")!.sections[0].title = "Unpublished layout";
+  const withLayoutDraft = await api.savePortalDesign(initial, live.revision, false, "admin", active.id);
+  const draftWebsite = structuredClone(portalWebsiteDesign(withLayoutDraft.draft));
+  const about = draftWebsite.pages.find(page => page.id === "about")!;
+  about.id = "our-company";
+  about.title = "Our company";
+  const renamed = await api.saveWorkspaceWebsiteContent(draftWebsite, withLayoutDraft.revision, false, "admin", "pages", undefined, { from: "about", to: "our-company" });
+  for (const theme of renamed.themes!) {
+    assert.equal(theme.design.website?.pages.find(page => page.id === "our-company")?.title, "Our company");
+    assert.ok(!theme.design.website?.pages.some(page => page.id === "about"));
+  }
+  assert.equal(renamed.draft.website?.pages.find(page => page.id === "our-company")?.sections[0].title, "Unpublished layout");
+  assert.equal(renamed.draft.website?.pages.find(page => page.id === "home")?.sections[0].buttonPage, "pages/our-company");
+  assert.equal(renamed.published?.website?.pages.find(page => page.id === "about")?.sections[0].title, "Published layout");
+
+  const published = await api.saveWorkspaceWebsiteContent(portalWebsiteDesign(renamed.draft), renamed.revision, true, "admin", "pages");
+  assert.equal(published.published?.website?.pages.find(page => page.id === "our-company")?.sections[0].title, "Published layout");
+  assert.equal(published.published?.website?.pages.find(page => page.id === "home")?.sections[0].buttonPage, "pages/our-company");
+});
+
+test("publishing successive page renames only moves each existing link once", () => {
+  const published = portalWebsiteDesign(designTools.defaultPortalDesign());
+  const home = published.pages[0];
+  home.sections[0].buttonPage = "pages/about";
+  home.sections[1].buttonPage = "pages/contact";
+  const draft = {
+    ...published,
+    pages: published.pages.map(page => page.id === "about" ? { ...page, id: "contact", contentId: "about" }
+      : page.id === "contact" ? { ...page, id: "reach-us", contentId: "contact" } : page),
+  };
+
+  const updated = sharedContent.mergeWebsiteContent(published, draft, ["pages"]);
+  assert.equal(updated.pages[0].sections[0].buttonPage, "pages/contact");
+  assert.equal(updated.pages[0].sections[1].buttonPage, "pages/reach-us");
+});
 
 test("an unpublished image saves as a draft while an incompatible live deployment blocks publishing", async () => {
   let productionReady = false;
@@ -216,21 +311,25 @@ test("duplicating a theme creates an independent draft and missing theme IDs can
   await assert.rejects(api.savePortalDesign(source.design, edited.revision, false, "admin", "missing"), /no longer/);
 });
 
-test("website page edits persist with the selected theme and only reach the published site after publishing", async () => {
+test("website pages, menu links and posts persist in the same draft and published snapshots", async () => {
   const { api } = dataModule();
   const added = await api.addPortalTheme(0, "admin", { templateId: "studio" });
   const theme = added.saved.themes!.find(item => item.id === added.themeId)!;
   const website = portalWebsiteDesign(theme.design);
   website.pages[0].sections[0].title = "Our business homepage";
+  website.navigation = [{ id: "news", label: "Our news", link: "blog/our-news", enabled: true }];
+  website.blogPosts = [{ id: "our-news", slug: "our-news", title: "Our news", excerpt: "Business updates", body: "Latest news", enabled: true }];
   const draft = await api.savePortalDesign({ ...theme.design, website }, added.saved.revision, false, "admin", theme.id);
-  assert.equal(draft.themes!.find(item => item.id === theme.id)?.design.website?.pages[0].sections[0].title, "Our business homepage");
+  assert.deepEqual(draft.themes!.find(item => item.id === theme.id)?.design.website, website);
   assert.equal((await api.getPublishedPortalDesign()).website, undefined);
   const live = await api.savePortalDesign({ ...theme.design, website }, draft.revision, true, "admin", theme.id);
-  assert.equal((await api.getPublishedPortalDesign()).website?.pages[0].sections[0].title, "Our business homepage");
+  assert.deepEqual((await api.getPublishedPortalDesign()).website, website);
   const nextWebsite = structuredClone(website);
   nextWebsite.pages[0].sections[0].title = "Unpublished homepage";
+  nextWebsite.navigation![0].label = "Draft menu label";
+  nextWebsite.blogPosts![0].body = "Draft news";
   await api.savePortalDesign({ ...theme.design, website: nextWebsite }, live.revision, false, "admin", theme.id);
-  assert.equal((await api.getPublishedPortalDesign()).website?.pages[0].sections[0].title, "Our business homepage");
+  assert.deepEqual((await api.getPublishedPortalDesign()).website, website);
 });
 
 test("nested element settings survive saving and publication while later drafts stay private", async () => {

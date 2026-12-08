@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { isCompanyProfilePath } from "../lib/company-tabs.ts";
+import { isStandaloneRoute } from "../lib/standalone-routes.ts";
 
 type Element = { props?: Record<string, unknown> & { children?: Element | Element[] } };
 
@@ -26,6 +27,7 @@ test("the Home page frame uses the workspace background without a gradient", () 
 
 test("Home backdrop follows the active route even when cached Home children remain mounted", () => {
   let pathname = "/";
+  let search = "";
   let companySegment: string | null = null;
   let segments: string[] = [];
   const noop = () => null;
@@ -39,12 +41,13 @@ test("Home backdrop follows the active route even when cached Home children rema
     react, "react/jsx-runtime": { jsx, jsxs: jsx }, "next/dynamic": { default: noop },
     "next/navigation": {
       usePathname: () => pathname, useRouter: () => ({}),
+      useSearchParams: () => new URLSearchParams(search),
       useSelectedLayoutSegment: () => companySegment,
       useSelectedLayoutSegments: () => segments,
     },
     "@/lib/navigation": { navigation: [] },
     "@/lib/company-tabs": { isCompanyProfilePath },
-    "@/lib/standalone-routes": { isStandaloneRoute: () => false },
+    "@/lib/standalone-routes": { isStandaloneRoute },
     "@/components/workspace-sidebar": { useWorkspaceSidebar: () => ({ expanded: false, isDesktop: true }) },
   };
   const exports = {} as { AppShell: (props: { children: Element }) => Element };
@@ -88,5 +91,13 @@ test("Home backdrop follows the active route even when cached Home children rema
   for (const path of ["/customer-portal", "/customer-portal/domains", "/companies"]) {
     pathname = path;
     assert.ok(frame(exports.AppShell({ children: cachedHome })), "leaving the editor restores the CRM frame");
+  }
+
+  pathname = "/customer-portal/pages";
+  search = "theme=current&page=about&mode=preview";
+  assert.equal(exports.AppShell({ children: cachedHome }), cachedHome, "a standalone site preview renders without CRM controls");
+  for (const query of ["", "theme=current&page=about", "mode=create", "mode=preview", "page=about&page=other&mode=preview"]) {
+    search = query;
+    assert.ok(frame(exports.AppShell({ children: cachedHome })), `the Pages route keeps the CRM frame with query ${query}`);
   }
 });

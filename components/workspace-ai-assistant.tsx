@@ -252,14 +252,14 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const [requestViews, setRequestViews] = useState<Record<string, AssistantRequestView>>({});
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [runningAction, setRunningAction] = useState<{ id: string; chatKey: string } | null>(null);
+  const [actionAttempt, setActionAttempt] = useState<{ id: string; chatKey: string; messageId?: string; running: boolean } | null>(null);
   const [actionResults, setActionResults] = useState<Record<string, AgentActionResult>>({});
   const [activeWork, setActiveWork] = useState<AgentWorkProgress | null>(null);
   const [workPage, setWorkPage] = useState(pageLabel);
   const actionLock = useRef<PromiseWithResolvers<void> | null>(null);
   const proposalContexts = useRef(new Map<string, ReturnType<typeof readAssistantPageContext>>());
   const [animation, setAnimation] = useState<{ id: string; run: number } | null>(null);
-  const [freshChatReply, setFreshChatReply] = useState<{ chatKey: string; id: string } | null>(null);
+  const [freshReply, setFreshReply] = useState<{ chatKey: string; id: string } | null>(null);
   const liveTurns = useRef(new Map<string, AssistantTurn>());
   const autoApprovals = useRef(Promise.resolve());
   const log = useRef<HTMLDivElement>(null);
@@ -306,7 +306,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     }
     setActionResults((current) => ({ ...current, ...detail.actionResults }));
     if (selected && !prepend) {
-      setFreshChatReply(null);
+      setActionAttempt(current => current?.running ? current : null);
+      setFreshReply(null);
       setEngagedDraft(null);
       setAnimation(null); setError(null);
       if (!preserveDraft) {
@@ -342,8 +343,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   }, [activeMode, homeComposerTarget, onHomeModeChange]);
   const agentMode = activeMode === "agent";
   const showAdvancedControls = !fullPage || agentMode;
-  const applying = runningAction?.chatKey === chatKey ? runningAction.id : null;
-  const runningActionId = runningAction?.id;
+  const runningActionId = actionAttempt?.running ? actionAttempt.id : null;
+  const applying = actionAttempt?.chatKey === chatKey ? runningActionId : null;
   const restoredElsewhere = Boolean(history.conversation && conversationScope(history.conversation) !== history.scope);
   const busy = pending || Boolean(animation) || Boolean(applying);
   const loadingHistory = history.loading || historyContext.pathname !== pathname;
@@ -366,24 +367,31 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const submittedQuestion = messages.at(-2);
   // Keep the draft mounted during the request so Stop or a failed send restores it.
   const dockQuestion = activeClarificationId ? latestMessage : showRequestStatus && requestView?.pending && requestView.clarificationId === submittedQuestion?.id ? submittedQuestion : undefined;
-  const isFreshChatReply = Boolean(open && showRequestStatus && freshChatReply?.chatKey === chatKey && freshChatReply.id === latestMessage?.id);
-  if (freshChatReply && !isFreshChatReply) setFreshChatReply(null);
+  const isFreshReply = Boolean(open && showRequestStatus && freshReply?.chatKey === chatKey && freshReply.id === latestMessage?.id);
+  if (freshReply && !isFreshReply) setFreshReply(null);
+  const visibleAttempt = agentMode && showRequestStatus && actionAttempt?.chatKey === chatKey ? actionAttempt : null;
+  const isAttemptedAction = (proposal: AgentProposal) => visibleAttempt?.id === proposal.id ||
+    Boolean(visibleAttempt && actionResults[proposal.id]?.awaitingAction?.id === visibleAttempt.id);
+  // An older card can drive the dock until the conversation receives a new message.
+  const actionMessage = visibleAttempt && visibleAttempt.messageId === latestMessage?.id
+    ? messages.findLast(message => message.actions?.some(isAttemptedAction)) ?? latestMessage
+    : latestMessage;
   const draftSurface = open ? "assistant" : "overview";
   const { state: partnerState, label: partnerLabel } = aiPartnerActivity({
     role: activeMode,
     readyForDisplay: showRequestStatus,
-    hasDraft: draftFocus === draftSurface && (Boolean(question.trim()) || activeMode === "chat" && engagedDraft === draftSurface),
+    hasDraft: draftFocus === draftSurface && (Boolean(question.trim()) || engagedDraft === draftSurface),
     pending,
     reconnecting: requestView?.reconnecting,
     writing: Boolean(animation && latestMessage?.id === animation.id),
     needsClarification: Boolean(activeClarificationId),
-    replyComplete: isFreshChatReply,
+    replyComplete: isFreshReply,
     failed: Boolean(failure || imageMode && imageGeneration.error),
     imageBusy: imageGeneration.busy,
     workLabel: applying ? activeWork?.label : undefined,
     researchPhase: requestView?.research?.progress?.phase,
     steps: requestView?.steps,
-    actions: agentMode && showRequestStatus ? latestMessage?.actions?.map(proposal => ({ proposal, result: currentActionResult(proposal.id) })) : undefined,
+    actions: agentMode && showRequestStatus ? actionMessage?.actions?.map(proposal => ({ proposal, result: currentActionResult(proposal.id) })) : undefined,
   });
   useLayoutEffect(() => {
     if (homeComposerTarget) onHomePartnerStateChange?.(partnerState);
@@ -588,7 +596,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
       }));
       if (assistantVisible.current && visibleChatKey.current === requestChatKey && !result.clarification) {
         setAnimation({ id, run: 1 });
-        if (activeMode === "chat" && !result.error && result.output.trim()) setFreshChatReply({ chatKey: requestChatKey, id });
+        if (!result.error && result.output.trim()) setFreshReply({ chatKey: requestChatKey, id });
       }
       // Auto approval applies only to proposals created by this request. Changing
       // the selector never executes older proposals waiting for review.
@@ -867,9 +875,9 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const done = Promise.withResolvers<void>();
     actionLock.current = done;
     setActiveWork(null);
-    setRunningAction({ id, chatKey: key });
+    setActionAttempt({ id, chatKey: key, messageId: latestMessage?.id, running: true });
     return () => {
-      setRunningAction(null);
+      setActionAttempt(current => current ? { ...current, running: false } : current);
       actionLock.current = null;
       done.resolve();
     };
@@ -879,6 +887,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const actionId = proposal.id;
     if (actionLock.current) return;
     const release = beginAction(actionId, chatKey);
+    setActiveWork({ ...actionWorkProgress(proposal.action), label: "Checking action status…" });
+    setWorkPage(pageLabel);
     try {
       const result = await recoverAgentAction(actionId);
       setActionResults(current => ({ ...current, [actionId]: result.status === "pending" && !result.workflow ? {} : result }));
@@ -950,13 +960,15 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const attachmentPreviews = <><AiImagePreviews images={attachments.images} files={attachments.files} onRemove={attachments.remove} disabled={composerBusy || attachments.processing} /><AiImageFeedback attachments={attachments} /></>;
   const agentProgress = showRequestStatus && agentMode && applying && activeWork ? <ThinkingState key={applying} working scope={t(workPage)} activity={activeWork} /> : null;
   const showPartnerActivity = showRequestStatus && !pageWelcome && Boolean(messages.length || pending || failure || imageGeneration.busy || imageGeneration.image || imageGeneration.error);
-  const animateChatPartner = open && showRequestStatus && !agentMode;
-  const replyAnimationKey = partnerState === "clarifying" || partnerState === "complete" ? latestMessage?.id : undefined;
-  const showChatDockActivity = fullPage && !agentMode && showPartnerActivity;
-  const partnerStatus = <p role={!showAdvancedControls && !requestView?.reconnecting ? "status" : undefined}
+  const animatePartner = open && showRequestStatus && (!agentMode || partnerState !== "complete" ||
+    isFreshReply || Boolean(actionMessage?.actions?.some(isAttemptedAction)));
+  const partnerAnimationKey = partnerState === "clarifying" ? latestMessage?.id :
+    partnerState === "reviewing" || partnerState === "complete" ? visibleAttempt?.id ?? actionMessage?.id : undefined;
+  const announcePartnerStatus = !showAdvancedControls || (agentMode && (partnerState === "reviewing" || partnerState === "complete"));
+  const partnerStatus = <p role={announcePartnerStatus && !requestView?.reconnecting ? "status" : undefined}
     className="mt-0.5 break-words text-xs text-muted-foreground">{t(partnerLabel)}</p>;
-  const partnerActivity = showPartnerActivity && !showChatDockActivity ? <div className="mb-2.5 flex min-w-0 items-center gap-3 rounded-2xl border border-border/75 bg-card py-1.5 pl-1.5 pr-3">
-    <AiPartner role={activeMode} state={partnerState} animate={animateChatPartner} animationKey={replyAnimationKey} className="size-[4.25rem]" />
+  const partnerActivity = showPartnerActivity && !fullPage ? <div className="mb-2.5 flex min-w-0 items-center gap-3 rounded-2xl border border-border/75 bg-card py-1.5 pl-1.5 pr-3">
+    <AiPartner role={activeMode} state={partnerState} animate={animatePartner} animationKey={partnerAnimationKey} className="size-[4.25rem]" />
     <div className="min-w-0 flex-1">
       <p className="text-xs font-semibold text-foreground">{agentMode ? "Agent" : "Chat"}</p>
       {agentProgress ?? partnerStatus}
@@ -1004,9 +1016,9 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const panelId = `${id}-tools`;
     const inputRef = overview ? homeInput : input;
     const welcome = overview ? agentMode : agentWelcome;
-    const chatWelcome = !overview && pageWelcome && !agentMode;
-    const chatActivity = !overview && showChatDockActivity;
-    const showChatDock = chatWelcome || chatActivity;
+    const showWelcome = !overview && pageWelcome;
+    const showDockActivity = !overview && showPartnerActivity;
+    const showDock = showWelcome || showDockActivity;
     const panel = renderComposerPanel(panelId);
     return <>
       {overview && panel ? <div className="workspace-ai-overview-panel">{panel}</div> : null}
@@ -1016,11 +1028,11 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         <span className="sr-only">{t("Change project")}</span>
       </Button> : null}
       {overview && agentProgress ? <div className="mb-3 rounded-xl border border-ai-border bg-ai-soft px-3 py-2">{agentProgress}</div> : null}
-      <div className={showChatDock ? "workspace-ai-chat-welcome" : undefined}>
-        {showChatDock ? <div className="workspace-ai-chat-welcome-intro" data-chat-activity={chatActivity || undefined}>
-          <AiPartner role="chat" state={partnerState} welcome={chatWelcome && showRequestStatus} animate={animateChatPartner} animationKey={replyAnimationKey} className="workspace-ai-chat-welcome-partner" />
-          {chatWelcome ? <h1 className="workspace-ai-welcome-title">What are you working on?</h1>
-            : <div className="workspace-ai-chat-dock-status">{partnerStatus}</div>}
+      <div className={showDock ? "workspace-ai-partner-dock" : undefined}>
+        {showDock ? <div className="workspace-ai-partner-intro" data-partner-activity={showDockActivity || undefined}>
+          <AiPartner role={activeMode} state={partnerState} welcome={showWelcome && showRequestStatus} wide animate={animatePartner} animationKey={partnerAnimationKey} className="workspace-ai-dock-partner" />
+          {showWelcome ? <h1 className="workspace-ai-welcome-title">{agentMode ? "What should the agent handle?" : "What are you working on?"}</h1>
+            : <div className="workspace-ai-dock-status">{agentProgress ?? partnerStatus}</div>}
         </div> : null}
         {!overview ? clarificationPanel : null}
         <HomeAiInput compact welcome={welcome} id={id} inputRef={inputRef} mode={activeMode} onModeChange={changeMode} value={question} onChange={setQuestion}
@@ -1098,10 +1110,6 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           <HistoryFailure message={history.error} signIn={history.errorStatus === 401} disabled={busy || loadingHistory} onRetry={() => { setError(null); history.retry(); }} />
           {history.errorStatus !== 401 ? <Button type="button" variant="outline" size="sm" onClick={newChat}>Start a new conversation</Button> : null}
         </div> : null}
-        {agentWelcome ? <div className="flex shrink-0 flex-col items-center">
-          <AiPartner role="agent" state={partnerState} className="mb-4 size-24 sm:size-28" />
-          <h1 className="workspace-ai-welcome-title">What should the agent handle?</h1>
-        </div> : null}
         {!pageWelcome ? <div className="relative isolate min-h-0 flex-1">
           {presentation === "sidebar" ? <div className="workspace-ai-mode-tabs absolute top-2 left-1/2 z-10 inline-flex -translate-x-1/2 gap-0.5 rounded-lg bg-muted/85 p-0.5" role="tablist" aria-label="AI mode">
             {(["chat", "agent"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={activeMode === value} onClick={() => changeMode(value)} className={`flex min-h-8 items-center gap-2 rounded-md px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${activeMode === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}>
@@ -1110,13 +1118,13 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           </div> : null}
         <div ref={log} role="log" aria-live="polite" aria-busy={busy || openingHistory} className={`relative h-full min-h-0 overflow-y-auto overscroll-y-contain px-5 pb-6 ${fullPage ? "workspace-ai-page-log pt-6" : "pt-16"}`}>
           {fullPage && !openingHistory && !historyAccessLost && (history.hasMore || history.conversation?.summary) ? <AiHistoryThreadTools history={history} disabled={busy || loadingHistory} /> : null}
-          {openingHistory ? <p role="status" className="text-sm text-muted-foreground">Loading conversation…</p> : historyAccessLost || (!messages.length && (fullPage || pending || failure)) ? null : !messages.length ? activeMode === "agent" ? <div className="flex min-h-full flex-col items-center justify-center py-4 text-center">
-            <AiPartner role="agent" state={partnerState} className="size-32" />
+          {openingHistory ? <p role="status" className="text-sm text-muted-foreground">Loading conversation…</p> : historyAccessLost || (!messages.length && (fullPage || showPartnerActivity)) ? null : !messages.length ? activeMode === "agent" ? <div className="flex min-h-full flex-col items-center justify-center py-4 text-center">
+            <AiPartner role="agent" state={partnerState} welcome={showRequestStatus} animate={animatePartner} className="size-36" />
             <h2 className="mt-5 text-lg font-semibold tracking-tight text-balance">What should I take care of?</h2>
             <p className="mt-2 max-w-xs text-sm leading-6 text-pretty text-muted-foreground">Create invoices, draft emails, and update customers.</p>
           </div> : <div className="relative flex min-h-full flex-col items-center justify-center overflow-hidden rounded-3xl py-8 before:pointer-events-none before:absolute before:inset-x-8 before:top-[18%] before:h-56 before:rounded-full before:bg-ai-accent/5 before:blur-3xl">
             <div className="mx-auto flex w-full max-w-sm flex-col items-center text-center">
-              <AiPartner role="chat" state={partnerState} welcome={showRequestStatus} animate={animateChatPartner} className="z-10 mb-5 size-36" />
+              <AiPartner role="chat" state={partnerState} welcome={showRequestStatus} animate={animatePartner} className="z-10 mb-5 size-36" />
               <h2 className="relative z-10 text-lg font-semibold tracking-tight text-balance">What would you like to know?</h2>
               <p className="relative z-10 mt-2 max-w-xs text-pretty text-sm leading-6 text-muted-foreground">{`Ask about ${pageLabel}, find patterns, or get a concise recommendation.`}</p>
             </div>

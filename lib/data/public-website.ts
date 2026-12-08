@@ -1,11 +1,13 @@
 import "server-only";
+import { cache } from "react";
 import { workspaceHasFeature } from "../billing/feature-access";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { createSupabaseControl } from "../supabase/control";
 import { withWorkspaceContext } from "../workspace-context";
 import { workspaceIdSchema } from "../workspaces";
 import { portalDesignSchema } from "../portal-design";
-import { publicWebsiteDesign, type PublicWebsiteDesign } from "../portal-website-design";
+import { portalWebsiteDesign, publicWebsiteDesign, visibleWebsiteRoute, type PublicWebsiteDesign } from "../portal-website-design";
+import { websiteProductRouteSegment } from "../portal-website-routes";
 
 type PublicWebsitePublication =
   | { status: "published"; design: PublicWebsiteDesign }
@@ -26,7 +28,7 @@ export async function workspaceWebsitePath(workspaceId: string): Promise<string 
 /** Read only publication and plan access, with the tenant's website under scoped RLS.
  * No auth cookies, drafts, invoices or conversations are read.
  */
-export async function readPublicWebsitePublication(workspaceId: string): Promise<PublicWebsitePublication> {
+export const readPublicWebsitePublication = cache(async (workspaceId: string): Promise<PublicWebsitePublication> => {
   const parsedId = workspaceIdSchema.safeParse(workspaceId);
   if (!parsedId.success) return { status: "unavailable" };
   return withWorkspaceContext(parsedId.data, async () => {
@@ -38,9 +40,32 @@ export async function readPublicWebsitePublication(workspaceId: string): Promise
     const design = portalDesignSchema.safeParse(data.published);
     return design.success ? { status: "published", design: publicWebsiteDesign(design.data) } : { status: "unavailable" };
   });
-}
+});
 
 export async function getPublicWebsite(workspaceId: string) {
   const publication = await readPublicWebsitePublication(workspaceId);
   return publication.status === "published" ? publication.design : null;
+}
+
+/** Look up redirects in the live snapshot. A missing rule does not transfer the website document. */
+export async function readPublishedWebsiteRedirect(workspaceId: string, source: string) {
+  const parsedId = workspaceIdSchema.safeParse(workspaceId);
+  if (!parsedId.success) return undefined;
+  return withWorkspaceContext(parsedId.data, async () => {
+    const { data, error } = await createSupabaseAdmin().from("workspace_portal_designs")
+      .select("published").eq("workspace_id", parsedId.data).eq("singleton", true)
+      .contains("published", { website: { redirects: [{ source }] } }).maybeSingle();
+    if (error || !data?.published || !await workspaceHasFeature(parsedId.data, "website")) return undefined;
+    const design = portalDesignSchema.safeParse(data.published);
+    if (!design.success) return undefined;
+    const website = portalWebsiteDesign(design.data);
+    const route = source.slice(1);
+    if (visibleWebsiteRoute(website, route)) return undefined;
+    const product = websiteProductRouteSegment(route);
+    if (product && visibleWebsiteRoute(website, "products")) {
+      const { readWebsiteCatalogProduct } = await import("./website-catalog");
+      if (await readWebsiteCatalogProduct(parsedId.data, product)) return undefined;
+    }
+    return website.redirects?.find(rule => rule.source === source)?.destination;
+  });
 }

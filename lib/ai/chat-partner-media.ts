@@ -1,4 +1,5 @@
 export const chatPartnerMediaDirectory = "/ai-partners/chat";
+export const agentPartnerMediaDirectory = "/ai-partners/agent";
 
 export const chatPartnerClips = [
   "ready", "greeting", "listening", "thinking", "responding", "clarifying", "error",
@@ -6,8 +7,17 @@ export const chatPartnerClips = [
 
 export type ChatPartnerClip = (typeof chatPartnerClips)[number];
 
-const chatPartnerVideoPaths = new Set(chatPartnerClips.map(clip => `${chatPartnerMediaDirectory}/${clip}.webm`));
+export const agentPartnerClips = [
+  "ready", "greeting", "thinking", "working", "responding", "review", "complete",
+] as const;
 
-export function isChatPartnerVideoPath(pathname: string) {
-  return chatPartnerVideoPaths.has(pathname);
+export type AgentPartnerClip = (typeof agentPartnerClips)[number];
+
+const aiPartnerVideoPaths = new Set([
+  ...chatPartnerClips.map(clip => `${chatPartnerMediaDirectory}/${clip}.webm`),
+  ...agentPartnerClips.map(clip => `${agentPartnerMediaDirectory}/${clip}.webm`),
+]);
+
+export function isAiPartnerVideoPath(pathname: string) {
+  return aiPartnerVideoPaths.has(pathname);
 }

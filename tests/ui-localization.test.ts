@@ -54,6 +54,36 @@ test("new labels, placeholders and page titles translate while Chinese is active
   dom.window.close();
 });
 
+test("a website can localize its own interface without changing authored copy or the CRM", async () => {
+  const dom = new JSDOM("<body><button id='crm'>Inbox</button><main data-no-translate><button>Sign in</button><span data-no-translate>Products</span></main></body>");
+  const { document } = dom.window;
+  const site = document.querySelector("main")!;
+  const signIn = site.querySelector("button")!;
+  const crm = createUiLocalizer(translateUiText);
+  const website = createUiLocalizer(translateUiText);
+  const stopCrm = crm.observe(document, "zh-CN");
+  assert.equal(document.querySelector("#crm")!.textContent, "收件箱");
+  assert.equal(signIn.textContent, "Sign in");
+
+  const stopWebsite = website.observe(document, "zh-CN", site);
+  const link = document.createElement("a");
+  link.textContent = "Back to website";
+  site.append(link);
+  await flush();
+  assert.equal(signIn.textContent, translateUiText("Sign in", "zh-CN"));
+  assert.equal(link.textContent, "返回网站");
+  assert.equal(site.querySelector("span")!.textContent, "Products");
+
+  stopWebsite();
+  const stopWebsiteEnglish = website.observe(document, "en", site);
+  assert.equal(signIn.textContent, "Sign in");
+  assert.equal(link.textContent, "Back to website");
+  assert.equal(document.querySelector("#crm")!.textContent, "收件箱");
+  stopWebsiteEnglish();
+  stopCrm();
+  dom.window.close();
+});
+
 test("repeated switches preserve editable content, business data and the latest React label", async () => {
   const dom = new JSDOM("<body><button>Inbox</button><span data-no-translate title='Products'>Products</span><span translate='no'>产品</span><div contenteditable='true'>Products</div><input value='Products'><pre>Products</pre><span>Acme Industrial GmbH</span></body>");
   const { document } = dom.window;

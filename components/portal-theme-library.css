@@ -1,9 +1,4 @@
 .portal-theme-page { position:relative; isolation:isolate; min-block-size:100%; background:var(--background); }
-:where([data-website-overview], .portal-theme-page) {
-  --ptl-texture-inset: 3px;
-  /* Account for the workspace frame's 1px border to keep the corners concentric. */
-  --ptl-texture-radius: max(0px, calc(var(--workspace-frame-radius, 1rem) - var(--ptl-texture-inset) - 1px));
-}
 /* Let the texture start at the workspace rim and scroll under the shared header. */
 [data-website-overview] { position:relative; isolation:isolate; }
 [data-website-overview] .portal-theme-page { position:static; isolation:auto; min-block-size:0; background:transparent; }
@@ -17,23 +12,16 @@
   content: "";
   position: absolute;
   z-index: -1;
-  inset: var(--ptl-texture-inset) var(--ptl-texture-inset) 0;
-  border-radius: var(--ptl-texture-radius) var(--ptl-texture-radius) 0 0;
+  inset: var(--workspace-backdrop-inset) var(--workspace-backdrop-inset) 0;
+  border-radius: var(--workspace-backdrop-radius) var(--workspace-backdrop-radius) 0 0;
   pointer-events: none;
   backdrop-filter: blur(12px);
   mask-image: linear-gradient(#000 calc(100% - 10px), transparent);
 }
 .ptl-page-texture {
-  position: absolute;
-  z-index: -1;
-  inset: var(--ptl-texture-inset) var(--ptl-texture-inset) auto;
+  inset: var(--workspace-backdrop-inset) var(--workspace-backdrop-inset) auto;
   block-size: 65svh;
-  overflow: hidden;
-  border-radius: var(--ptl-texture-radius);
-  pointer-events: none;
-  background: #d5e5fa;
 }
-.dark .ptl-page-texture { opacity: .34; }
 .portal-theme-library { container:website-library / inline-size; display:grid; gap:32px; width:100%; max-width:1440px; margin-inline:auto; padding:clamp(26px, 5.2svh, 54px) clamp(16px, 2.8vw, 32px) 48px; color:var(--foreground); font-size:var(--ui-text-body); line-height:1.5; }
 .ptl-live-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .ptl-section-title { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:14px; }

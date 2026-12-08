@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SyntheticEvent } from "react";
-import { chatPartnerMediaDirectory, type ChatPartnerClip } from "@/lib/ai/chat-partner-media";
+import { agentPartnerMediaDirectory, chatPartnerMediaDirectory, type AgentPartnerClip, type ChatPartnerClip } from "@/lib/ai/chat-partner-media";
 import type { AiPartnerState } from "@/lib/ai/partner-state";
 import styles from "./ai-partner.module.css";
 
@@ -13,29 +13,28 @@ const chatClips = {
   clarifying: "clarifying", complete: "ready", error: "error",
 } as const satisfies Record<AiPartnerState, ChatPartnerClip>;
 
-const agentPoses = {
-  ready: "ready", listening: "listening", thinking: "thinking", searching: "working",
-  responding: "ready", planning: "thinking", working: "working", reviewing: "listening",
-  clarifying: "listening", complete: "answer", error: "thinking",
-} as const satisfies Record<AiPartnerState, string>;
+const agentClips = {
+  ready: "ready", listening: "ready", thinking: "thinking", searching: "thinking",
+  responding: "responding", planning: "thinking", working: "working", reviewing: "review",
+  clarifying: "review", complete: "complete", error: "thinking",
+} as const satisfies Record<AiPartnerState, AgentPartnerClip>;
 
 const motionQuery = "(prefers-reduced-motion: reduce)";
 const greetingPauseMs = 15_000;
-const fallbackDurationMs = 5_055;
-const animationFiles = new Map<ChatPartnerClip, Promise<Blob>>();
+const animationFiles = new Map<string, Promise<Blob>>();
 
-function loadAnimation(clip: ChatPartnerClip) {
-  const existing = animationFiles.get(clip);
+function loadAnimation(path: string) {
+  const existing = animationFiles.get(path);
   if (existing) return existing;
 
-  const request = window.fetch(`${chatPartnerMediaDirectory}/${clip}-motion.webp`).then(response => {
-    if (!response.ok) throw new Error("Could not load the Chat animation");
+  const request = window.fetch(`${path}-motion.webp`).then(response => {
+    if (!response.ok) throw new Error("Could not load the character animation");
     return response.blob();
   }).catch(error => {
-    animationFiles.delete(clip);
+    animationFiles.delete(path);
     throw error;
   });
-  animationFiles.set(clip, request);
+  animationFiles.set(path, request);
   return request;
 }
 
@@ -74,12 +73,19 @@ function pauseOnUnmount(video: HTMLVideoElement | null) {
   if (video) return () => video.pause();
 }
 
-function ChatPoster({ clip }: { clip: ChatPartnerClip }) {
-  const poster = clip === "greeting" ? "ready" : clip;
-  return <span className={styles.chatPoster} style={{ backgroundImage: `url(${chatPartnerMediaDirectory}/${poster}-poster.webp)` }} />;
+function PartnerPoster({ path }: { path: string }) {
+  return <span className={styles.poster} style={{ backgroundImage: `url(${path}-poster.webp)` }} />;
 }
 
-function ChatPlayback({ clip, repeatDelay }: { clip: ChatPartnerClip; repeatDelay: number | null }) {
+type PartnerPlaybackProps = {
+  path: string;
+  posterPath: string;
+  loadingPosterPath: string;
+  repeatDelay: number | null;
+  fallbackDurationMs: number;
+};
+
+function PartnerPlayback({ path, posterPath, loadingPosterPath, repeatDelay, fallbackDurationMs }: PartnerPlaybackProps) {
   const attempted = useRef(false);
   const prefersImage = useRef(false);
   const [phase, setPhase] = useState<"loading-video" | "playing-video" | "loading-image" | "playing-image" | "resting" | "unavailable">("loading-video");
@@ -106,13 +112,13 @@ function ChatPlayback({ clip, repeatDelay }: { clip: ChatPartnerClip; repeatDela
       return;
     }
     return () => window.clearTimeout(timer);
-  }, [phase, repeatDelay, showAnimatedImage]);
+  }, [phase, repeatDelay, fallbackDurationMs, showAnimatedImage]);
 
   useEffect(() => {
     if (!showingImage) return;
     let active = true;
     let src: string | undefined;
-    void loadAnimation(clip).then(animation => {
+    void loadAnimation(path).then(animation => {
       if (!active) return;
       // A new URL restarts the single-play image without another download.
       src = window.URL.createObjectURL(animation);
@@ -125,7 +131,7 @@ function ChatPlayback({ clip, repeatDelay }: { clip: ChatPartnerClip; repeatDela
       active = false;
       if (src) window.URL.revokeObjectURL(src);
     };
-  }, [clip, showingImage]);
+  }, [path, showingImage]);
 
   function start({ currentTarget: video }: SyntheticEvent<HTMLVideoElement>) {
     if (attempted.current) return;
@@ -139,24 +145,23 @@ function ChatPlayback({ clip, repeatDelay }: { clip: ChatPartnerClip; repeatDela
     });
   }
 
-  if (phase === "unavailable") return <ChatPoster clip={clip} />;
-  if (phase === "resting") return <ChatPoster clip={repeatDelay === null ? clip : "ready"} />;
+  if (phase === "unavailable" || phase === "resting") return <PartnerPoster path={posterPath} />;
   if (showingImage) return <>
-    <ChatPoster clip="ready" />
+    <PartnerPoster path={loadingPosterPath} />
     {imageSrc ? (
       // eslint-disable-next-line @next/next/no-img-element -- Preserve the animated WebP frames.
-      <img src={imageSrc} alt="" className={styles.chatMedia}
+      <img src={imageSrc} alt="" className={styles.media}
         data-playing={phase === "playing-image" || undefined}
         onLoad={() => setPhase("playing-image")} onError={() => setPhase("unavailable")} />
     ) : null}
   </>;
 
   return <>
-    <ChatPoster clip="ready" />
+    <PartnerPoster path={loadingPosterPath} />
     <video
       ref={pauseOnUnmount}
-      className={styles.chatMedia}
-      src={`${chatPartnerMediaDirectory}/${clip}.webm`}
+      className={styles.media}
+      src={`${path}.webm`}
       aria-hidden="true"
       muted
       playsInline
@@ -173,37 +178,41 @@ function ChatPlayback({ clip, repeatDelay }: { clip: ChatPartnerClip; repeatDela
   </>;
 }
 
-function AnimatedChat({ clip, state }: { clip: ChatPartnerClip; state: AiPartnerState }) {
+function AnimatedPartner(props: PartnerPlaybackProps) {
   const allowed = useSyncExternalStore(subscribeToMotion, motionAllowed, () => false);
-  if (!allowed) return <ChatPoster clip={clip} />;
-  const playOnce = state === "clarifying" || state === "error" || state === "complete";
-  const repeatDelay = clip === "greeting" ? greetingPauseMs : playOnce ? null : 0;
-  return <ChatPlayback clip={clip} repeatDelay={repeatDelay} />;
+  return allowed ? <PartnerPlayback {...props} /> : <PartnerPoster path={props.posterPath} />;
 }
 
-export function AiPartner({ role, state = "ready", compact = false, welcome = false, animate = false, animationKey, className }: {
+export function AiPartner({ role, state = "ready", compact = false, welcome = false, wide = welcome, animate = false, animationKey, className }: {
   role: "chat" | "agent";
   state?: AiPartnerState;
   compact?: boolean;
   welcome?: boolean;
+  wide?: boolean;
   animate?: boolean;
   animationKey?: string;
   className?: string;
 }) {
-  const chatClip = role === "chat" && !compact ? (welcome && state === "ready" ? "greeting" : chatClips[state]) : undefined;
+  const clip = compact ? undefined : welcome && state === "ready" ? "greeting" : role === "chat" ? chatClips[state] : agentClips[state];
   let visual;
-  if (chatClip) {
-    visual = animate ? <AnimatedChat key={`${chatClip}:${animationKey ?? ""}`} clip={chatClip} state={state} /> : <ChatPoster clip={chatClip} />;
-  } else if (role === "agent" && !compact) {
-    visual = <span key={state} className={styles.motion}>
-      <span className={styles.pose} data-pose={agentPoses[state]} />
-      {state === "ready" ? <span className={`${styles.pose} ${styles.blink}`} data-pose="blink" /> : null}
-    </span>;
+  if (clip) {
+    const directory = role === "chat" ? chatPartnerMediaDirectory : agentPartnerMediaDirectory;
+    const path = `${directory}/${clip}`;
+    const readyPath = `${directory}/ready`;
+    const posterPath = clip === "greeting" ? readyPath : path;
+    const loadingPosterPath = role === "agent" ? posterPath : readyPath;
+    const playOnce = clip === "review" || state === "clarifying" || state === "error" || state === "complete";
+    const repeatDelay = clip === "greeting" ? greetingPauseMs : playOnce ? null : 0;
+    const fallbackDurationMs = role === "chat" ? 5_055 : clip === "review" ? 3_833 : 5_083;
+    visual = animate && (role === "chat" || state !== "error")
+      ? <AnimatedPartner key={`${path}:${animationKey ?? ""}`} path={path} posterPath={posterPath} loadingPosterPath={loadingPosterPath} repeatDelay={repeatDelay} fallbackDurationMs={fallbackDurationMs} />
+      : <PartnerPoster path={posterPath} />;
   }
 
   return <span aria-hidden="true" className={`${styles.partner} ${className ?? ""}`}
     data-ai-partner={role} data-state={compact ? "ready" : state} data-compact={compact || undefined}
-    data-chat-clip={chatClip} data-chat-wide={Boolean(chatClip && welcome) || undefined}>
+    data-chat-clip={role === "chat" ? clip : undefined} data-agent-clip={role === "agent" ? clip : undefined}
+    data-partner-wide={Boolean(clip && wide) || undefined}>
     {visual}
   </span>;
 }

@@ -10,9 +10,23 @@ export function HomeSkeleton() {
         <div className="home-ai-welcome space-y-1">
           <Skeleton className="h-9 w-72 max-w-full" /><Skeleton className="h-6 w-60 max-w-full" />
         </div>
-        <div className="home-ai-suggestions">
-          <div className="home-ai-prompt-hub"><Skeleton className="size-3/5 rounded-full" /></div>
-          {Array.from({ length: 8 }, (_, index) => <Skeleton key={index} data-side={index % 2 === 0 ? "left" : "right"} className="home-ai-prompt-skeleton h-[34px] w-32 rounded-full" />)}
+        <div className="home-owner-prompt-stage">
+          <div className="home-ai-suggestions">
+            <div className="home-ai-prompt-header">
+              <Skeleton className="h-6 w-28 max-w-full" />
+              <div className="home-ai-prompt-hub"><Skeleton className="size-12 rounded-full" /></div>
+            </div>
+            <div className="home-ai-prompt-grid">
+              {Array.from({ length: 8 }, (_, index) => <div key={index} className="home-ai-prompt-skeleton">
+                <Skeleton className="size-8 rounded-lg" />
+                <div className="home-ai-prompt-copy">
+                  <Skeleton className="h-3.5 w-36 max-w-full" />
+                  <Skeleton className="h-3 w-48 max-w-full" />
+                </div>
+                <Skeleton className="size-3" />
+              </div>)}
+            </div>
+          </div>
         </div>
         <div className="home-dashboard-sales">
           <div className="home-overview">

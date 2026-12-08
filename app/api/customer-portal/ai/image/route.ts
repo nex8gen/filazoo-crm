@@ -10,54 +10,22 @@ import { requireWorkspaceFeature, WorkspaceFeatureUnavailableError } from "@/lib
 import { requireAiFeature } from "@/lib/data/ai-settings";
 import { DocumentError } from "@/lib/data/documents";
 import { readProductLibraryImage } from "@/lib/data/product-media";
+import { readWebsiteImageFile, readWebsiteImageForm } from "@/lib/data/website-image-upload";
 import { maxWebsiteImageSourceBytes, storeWebsiteImage, WebsiteImageError, WebsiteImageStorageError, websiteImageWorkspaceId } from "@/lib/data/website-images";
 import { canManagePortal } from "@/lib/portal-design";
 import { productLibraryMediaPattern } from "@/lib/product-media";
-import { maxWebsiteImageUploadBytes, websiteImageUploadTypes } from "@/lib/website-image";
+import { websiteImageUploadTypes } from "@/lib/website-image";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 
 export const maxDuration = 90;
 const feature = "Website Developer image";
 const headers = { "Cache-Control": "private, no-store" };
-const maxFormBytes = maxWebsiteImageUploadBytes + 64 * 1024;
 const landscape = "16:9";
 const imagePrompt = z.string().trim().min(1).max(MAX_IMAGE_PROMPT_LENGTH);
 const allowedTypes = new Set<string>(websiteImageUploadTypes);
 
 function error(message: string, status: number) {
   return Response.json({ error: message }, { status, headers });
-}
-
-async function readImageForm(request: Request) {
-  const contentType = request.headers.get("content-type");
-  if (!contentType?.toLowerCase().startsWith("multipart/form-data;") || !request.body) {
-    throw new WebsiteImageError("Choose an image source.", 400);
-  }
-  if (Number(request.headers.get("content-length")) > maxFormBytes) {
-    throw new WebsiteImageError("Choose an image up to 4 MB.", 413);
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxFormBytes) {
-        void reader.cancel().catch(() => undefined);
-        throw new WebsiteImageError("Choose an image up to 4 MB.", 413);
-      }
-      chunks.push(value);
-    }
-    return await new Response(Buffer.concat(chunks, size), { headers: { "Content-Type": contentType } }).formData();
-  } catch (cause) {
-    if (cause instanceof WebsiteImageError) throw cause;
-    throw new WebsiteImageError("Unable to read this image request.", 400);
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 export async function POST(request: Request) {
@@ -80,16 +48,11 @@ export async function POST(request: Request) {
       const workspaceId = await websiteImageWorkspaceId(viewer.workspaceId);
       if (!workspaceId) return error("Unable to verify the workspace for this website image.", 503);
 
-      const form = await readImageForm(request);
+      const form = await readWebsiteImageForm(request, "Choose an image source.");
       const source = form.get("source");
       let bytes: Uint8Array;
       if (source === "upload") {
-        const file = form.get("file");
-        if (!(file instanceof File) || !allowedTypes.has(file.type) || !file.size) {
-          return error("Choose a JPG, PNG, WebP, GIF, or AVIF image.", 400);
-        }
-        if (file.size > maxWebsiteImageUploadBytes) return error("Choose an image up to 4 MB.", 413);
-        bytes = new Uint8Array(await file.arrayBuffer());
+        bytes = await readWebsiteImageFile(form);
       } else if (source === "library") {
         const url = form.get("url");
         if (typeof url !== "string" || !productLibraryMediaPattern.test(url)) return error("Choose an image from company files.", 400);

@@ -5,14 +5,31 @@ import { revalidatePath } from "next/cache";
 import { requireWorkspaceMember } from "@/lib/auth";
 import { requireWorkspaceFeature } from "@/lib/billing/feature-access";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
-import { portalDesignSchema } from "@/lib/portal-design";
-import { addPortalTheme, getPortalDesign, managePortalTheme, savePortalDesign } from "@/lib/data/portal-design";
+import { portalDesignSchema, portalWebsiteBlogSlugSchema, portalWebsiteSchema } from "@/lib/portal-design";
+import { addPortalTheme, getPortalDesign, managePortalTheme, savePortalDesign, saveWorkspaceWebsiteContent } from "@/lib/data/portal-design";
+import { readWebsiteCatalog } from "@/lib/data/website-catalog";
 import { portalLibraryThemes, portalThemeIdSchema, portalThemeNameSchema } from "@/lib/portal-themes";
+import { websiteCatalogSearchLimit } from "@/lib/website-catalog";
+import { websiteSharedSections } from "@/lib/website-shared-content";
 
 async function requireWebsiteAdmin() {
   const viewer = await requireWorkspaceMember(["admin"]);
   await requireWorkspaceFeature(viewer.workspaceId, "website");
   return viewer;
+}
+
+export async function previewWebsiteCatalog(page: number, query?: string, skuOnly?: boolean) {
+  const viewer = await requireWorkspaceMember();
+  await requireWorkspaceFeature(viewer.workspaceId, "website");
+  const request = z.object({ page: z.number().int().min(1).max(100_000), query: z.string().max(websiteCatalogSearchLimit).optional(), skuOnly: z.boolean().optional() })
+    .safeParse({ page, query, ...(skuOnly !== undefined ? { skuOnly } : {}) });
+  if (!request.success) return { error: "Choose a valid catalog page." };
+  try {
+    const catalog = await withWorkspaceViewer(viewer, () => readWebsiteCatalog(viewer.workspaceId, { preview: true, ...request.data }));
+    return { catalog };
+  } catch {
+    return { error: "Unable to load website products. Try again." };
+  }
 }
 
 export async function updatePortalDesign(input: unknown) {
@@ -24,6 +41,24 @@ export async function updatePortalDesign(input: unknown) {
     revalidatePath("/customer-portal", "layout");
     return { saved };
   } catch (error) { return { error: error instanceof Error ? error.message : "Unable to save your portal." }; }
+}
+
+export async function updateWebsiteContent(input: unknown) {
+  const viewer = await requireWebsiteAdmin();
+  const parsed = z.object({
+    website: portalWebsiteSchema,
+    revision: z.number().int().min(0),
+    publish: z.boolean(),
+    section: z.enum(websiteSharedSections),
+    pageRename: z.object({ from: portalThemeIdSchema, to: portalWebsiteBlogSlugSchema }).strict().optional(),
+  }).strict().refine(value => !value.pageRename || value.section === "pages", "Only pages can change address.").safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check your website content." };
+  const { website, revision, publish, section, pageRename } = parsed.data;
+  try {
+    const saved = await withWorkspaceViewer(viewer, () => saveWorkspaceWebsiteContent(website, revision, publish, viewer.id, section, viewer.workspaceName, pageRename));
+    revalidatePath("/customer-portal", "layout");
+    return { saved };
+  } catch (error) { return { error: error instanceof Error ? error.message : "Unable to save your website content." }; }
 }
 
 export async function createPortalTheme(input: unknown) {

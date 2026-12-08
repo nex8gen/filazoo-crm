@@ -62,6 +62,7 @@ import {
 import {
   clamp,
   easeOutCubic,
+  lerp,
   mixRgb,
   rgba,
   smoothstep,
@@ -144,10 +145,14 @@ export interface GeoGlobeProps extends Omit<
   defaultCenter?: LatLon;
   /** Turns the globe slowly while idle, resuming 2.5 s after the last interaction. Off with reduced motion. */
   autoRotate?: boolean;
+  /** Enables wheel and keyboard zoom. Defaults to true. */
+  zoomable?: boolean;
   /** Land dot pitch: 3, 4 or 5 px. */
   density?: GlobeDensity;
   /** Draws the hairline coastline. */
   coastline?: boolean;
+  /** How to paint the routes as their existing heads and tails travel. */
+  routeStyle?: "dots" | "streak";
   /** Arcs in flight at once. Further connections only add to the counts. */
   maxArcs?: number;
   /** Called when a connection's packet lands; at once for connections beyond `maxArcs`. */
@@ -273,8 +278,10 @@ export function GeoGlobe({
   onValueChange,
   defaultCenter = DEFAULT_CENTER,
   autoRotate = false,
+  zoomable = true,
   density = "regular",
   coastline = true,
+  routeStyle = "dots",
   maxArcs = 24,
   onArrive,
   label = "Connections between locations",
@@ -534,7 +541,7 @@ export function GeoGlobe({
   // Ctrl or Meta + wheel (and trackpad pinch) zooms; a plain wheel still scrolls the page.
   React.useEffect(() => {
     const surface = surfaceRef.current;
-    if (!surface) return;
+    if (!surface || !zoomable) return;
     const handleWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
@@ -550,7 +557,7 @@ export function GeoGlobe({
     };
     surface.addEventListener("wheel", handleWheel, { passive: false });
     return () => surface.removeEventListener("wheel", handleWheel);
-  }, [motionRef, loop]);
+  }, [motionRef, loop, zoomable]);
 
   // The chip's size feeds its placement.
   React.useEffect(() => {
@@ -638,7 +645,7 @@ export function GeoGlobe({
       }
     }
     const effects = effectsSurface.current;
-    if (effects) drawEffects(effects, run, delta);
+    if (effects) drawEffects(effects, run, delta, routeStyle);
 
     placeMarkers(run);
     placeChip(run);
@@ -819,11 +826,10 @@ export function GeoGlobe({
         break;
       case "+":
       case "=":
-        nudgeGlobe(state, 0, 0, ZOOM_STEP);
-        break;
       case "-":
       case "_":
-        nudgeGlobe(state, 0, 0, -ZOOM_STEP);
+        if (!zoomable) return;
+        nudgeGlobe(state, 0, 0, event.key === "-" || event.key === "_" ? -ZOOM_STEP : ZOOM_STEP);
         break;
       case "Home":
         flyTo(state, { lat: centerLat, lon: centerLon }, 1);
@@ -870,6 +876,7 @@ export function GeoGlobe({
     >
       <div
         ref={stageRef}
+        data-slot="geo-globe-stage"
         role="group"
         aria-roledescription="globe"
         aria-label={`${label}, ${places.length} ${places.length === 1 ? "location" : "locations"}`}
@@ -913,6 +920,7 @@ export function GeoGlobe({
         />
         <div
           ref={surfaceRef}
+          data-slot="geo-globe-drag-surface"
           aria-hidden="true"
           className="absolute inset-0 cursor-grab touch-pan-y [-webkit-tap-highlight-color:transparent] data-[dragging]:cursor-grabbing"
         />
@@ -1008,7 +1016,8 @@ export function GeoGlobe({
         </div>
       </div>
       <p id={hintId} className="sr-only">
-        Arrow keys turn the globe, plus and minus zoom, Home resets the view.
+        Drag left or right or use the arrow keys to turn the globe.
+        {zoomable ? " Plus and minus zoom." : ""} Home resets the view.
         Each location is a button; arrow keys move between locations.
       </p>
       <div aria-live="polite" className="sr-only">
@@ -1684,7 +1693,12 @@ function drawGlobe(
 }
 
 /** Arcs, packets, arrival glows and sparks, on the canvas that reaches past the stage. */
-function drawEffects(surface: CanvasSurface, run: Runtime, delta: number) {
+function drawEffects(
+  surface: CanvasSurface,
+  run: Runtime,
+  delta: number,
+  routeStyle: NonNullable<GeoGlobeProps["routeStyle"]>,
+) {
   const { context, width, height } = surface;
   const { trail, ink } = run;
   const drawing =
@@ -1719,7 +1733,7 @@ function drawEffects(surface: CanvasSurface, run: Runtime, delta: number) {
   }
 
   for (const arc of run.arcs) {
-    if (arc.departed) drawArc(run, arc);
+    if (arc.departed) drawArc(run, arc, routeStyle === "streak" ? context : undefined);
   }
   for (const tone of TONES) trail[tone].flush(context);
 
@@ -1738,10 +1752,10 @@ function projectGlobeVector(view: GlobeView, v: Vec3, out: ScreenPoint) {
 }
 
 /**
- * One arc: the samples are projected, the hidden ones (behind the globe's disc) break the stroke, and dots sit every
- * 3.5 px of screen length between the erasing tail and the drawing head. The packet rides the head.
+ * Projects the route, hides segments behind the globe, and paints between the erasing tail and drawing head.
+ * The packet rides the head.
  */
-function drawArc(run: Runtime, arc: Arc) {
+function drawArc(run: Runtime, arc: Arc, strokeContext?: CanvasRenderingContext2D) {
   const { view, cursor, trail } = run;
   if (!trail) return;
   const m = view.rotation;
@@ -1780,7 +1794,11 @@ function drawArc(run: Runtime, arc: Arc) {
   cursor.tail = tail * length;
   cursor.flying = !arc.still && head < 1;
   cursor.emphasis = arc.emphasis.position;
-  forEachDot(table, ARC_DOT_SPACING, cursor.tail, cursor.head, run.visitArcDot);
+  if (strokeContext && run.ink) {
+    strokeArc(strokeContext, arc, cursor, run.ink);
+  } else {
+    forEachDot(table, ARC_DOT_SPACING, cursor.tail, cursor.head, run.visitArcDot);
+  }
 
   // the packet: a hot head and eight squares of tail, hidden when another location is selected
   const packet = clamp((arc.emphasis.position - 0.15) / 0.85, 0, 1);
@@ -1804,6 +1822,66 @@ function drawArc(run: Runtime, arc: Arc) {
         (0.9 - (k - 1) * 0.1) * packet * depth,
       );
   }
+}
+
+/** Paints the same projected route as a soft halo with a narrow, brighter core. */
+function strokeArc(context: CanvasRenderingContext2D, arc: Arc, cursor: DotCursor, ink: GeoInk) {
+  const { table, visible } = arc;
+  const { xs, ys, distances } = table;
+  const { head, tail, emphasis } = cursor;
+  if (head <= tail) return;
+
+  context.beginPath();
+  let connected = false;
+  let firstX = NaN;
+  let firstY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  for (let i = 0; i < table.count - 1 && distances[i] < head; i++) {
+    const start = distances[i];
+    const end = distances[i + 1];
+    if (!visible[i] || !visible[i + 1] || end <= tail || end <= start) {
+      connected = false;
+      continue;
+    }
+    if (!connected) {
+      const progress = Math.max(0, (tail - start) / (end - start));
+      const x = lerp(xs[i], xs[i + 1], progress);
+      const y = lerp(ys[i], ys[i + 1], progress);
+      context.moveTo(x, y);
+      if (Number.isNaN(firstX)) {
+        firstX = x;
+        firstY = y;
+      }
+    }
+    const progress = Math.min(1, (head - start) / (end - start));
+    lastX = lerp(xs[i], xs[i + 1], progress);
+    lastY = lerp(ys[i], ys[i + 1], progress);
+    context.lineTo(lastX, lastY);
+    connected = true;
+  }
+  if (Number.isNaN(firstX)) return;
+
+  const color = toneColor(ink, arc.tone);
+  const core = mixRgb(color, ink.glint, ink.dark ? 0.85 : 0.46);
+  const gradient = context.createLinearGradient(firstX, firstY, lastX, lastY);
+  gradient.addColorStop(0, rgba(color, tail > 0 ? 0 : 0.35));
+  gradient.addColorStop(0.28, rgba(color, 0.74));
+  gradient.addColorStop(0.8, rgba(core, 0.88));
+  gradient.addColorStop(1, rgba(core));
+
+  context.save();
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  context.strokeStyle = rgba(color);
+  context.globalAlpha = emphasis * (ink.dark ? 0.18 : 0.1);
+  context.lineWidth = 4.5;
+  context.stroke();
+  context.strokeStyle = gradient;
+  context.globalAlpha = emphasis;
+  context.lineWidth = 1.2;
+  context.stroke();
+  context.restore();
 }
 
 /** forEachDot visitor for the arc in `cursor`: skips hidden stretches, brightens toward the head. */

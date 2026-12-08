@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Invoice } from "./invoices.ts";
+import type { PortalDesign, PortalWebsite } from "./portal-design.ts";
 
 export const shipmentStatuses = ["preparing", "in_transit", "out_for_delivery", "delivered", "exception"] as const;
 export const shipmentLabels: Record<typeof shipmentStatuses[number], string> = {
@@ -17,6 +18,9 @@ export type PortalShipment = z.infer<typeof shipmentSchema> & { updated_at?: str
 export type PortalMessage = { id: string; sender: "customer" | "staff"; body: string; created_at: string };
 export type PortalInvoice = Pick<Invoice, "id" | "number" | "status" | "paid_minor" | "total_minor" | "document" | "creator_name" | "revision" | "created_at" | "updated_at">;
 export type PortalData = ReturnType<typeof import("./portal-design.ts").projectPortalData>;
+export type PortalEntryDesign = Pick<PortalDesign, "accent" | "brandName" | "logoUrl" | "theme"> & {
+  website?: Pick<PortalWebsite, "appearance">;
+};
 // Explicitly exclude CRM IDs, source email threads, staff IDs and payment references.
 export function customerInvoice(invoice: Invoice): PortalInvoice {
   const { companyId: _company, contactId: _contact, purchaseOrderId: _order, sourceThreadId: _thread, bankAccountId: _bank, ...document } = invoice.document;
