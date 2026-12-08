@@ -112,8 +112,9 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   const catalogReads: [string, number, string | undefined][] = [];
   const productReads: [string, string][] = [];
   let published = true;
+  let signedIn = false;
   let reads = 0;
-  type Element = { type: unknown; props: { basePath?: string; page?: string; workspaceId?: string; catalog?: WebsiteCatalogPage; catalogReturn?: string; catalogSearch?: string; product?: WebsiteCatalogProduct; quoteProduct?: WebsiteCatalogProduct; token?: string; children?: [Element, Element] } };
+  type Element = { type: unknown; props: { basePath?: string; page?: string; workspaceId?: string; accountSignedIn?: boolean; catalog?: WebsiteCatalogPage; catalogReturn?: string; catalogSearch?: string; product?: WebsiteCatalogProduct; quoteProduct?: WebsiteCatalogProduct; token?: string; children?: [Element, Element] } };
   const mints: [string, string][] = [];
   const catalogReader = {
     readWebsiteCatalog: async (id: string, options: { page: number; query?: string }) => { catalogReads.push([id, options.page, options.query]); return catalog; },
@@ -129,6 +130,7 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
     "next/headers": { headers: async () => new Headers({ host: "crm.test:443" }) },
     "@/lib/data/public-website": { getPublicWebsite: async (id: string) => { assert.equal(id, tenantA); reads++; return published ? websiteTools.publicWebsiteDesign(design) : null; } },
     "@/lib/data/website-catalog": catalogReader,
+    "@/lib/data/website-customer-account": { readWebsiteCustomerAccount: async (id: string) => { assert.equal(id, tenantA); return signedIn ? { id: "customer", email: "customer@example.test" } : null; } },
     "@/lib/data/website-page-commerce": commerce,
     "@/lib/portal-domains": { portalRequestHost: (host: string) => new URL(`http://${host}`).hostname },
     "@/lib/portal-website-design": websiteTools,
@@ -142,6 +144,7 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   const visit = (page?: string[], searchParams: SearchParams = {}) => PublicWebsitePage({ params: Promise.resolve({ workspaceId: tenantA, page }), searchParams: Promise.resolve(searchParams) });
   const [home, reporter] = (await visit(undefined, { productsPage: "2" })).props.children!;
   assert.equal(home.type, "public-website"); assert.equal(home.props.basePath, `/website/${tenantA}`);
+  assert.equal(home.props.accountSignedIn, false);
   assert.deepEqual(home.props.catalog, catalog);
   assert.equal(reporter.type, "website-performance"); assert.equal(reporter.props.token, "signed");
   const [contact, contactReporter] = (await visit(["pages", "contact"], { quote: product.segment })).props.children!;
@@ -149,7 +152,10 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   assert.equal(contactReporter.type, "website-performance");
   assert.equal((await visit(["blog"])).props.children?.[0].type, "public-website");
   assert.equal((await visit(["blog", "company-news"])).props.children?.[0].type, "public-website");
+  signedIn = true;
   const [products] = (await visit(["products"], { q: "PLA", productsPage: "2" })).props.children!;
+  assert.equal(products.props.accountSignedIn, true);
+  assert.doesNotMatch(JSON.stringify(products.props), /customer@example\.test/);
   assert.equal(products.props.catalogSearch, "PLA");
   assert.equal(products.props.catalog, catalog);
   const [detail, productReporter] = (await visit(["products", product.segment], { from: "products", section: "products", productsPage: "2", q: "PLA" })).props.children!;
@@ -171,7 +177,7 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   await assert.rejects(visit(["blog/company-news"]), /not-found/);
   await assert.rejects(visit(["products", "PLA-UNI"]), /not-found/);
   assert.equal(reads, before);
-  for (const page of ["account", "account/sign-in", "account/sign-up"]) {
+  for (const page of ["account", "account/sign-in", "account/sign-up", "account/orders", "account/billing", "account/messages", "account/pages/guide"]) {
     const account = await visit(page.split("/"));
     assert.equal(account.type, "website-account");
     assert.equal(account.props.page, page);
@@ -192,39 +198,64 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   assert.deepEqual(productReads, [[tenantA, product.segment], [tenantA, product.segment], [tenantA, "~bWlzc2luZw"]]);
 });
 
-test("website account routes show credential forms and require an account session for the dashboard", async () => {
-  const design = websiteTools.publicWebsiteDesign(designTools.defaultPortalDesign());
+test("storefront accounts open published portal pages without any invoice access", async () => {
+  const published = designTools.defaultPortalDesign();
+  published.website = websiteTools.portalWebsiteDesign(published);
+  published.website.pages[0].sections.push(websiteTools.createWebsiteSection("products", "catalog"));
+  published.sections.push(
+    { id: "guide", type: "content", title: "Customer guide", body: "Published account content", enabled: true },
+    { id: "hidden", type: "content", title: "Hidden", body: "Disabled account content", enabled: false },
+  );
+  const design = websiteTools.publicWebsiteDesign(published);
   const account = { id: "customer", email: "customer@example.test" };
   let signedIn = false;
-  let invoiceReads = 0;
+  let publishedReads = 0;
   const { createElement } = require("react") as typeof import("react");
   const { renderToStaticMarkup } = require("react-dom/server") as typeof import("react-dom/server");
   const { WebsiteAccountPage } = load<typeof import("../components/website-account-page.tsx")>("components/website-account-page.tsx", {
     "next/navigation": { redirect: (href: string) => { throw new Error(href); } },
     "@/components/portal-account-entry-preview": { WebsiteAccountCard: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) },
     "@/components/website-account-form": { WebsiteAccountForm: ({ mode }: { mode: string }) => createElement("form", { "data-mode": mode }) },
-    "@/components/website-account-dashboard": { WebsiteAccountDashboard: ({ invoices }: { invoices: unknown[] }) => createElement("ul", { "data-count": invoices.length }) },
+    "@/components/website-account-dashboard": { WebsiteAccountDashboard: "website-account-dashboard" },
     "@/lib/data/website-customer-account": { readWebsiteCustomerAccount: async (id: string) => { assert.equal(id, tenantA); return signedIn ? account : null; } },
-    "@/lib/data/website-customer-invoices": {
-      readWebsiteAccountInvoiceCandidate: async () => null,
-      readWebsiteAccountInvoices: async (id: string, member: typeof account) => { assert.equal(id, tenantA); assert.equal(member, account); invoiceReads++; return []; },
+    "@/lib/data/portal-design": {
+      findPublishedPortalDesign: async () => { assert.equal(currentWorkspaceContext()?.workspaceId, tenantA); publishedReads++; return published; },
     },
+    "@/lib/portal-website-blocks": websiteBlocks,
+    "@/lib/portal-website-design": websiteTools,
     "@/lib/portal-website-presentation": websitePresentation,
+    "@/lib/portal-website-routes": websiteRoutes,
+    "@/lib/workspace-context": { withWorkspaceContext },
   });
   const basePath = `/website/${tenantA}`;
-  const visit = (page: "account" | "account/sign-in" | "account/sign-up") => WebsiteAccountPage({ design, workspaceId: tenantA, basePath, page });
-  await assert.rejects(visit("account"), { message: `${basePath}/account/sign-in` });
-  assert.match(renderToStaticMarkup(await visit("account/sign-in")), /data-mode="sign-in"/);
-  assert.match(renderToStaticMarkup(await visit("account/sign-up")), /data-mode="sign-up"/);
-  assert.equal(invoiceReads, 0);
+  const visit = (page: websiteRoutes.WebsiteAccountRoute, prefix = basePath) => WebsiteAccountPage({ design, workspaceId: tenantA, basePath: prefix, page });
+  for (const page of ["account", "account/orders", "account/billing", "account/messages", "account/pages/guide"] as const) {
+    await assert.rejects(visit(page), { message: `${basePath}/account/sign-in` });
+  }
+  for (const mode of ["sign-in", "sign-up"] as const) {
+    const entry = renderToStaticMarkup(await visit(`account/${mode}`));
+    assert.ok(entry.includes(`data-mode="${mode}"`));
+    assert.doesNotMatch(entry, /invoice|secure link/i);
+  }
+  assert.equal(publishedReads, 0);
   signedIn = true;
   const signedInEntry = renderToStaticMarkup(await visit("account/sign-in"));
   assert.ok(signedInEntry.includes(`href="${basePath}/account">Go to your account`));
   assert.match(signedInEntry, /data-mode="sign-in"/);
-  const dashboard = renderToStaticMarkup(await visit("account"));
-  assert.match(dashboard, /customer@example\.test/);
-  assert.match(dashboard, /data-count="0"/);
-  assert.equal(invoiceReads, 1);
+  for (const prefix of [basePath, ""]) {
+    const dashboard = await visit("account", prefix);
+    assert.equal(dashboard.type, "website-account-dashboard");
+    assert.equal(dashboard.props.email, account.email);
+    assert.equal(dashboard.props.page, "home");
+    assert.equal(dashboard.props.websiteAccount.href, `${prefix}/account`);
+    assert.equal(dashboard.props.websiteAccount.catalogHref, `${prefix}/products`);
+    assert.equal(dashboard.props.websiteAccount.chatHref, `${prefix}/chat`);
+    assert.equal(dashboard.props.design.sections.some((section: { id: string }) => section.id === "guide"), true);
+    assert.doesNotMatch(JSON.stringify(dashboard.props), /Disabled account content/);
+  }
+  const custom = await visit("account/pages/guide");
+  assert.equal(custom.props.page, "pages/guide");
+  assert.equal(publishedReads, 3);
 });
 
 function createWebsiteRenderer() {
@@ -295,6 +326,9 @@ test("the storefront header shares the theme's branding, CRM search and navigati
     assert.ok(home.includes(`href="${basePath}/pages/contact"`));
     assert.match(home, /aria-label="Quote cart \(0\)"/);
     assert.ok(home.includes(`href="${basePath}/products">Products`));
+    const signedInHome = renderWebsite({ design, basePath, catalog, accountSignedIn: true });
+    assert.ok(signedInHome.includes(`class="pws-account" href="${basePath}/account" aria-label="Customer account"`));
+    assert.doesNotMatch(signedInHome, /account\/sign-(?:in|up)|example\.test\/trade/);
     const products = renderWebsite({ design, basePath, page: "products", catalog, catalogSearch: "PETG", catalogSkuOnly: true });
     assert.match(products, /pws-header-search.*value="PETG"/s);
     assert.equal(products.match(/role="search"/g)?.length, 1);
@@ -306,6 +340,8 @@ test("the storefront header shares the theme's branding, CRM search and navigati
   const compact = renderWebsite({ design: websiteTools.publicWebsiteDesign(draft), catalog });
   assert.match(compact, /pws-header-search/);
   assert.doesNotMatch(compact, /pws-header-nav|href="\/account\/|pws-utility-chat/);
+  const signedInCompact = renderWebsite({ design: websiteTools.publicWebsiteDesign(draft), catalog, accountSignedIn: true });
+  assert.match(signedInCompact, /class="pws-account" href="\/account"/);
   assert.equal(websiteTools.visibleWebsiteRoute(draft.website, "chat"), false);
   draft.website.header = { enabled: false };
   const hidden = renderWebsite({ design: websiteTools.publicWebsiteDesign(draft), page: "products", catalog });

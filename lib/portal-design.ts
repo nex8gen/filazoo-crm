@@ -271,6 +271,7 @@ export const portalWebsiteSchema = z.object({
 export const portalDesignSchema = z.object({
   brandName: portalBrandNameSchema,
   logoUrl: websiteImageUrlSchema,
+  faviconUrl: websiteImageUrlSchema.transform(url => url || undefined).optional(),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Choose a six-digit hex color."),
   theme: z.enum(["minimal", "soft", "bold"]),
   layout: z.enum(["columns", "stacked"]),
@@ -307,10 +308,10 @@ export type PortalDesignView = { draft: PortalDesign; published: PortalDesign | 
 
 export { defaultPortalDesign, portalAccentForeground } from "./portal-design-defaults.ts";
 
-export function portalSectionEnabled(design: PortalDesign, type: PortalSection["type"]) {
+export function portalSectionEnabled(design: Pick<PortalDesign, "sections">, type: PortalSection["type"]) {
   return design.sections.some(section => section.type === type && section.enabled);
 }
-export function portalFeatureAllowed(design: PortalDesign, feature: "downloadInvoice" | "sendMessages") {
+export function portalFeatureAllowed(design: Pick<PortalDesign, "features" | "sections">, feature: "downloadInvoice" | "sendMessages") {
   return design.features[feature] && portalSectionEnabled(design, feature === "downloadInvoice" ? "invoice" : "messages");
 }
 export function canManagePortal(role: string) { return role === "admin"; }

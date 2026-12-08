@@ -12,10 +12,10 @@ import { PortalLocalTime } from "@/components/portal-local-time";
 import { InvoicePaper } from "@/components/invoice-paper";
 import { formatMoney } from "@/lib/invoices";
 import type { AppLanguage } from "@/lib/app-language";
-import { shipmentLabels, type PortalData } from "@/lib/customer-portal";
+import { shipmentLabels, type PortalData, type PortalEntryDesign } from "@/lib/customer-portal";
 import { portalFeatureAllowed } from "@/lib/portal-design";
 import { portalPageHref, portalPages, type PortalPage } from "@/lib/portal-themes";
-import { portalWebsitePresentation } from "@/lib/portal-website-presentation";
+import { portalWebsitePresentation, portalWebsiteText } from "@/lib/portal-website-presentation";
 import "./portal-app.css";
 
 const steps = [{ value: "confirmed", label: "Confirmed", icon: Check }, { value: "in_production", label: "In production", icon: Package }, { value: "shipped", label: "Shipped", icon: Truck }, { value: "completed", label: "Completed", icon: CircleCheck }];
@@ -25,15 +25,20 @@ function portalDate(value: string, language: AppLanguage) {
   const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(language, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
-function PortalPageLink({ pageId, active, preview, invoiceId, onNavigate, className, children }: { pageId: string; active?: boolean; preview: boolean; invoiceId: string; onNavigate?: (page: string) => void; className?: string; children: ReactNode }) {
+function PortalPageLink({ pageId, active, preview, href, onNavigate, className, children }: { pageId: string; active?: boolean; preview: boolean; href: string; onNavigate?: (page: string) => void; className?: string; children: ReactNode }) {
   return preview ? <Button type="button" variant="ghost" className={className} aria-current={active ? "page" : undefined} onClick={() => onNavigate?.(pageId)}>{children}</Button>
-    : <Button variant="ghost" nativeButton={false} render={<Link href={portalPageHref(invoiceId, pageId)} />} className={className} aria-current={active ? "page" : undefined}>{children}</Button>;
+    : <Button variant="ghost" nativeButton={false} render={<Link href={href} />} className={className} aria-current={active ? "page" : undefined}>{children}</Button>;
 }
-export function PortalExperience({ data, preview = false, invoiceId = "preview", page = "home", onPageChange, onWebsiteHome, busy = false, refreshing = false, onRefresh, onSignout, security, composer, notifications, conversation, onConversationScroll }: {
-  data: PortalData; preview?: boolean; invoiceId?: string; page?: string; onPageChange?: (page: string) => void; busy?: boolean; refreshing?: boolean;
+export type PortalExperienceData = Omit<PortalData, "design"> & {
+  design: Omit<PortalData["design"], "website"> & Pick<PortalEntryDesign, "website">;
+};
+export type PortalWebsiteAccountLinks = { href: string; websiteHref: string; catalogHref?: string; chatHref?: string; contactHref?: string };
+
+export function PortalExperience({ data, preview = false, invoiceId = "preview", page = "home", onPageChange, onWebsiteHome, websiteAccount, busy = false, refreshing = false, onRefresh, onSignout, security, composer, notifications, conversation, onConversationScroll }: {
+  data: PortalExperienceData; preview?: boolean; invoiceId?: string; page?: string; onPageChange?: (page: string) => void; busy?: boolean; refreshing?: boolean;
   onRefresh?: () => void; onSignout?: () => void; security?: ReactNode; composer?: ReactNode; notifications?: ReactNode;
   conversation?: RefObject<HTMLDivElement | null>; onConversationScroll?: () => void;
-  onWebsiteHome?: () => void;
+  onWebsiteHome?: () => void; websiteAccount?: PortalWebsiteAccountLinks;
 }) {
   const design = data.design;
   const presentation = portalWebsitePresentation(design);
@@ -62,10 +67,15 @@ export function PortalExperience({ data, preview = false, invoiceId = "preview",
   const heading = ["Your order, at a glance.", "Everything you need. One place."].includes(design.heading) ? "" : design.heading;
   const welcome = ["Everything you need, all in one place.", "Your orders, invoices, and conversations, always within reach."].includes(design.welcome) ? "" : design.welcome;
   const footer = design.footer === "Invoice, order updates, and a team that has your back." ? "" : design.footer;
-  const initials = data.customerName.split(/\s+/).slice(0, 2).map(name => name[0]).join("").toUpperCase() || "C";
+  const initials = (data.customerName || data.email).split(/\s+/).slice(0, 2).map(name => name[0]).join("").toUpperCase() || "C";
+  const pageHref = (id: string) => websiteAccount
+    ? `${websiteAccount.href}${id === "home" ? "" : `/${id.split("/").map(encodeURIComponent).join("/")}`}`
+    : portalPageHref(invoiceId, id);
+  const supportLink = websiteAccount?.chatHref ? { href: websiteAccount.chatHref, label: "Chat support" as const }
+    : websiteAccount?.contactHref ? { href: websiteAccount.contactHref, label: "Contact sales" as const } : undefined;
   const navLink = (item: PortalPage) => {
     const Icon = pageIcons[item.type];
-    return <PortalPageLink key={item.id} pageId={item.id} active={page === item.id} preview={preview} invoiceId={invoiceId} onNavigate={onPageChange} className="cpa-nav-link"><Icon /><span data-no-translate={item.type === "content" || undefined}>{item.label}</span>{item.type === "messages" && data.messages.length > 0 && <small>{data.messages.length}</small>}</PortalPageLink>;
+    return <PortalPageLink key={item.id} pageId={item.id} active={page === item.id} preview={preview} href={pageHref(item.id)} onNavigate={onPageChange} className="cpa-nav-link"><Icon /><span data-no-translate={item.type === "content" || undefined}>{item.label}</span>{item.type === "messages" && data.messages.length > 0 && <small>{data.messages.length}</small>}</PortalPageLink>;
   };
   const quickPages = pages.filter(item => item.type !== "home" && item.type !== "content");
   const primaryPages = pages.filter(item => item.type !== "content");
@@ -84,7 +94,8 @@ export function PortalExperience({ data, preview = false, invoiceId = "preview",
         <div className="cpa-mobile-brand" data-no-translate>{design.brandName}</div>
         <h1 data-no-translate={Boolean(customTitle) || undefined}>{customTitle || current?.label || "Page unavailable"}</h1>
         <div className="cpa-topbar-actions">
-          {current?.type === "invoice" && download && <Button variant="outline" size="sm" nativeButton={false} render={<a href={preview ? undefined : `${endpoint}/pdf`} aria-disabled={preview} />}><Download />Download</Button>}
+          {current?.type === "invoice" && invoice && download && <Button variant="outline" size="sm" nativeButton={false} render={<a href={preview ? undefined : `${endpoint}/pdf`} aria-disabled={preview} />}><Download />Download</Button>}
+          {websiteAccount && <Button variant="ghost" size="sm" nativeButton={false} render={<a href={websiteAccount.websiteHref} />}><ArrowUpRight />{portalWebsiteText(language, "Back to website")}</Button>}
           {canSwitchLanguage && <select aria-label="Change language" className="h-8 rounded-md border bg-background px-2 text-sm" value={language} onChange={event => selectLanguage(event.target.value === "zh-CN" ? "zh-CN" : "en")}>
             <option value="en" lang="en" data-no-translate>English</option>
             <option value="zh-CN" lang="zh-CN" data-no-translate>简体中文</option>
@@ -100,15 +111,18 @@ export function PortalExperience({ data, preview = false, invoiceId = "preview",
         {design.announcement && <div className="cpa-announcement"><span data-no-translate>{design.announcement}</span><ShieldCheck /></div>}
         <div className="cpa-page-content">{notifications}{security}
           {current?.type !== "content" && selectedSection?.body && !["All the details, whenever you need them", "A direct line to your sales team"].includes(selectedSection.body) && <p className="cpa-page-description" data-no-translate>{selectedSection.body}</p>}
-          {!current && <div className="cpa-unavailable"><LockKeyhole /><h1>This page isn’t available</h1><p>This page is hidden or has been removed from your portal.</p><PortalPageLink pageId="home" preview={preview} invoiceId={invoiceId} onNavigate={onPageChange}>Back to home<ArrowRight /></PortalPageLink></div>}
+          {!current && <div className="cpa-unavailable"><LockKeyhole /><h1>This page isn’t available</h1><p>This page is hidden or has been removed from your portal.</p><PortalPageLink pageId="home" preview={preview} href={pageHref("home")} onNavigate={onPageChange}>Back to home<ArrowRight /></PortalPageLink></div>}
           {current?.type === "home" && <>
             {(heading || welcome) && <div className="cpa-intro" data-no-translate>{heading && <h2>{heading}</h2>}{welcome && <p>{welcome}</p>}</div>}
             {overview && <section className="cpa-metrics" aria-label={overviewSection?.title ?? "Payment overview"}><Card size="sm" className="cpa-metric gap-0"><span className="cpa-metric-icon"><Wallet /></span><p>Outstanding balance</p><strong>{formatMoney(balance, overview.currency)}</strong><small>{status === "void" ? "No payment required" : balance ? `Due ${dateLabel(overview.dueDate)}` : "You're all settled"}</small></Card><Card size="sm" className="cpa-metric gap-0"><span className="cpa-metric-icon"><CheckCheck /></span><p>Payments received</p><strong>{formatMoney(overview.paid_minor, overview.currency)}</strong><small>of {formatMoney(overview.total_minor, overview.currency)} total</small></Card><Card size="sm" className="cpa-metric gap-0"><span className="cpa-metric-icon"><ReceiptText /></span><p>Payment status</p><strong className="cpa-status-value">{statusLabel(status)}</strong><small data-no-translate>{data.label}</small></Card></section>}
             
             <section className="cpa-shortcuts" aria-label="Your portal pages">{quickPages.map(item => {
               const Icon = pageIcons[item.type];
-              return <PortalPageLink key={item.id} pageId={item.id} preview={preview} invoiceId={invoiceId} onNavigate={onPageChange} className="cpa-shortcut"><span className={`cpa-shortcut-icon is-${item.type}`}><Icon /></span><h3>{item.label}</h3><span className="cpa-shortcut-action">{item.type === "tracking" ? "Track order" : item.type === "invoice" ? "View invoice" : "Open messages"}<ArrowRight /></span></PortalPageLink>;
-            })}</section>
+              return <PortalPageLink key={item.id} pageId={item.id} preview={preview} href={pageHref(item.id)} onNavigate={onPageChange} className="cpa-shortcut"><span className={`cpa-shortcut-icon is-${item.type}`}><Icon /></span><h3>{item.label}</h3><span className="cpa-shortcut-action">{item.type === "tracking" ? "Track order" : item.type === "invoice" ? "View invoice" : "Open messages"}<ArrowRight /></span></PortalPageLink>;
+            })}
+              {websiteAccount?.catalogHref && <Button variant="ghost" nativeButton={false} render={<a href={websiteAccount.catalogHref} />} className="cpa-shortcut whitespace-normal"><Package /><span>{portalWebsiteText(language, "Browse products and request quotes")}</span><span className="cpa-shortcut-action"><ArrowRight /></span></Button>}
+              {supportLink && <Button variant="ghost" nativeButton={false} render={<a href={supportLink.href} />} className="cpa-shortcut"><Headphones /><span>{portalWebsiteText(language, supportLink.label)}</span><span className="cpa-shortcut-action"><ArrowRight /></span></Button>}
+            </section>
             {shipment && <section className="cpa-latest"><span className="cpa-latest-icon"><Truck /></span><div><h3>{shipmentLabels[shipment.status]}</h3><span data-no-translate={Boolean(shipment.location || shipment.carrier) || undefined}>{shipment.location || shipment.carrier || "Your team is keeping your order up to date."}</span></div>{deliveryDate && <div className="cpa-latest-date"><Clock3 /><span>Estimated arrival<strong>{dateLabel(deliveryDate)}</strong></span></div>}</section>}
           </>}
           {current?.type === "tracking" && <>
@@ -123,7 +137,10 @@ export function PortalExperience({ data, preview = false, invoiceId = "preview",
             <section className="cpa-invoice-balance"><span className="cpa-panel-icon"><Wallet /></span><div><p>Balance on this invoice</p><strong>{formatMoney(invoice.status === "void" ? 0 : Math.max(0, invoice.total_minor - invoice.paid_minor), invoice.document.currency)}</strong></div><Badge variant="secondary" className="cpa-badge">{statusLabel(invoiceStatus)}</Badge></section>
             <Card className="cpa-panel gap-0 py-0"><div className="cpa-invoice-row"><span className="cpa-file-icon"><FileText /></span><div><h2 data-no-translate>{data.label}</h2><p>Issued {dateLabel(invoice.document.issueDate)}</p></div><div><span>Total</span><strong>{formatMoney(invoice.total_minor, invoice.document.currency)}</strong></div><div><span>Due date</span><strong>{dateLabel(invoice.document.dueDate)}</strong></div>{download && <a href={preview ? undefined : `${endpoint}/pdf`} aria-label="Download invoice PDF" aria-disabled={preview}><ArrowDownToLine /></a>}</div><details className="cpa-invoice-details"><summary>View invoice details<ChevronRight /></summary><div className="customer-invoice-preview" data-no-translate><InvoicePaper invoice={invoice} today={today} customerView /></div></details></Card>
           </>}
-          {current?.type === "messages" && <Card className="cpa-panel gap-0 py-0 cpa-chat"><div className="cpa-chat-heading"><span className="cpa-team-avatar"><Headphones /></span><div><h2>Your account team</h2></div><span><LockKeyhole />Private</span></div><div ref={conversation} onScroll={onConversationScroll} role="log" aria-label="Customer conversation" aria-live="polite" tabIndex={0} className="portal-conversation cpa-conversation">{data.messages.length ? data.messages.map(item => <article key={item.id} className={`cpa-message ${item.sender === "customer" ? "is-own" : ""}`}><span>{item.sender === "customer" ? "You" : "Account team"}</span><p data-no-translate>{item.body}</p><PortalLocalTime value={item.created_at} compact language={language} /></article>) : <div className="cpa-empty"><MessageCircle /><h3>No messages</h3></div>}</div>{sendAllowed ? preview ? <div className="cpa-demo-composer"><span>Write a message to your team…</span><Button disabled>Send message<ArrowUpRight /></Button></div> : composer : <p className="cpa-readonly"><LockKeyhole />Your team’s updates appear here. Customer replies are turned off.</p>}</Card>}
+          {current?.type === "invoice" && !invoice && websiteAccount && <Card className="cpa-panel gap-0 py-0"><div className="cpa-empty"><ReceiptText /><p>{portalWebsiteText(language, "No invoices yet.")}</p></div></Card>}
+          {current?.type === "messages" && (websiteAccount
+            ? <Card className="cpa-panel gap-0 py-0"><div className="cpa-empty"><MessageCircle /><p>No messages</p>{supportLink && sendAllowed && <Button variant="outline" nativeButton={false} render={<a href={supportLink.href} />}>{portalWebsiteText(language, supportLink.label)}<ArrowUpRight /></Button>}</div></Card>
+            : <Card className="cpa-panel gap-0 py-0 cpa-chat"><div className="cpa-chat-heading"><span className="cpa-team-avatar"><Headphones /></span><div><h2>Your account team</h2></div><span><LockKeyhole />Private</span></div><div ref={conversation} onScroll={onConversationScroll} role="log" aria-label="Customer conversation" aria-live="polite" tabIndex={0} className="portal-conversation cpa-conversation">{data.messages.length ? data.messages.map(item => <article key={item.id} className={`cpa-message ${item.sender === "customer" ? "is-own" : ""}`}><span>{item.sender === "customer" ? "You" : "Account team"}</span><p data-no-translate>{item.body}</p><PortalLocalTime value={item.created_at} compact language={language} /></article>) : <div className="cpa-empty"><MessageCircle /><h3>No messages</h3></div>}</div>{sendAllowed ? preview ? <div className="cpa-demo-composer"><span>Write a message to your team…</span><Button disabled>Send message<ArrowUpRight /></Button></div> : composer : <p className="cpa-readonly"><LockKeyhole />Your team’s updates appear here. Customer replies are turned off.</p>}</Card>)}
           {current?.type === "content" && <Card className="cpa-panel cpa-content-page" data-no-translate>{selectedSection?.body}</Card>}
           {(footer || design.supportEmail) && <footer className="cpa-footer">{footer && <p data-no-translate>{footer}</p>}{design.supportEmail && <a href={preview ? undefined : `mailto:${design.supportEmail}`}>Contact support<ArrowUpRight /></a>}</footer>}
         </div>

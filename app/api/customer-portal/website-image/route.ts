@@ -30,7 +30,8 @@ export async function POST(request: Request) {
 
       const form = await readWebsiteImageForm(request, "Choose an image to upload.");
       const image = await readWebsiteImageFile(form);
-      const imageUrl = await storeWebsiteImage(workspaceId, image);
+      const kind = form.get("kind") === "favicon" ? "favicon" : "image";
+      const imageUrl = await storeWebsiteImage(workspaceId, image, kind);
       return Response.json({ imageUrl }, { headers });
     });
   } catch (cause) {

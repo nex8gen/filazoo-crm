@@ -13,15 +13,16 @@ import { websitePageContentText } from "@/lib/website-page-content";
 
 function websiteMetadata(design: PublicWebsiteDesign | null, page: string, product?: WebsiteCatalogProduct | null): Metadata {
   const website = design && portalWebsiteDesign(design);
+  const icons = design?.faviconUrl ? { icon: design.faviconUrl } : undefined;
   if (page === "chat") {
     const label = portalWebsiteText(website?.appearance?.language ?? "en", "Chat support");
     const brand = website && visibleWebsiteRoute(website, page) ? website.header?.brandName || design?.brandName : undefined;
-    return { title: { absolute: brand ? `${label} · ${brand}` : label }, description: null, referrer: "no-referrer", robots: { index: false, follow: false } };
+    return { title: { absolute: brand ? `${label} · ${brand}` : label }, description: null, referrer: "no-referrer", robots: { index: false, follow: false }, icons: brand ? icons : undefined };
   }
   if (isWebsiteAccountRoute(page)) {
     const label = page === "account/sign-in" ? "Sign in" : page === "account/sign-up" ? "Sign up" : website?.header?.accountLabel || "Customer account";
     const brand = website?.header?.brandName || design?.brandName;
-    return { title: { absolute: brand ? `${label} · ${brand}` : label }, description: null, referrer: "no-referrer", robots: { index: false, follow: false } };
+    return { title: { absolute: brand ? `${label} · ${brand}` : label }, description: null, referrer: "no-referrer", robots: { index: false, follow: false }, icons };
   }
   if (!design || !website || (!product && !visibleWebsiteRoute(website, page))) {
     return { title: { absolute: "Website" }, description: null, referrer: "no-referrer" };
@@ -40,6 +41,7 @@ function websiteMetadata(design: PublicWebsiteDesign | null, page: string, produ
     title: { absolute: currentPage?.seoTitle || (label ? `${label} · ${brand}` : brand) },
     description: currentPage?.seoDescription || post?.excerpt || (currentPage?.bodyHtml && websitePageContentText(currentPage.bodyHtml).slice(0, 160)) || (website.announcement ?? design.announcement).trim() || null,
     referrer: "no-referrer",
+    icons,
   };
 }
 

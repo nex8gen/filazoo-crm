@@ -510,10 +510,10 @@
       "explanation": "Storefront customers register, sign in and sign out through their website's account forms. The server scopes those credentials and sessions to the website's workspace."
     },
     {
-      "surface": "app/api/customer/website-invoice/route.ts#POST",
+      "surface": "app/api/customer/website-chat/route.ts#POST",
       "mode": "internal",
       "tools": [],
-      "explanation": "Customers use their storefront account and a verified invoice portal session to link an invoice. The server checks current invoice access before opening a linked invoice."
+      "explanation": "Visitors send messages from the published website's chat. The server checks the website and scopes each message to the visitor's workspace and conversation."
     },
     {
       "surface": "app/api/customer/website-performance/route.ts#POST",
@@ -820,6 +820,12 @@
       "mode": "guided",
       "tools": [],
       "explanation": "Use Marketing campaigns to create and save a campaign, select audiences and exclusions, configure a connected sender and template, and review its content and recipient estimate before explicitly submitting a send or schedule. General chat must link to /email/campaigns and must not claim it sent a campaign."
+    },
+    {
+      "surface": "app/api/messenger/website/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Authorized staff reply to website support conversations in Messenger. General chat directs users to the conversation controls."
     },
     {
       "surface": "app/api/meta/lead-bridge/route.ts#POST",

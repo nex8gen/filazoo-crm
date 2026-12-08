@@ -8,7 +8,7 @@ import * as designTools from "../lib/portal-design.ts";
 import * as themeTools from "../lib/portal-themes.ts";
 import { portalWebsiteDesign } from "../lib/portal-website-design.ts";
 import { createWebsiteBlock, websiteSectionBlocks } from "../lib/portal-website-blocks.ts";
-import { websiteImagePath } from "../lib/website-image.ts";
+import { websiteFaviconImageIdSuffix, websiteImagePath } from "../lib/website-image.ts";
 import * as sharedContent from "../lib/website-shared-content.ts";
 
 test("every library template is valid and older saved portals retain their draft and live theme", () => {
@@ -41,6 +41,27 @@ test("library rename and restore preserve published content and reject stale or 
   assert.equal(restored.draft.heading, theme.design.heading);
   assert.equal(restored.publishedAt, live.publishedAt);
   assert.equal(themeTools.portalThemeHasChanges(restored, theme.id), false);
+});
+
+test("theme favicons stay in their own drafts until published, including removal", async () => {
+  const { api } = dataModule();
+  const editor = await api.addPortalTheme(0, "admin", { templateId: "studio" });
+  const theme = editor.saved.themes!.find(item => item.id === editor.themeId)!;
+  const faviconUrl = websiteImagePath("29ff5b92-60b9-46c6-918c-8d05daa4299f", `843265ed-1c73-4be0-9f87-a47554e087ef${websiteFaviconImageIdSuffix}`);
+  const live = await api.savePortalDesign(theme.design, editor.saved.revision, true, "admin", theme.id);
+  const saved = await api.savePortalDesign({ ...theme.design, faviconUrl }, live.revision, false, "admin", theme.id);
+  const reloaded = await api.getPortalDesign();
+  assert.equal(reloaded.themes!.find(item => item.id === theme.id)?.design.faviconUrl, faviconUrl);
+  assert.equal(reloaded.themes!.find(item => item.id === "current")?.design.faviconUrl, undefined);
+  assert.equal(reloaded.published?.faviconUrl, undefined);
+
+  const published = await api.savePortalDesign(saved.draft, saved.revision, true, "admin", theme.id);
+  assert.equal(published.published?.faviconUrl, faviconUrl);
+  const removed = await api.savePortalDesign({ ...published.draft, faviconUrl: undefined }, published.revision, false, "admin", theme.id);
+  assert.equal(removed.draft.faviconUrl, undefined);
+  assert.equal(removed.published?.faviconUrl, faviconUrl);
+  const republished = await api.savePortalDesign(removed.draft, removed.revision, true, "admin", theme.id);
+  assert.equal(republished.published?.faviconUrl, undefined);
 });
 
 test("removing drafts cannot remove the live or last theme and simultaneous library changes cannot overwrite each other", async () => {

@@ -14,7 +14,8 @@ const invoice = { id: invoiceId, number: 123, status: "issued", company_id: null
 const row = (id: string, sender: "customer" | "staff", minute: number, body = id): WebsiteMessageRow => ({ id, invoice_id: invoiceId, sender, body, created_at: "2026-11-27T00:" + String(minute).padStart(2, "0") + ":00.000Z", invoice });
 const guestRow = { id: "guest-message", thread_id: invoiceId, sender: "customer" as const, body: "Guest question", created_at: "2026-11-27T00:02:00.000Z", thread: { id: invoiceId, expires_at: "2099-01-01T00:00:00.000Z" } };
 class PortalError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
+  readonly status: number;
+  constructor(message: string, status = 400) { super(message); this.status = status; }
 }
 const portalHeaders = { "Cache-Control": "private, no-store" };
 const routeDeps = {

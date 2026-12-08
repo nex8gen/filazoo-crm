@@ -4,6 +4,7 @@ import { workspaceHasFeature } from "@/lib/billing/feature-access";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
 import { readPublicWebsitePublication } from "@/lib/data/public-website";
 import { readWebsiteCatalogProduct } from "@/lib/data/website-catalog";
+import { readWebsiteCustomerAccount } from "@/lib/data/website-customer-account";
 import { readWebsitePageCommerce, websiteCatalogReturnHref, type WebsiteSearchParams } from "@/lib/data/website-page-commerce";
 import { portalRequestHost } from "@/lib/portal-domains";
 import { defaultPortalDesign } from "@/lib/portal-design";
@@ -30,11 +31,13 @@ export async function PortalDomainPage({ page = "home", searchParams }: { page?:
   const productSegment = websiteProductRouteSegment(page);
   const product = productSegment && publication.status === "published" ? await readWebsiteCatalogProduct(domain.workspace_id, productSegment) : undefined;
   if (productSegment ? !product : !visibleWebsiteRoute(website, page)) notFound();
+  const account = publication.status === "published" && website.header?.enabled !== false
+    ? readWebsiteCustomerAccount(domain.workspace_id).catch(() => null) : null;
   const commerce = product ? { product, catalogReturn: websiteCatalogReturnHref(website, "", await searchParams) }
     : publication.status === "published" ? await readWebsitePageCommerce(domain.workspace_id, website, page, searchParams) : {};
   const token = publication.status === "published" && hostname ? mintWebsitePerformanceToken(domain.workspace_id, hostname) : null;
   return <>
-    <PortalWebsite design={design} page={page} workspaceKey={domain.workspace_id} {...commerce} />
+    <PortalWebsite design={design} page={page} workspaceKey={domain.workspace_id} accountSignedIn={Boolean(await account)} {...commerce} />
     {token && <WebsitePerformanceReporter workspaceId={domain.workspace_id} token={token} />}
   </>;
 }

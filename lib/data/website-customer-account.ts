@@ -7,7 +7,6 @@ import { workspaceIdSchema } from "../workspaces";
 import { PortalError } from "./customer-portal";
 
 type WebsiteCustomerAccount = { id: string; email: string };
-type WebsiteCustomerSession = WebsiteCustomerAccount & { sessionHash: string };
 
 const sessionLifetimeSeconds = 7 * 86400;
 const validToken = /^[A-Za-z0-9_-]{43}$/;
@@ -22,7 +21,7 @@ function sessionHash(token?: string) {
   return token && validToken.test(token) ? portalHash(token) : null;
 }
 
-export async function readWebsiteCustomerSession(workspaceId: string): Promise<WebsiteCustomerSession | null> {
+export async function readWebsiteCustomerAccount(workspaceId: string): Promise<WebsiteCustomerAccount | null> {
   const tenant = workspaceIdSchema.safeParse(workspaceId);
   if (!tenant.success) return null;
   const hash = sessionHash((await cookies()).get(sessionCookie(tenant.data))?.value);
@@ -34,13 +33,8 @@ export async function readWebsiteCustomerSession(workspaceId: string): Promise<W
       .eq("workspace_id", tenant.data).eq("token_hash", hash).gt("expires_at", new Date().toISOString())
       .maybeSingle<{ account: WebsiteCustomerAccount }>();
     if (error) throw error;
-    return data ? { ...data.account, sessionHash: hash } : null;
+    return data?.account ?? null;
   });
-}
-
-export async function readWebsiteCustomerAccount(workspaceId: string): Promise<WebsiteCustomerAccount | null> {
-  const session = await readWebsiteCustomerSession(workspaceId);
-  return session ? { id: session.id, email: session.email } : null;
 }
 
 /** The route has already checked that the host serves this workspace's published website. */

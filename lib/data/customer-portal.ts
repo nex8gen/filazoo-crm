@@ -30,11 +30,11 @@ export async function portalAccount(email: string) {
   if (error) throw error;
   return data as { email: string; password_hash: string | null; credential_version: number } | null;
 }
-export async function issuePortalSession(invoiceId: string, email: string, version: number, kind: "qr" | "member", websiteSessionHash?: string) {
+export async function issuePortalSession(invoiceId: string, email: string, version: number, kind: "qr" | "member") {
   const db = createSupabaseAdmin();
   const token = portalToken();
   const maxAge = kind === "member" ? 7 * 86400 : 3600;
-  const { error } = await db.from("customer_portal_sessions").insert({ token_hash: portalHash(token), invoice_id: invoiceId, email: portalEmail(email), credential_version: version, kind, expires_at: new Date(Date.now() + maxAge * 1000).toISOString(), ...(websiteSessionHash && { website_session_hash: websiteSessionHash }) });
+  const { error } = await db.from("customer_portal_sessions").insert({ token_hash: portalHash(token), invoice_id: invoiceId, email: portalEmail(email), credential_version: version, kind, expires_at: new Date(Date.now() + maxAge * 1000).toISOString() });
   if (error) throw error;
   const jar = await cookies();
   const old = jar.get(portalCookie)?.value;
@@ -53,26 +53,16 @@ export async function portalSession(invoiceId?: string, challenge = false) {
   const result = await db.from("customer_portal_sessions").select(`${sessionFields},website_session_hash`).eq("token_hash", tokenHash).maybeSingle();
   let session = result.data;
   if (result.error?.code === "42703" && result.error.message.includes("website_session_hash")) {
-    // Invoice QR links can still open while a database awaits the website account migration.
+    // Databases without the retired website invoice bridge only hold invoice sessions.
     const legacy = await db.from("customer_portal_sessions").select(sessionFields).eq("token_hash", tokenHash).maybeSingle();
     if (legacy.error) throw legacy.error;
     session = legacy.data && { ...legacy.data, website_session_hash: null };
   } else if (result.error) throw result.error;
-  if (!session || Date.parse(session.expires_at) <= Date.now() || (invoiceId && session.invoice_id !== invoiceId)) throw new PortalError("Your session expired. Please scan your invoice QR code again.", 401);
+  // Sessions issued by the retired bridge must never grant independent invoice access.
+  if (!session || session.website_session_hash !== null || Date.parse(session.expires_at) <= Date.now() || (invoiceId && session.invoice_id !== invoiceId)) throw new PortalError("Your session expired. Please scan your invoice QR code again.", 401);
   const [account, invoice] = await Promise.all([portalAccount(session.email), getInvoice(session.invoice_id)]);
   if (!account || !invoice || invoice.status === "draft" || portalEmail(invoice.document.customerEmail) !== session.email) throw new PortalError("This customer link is no longer available.", 403);
   if (!challenge && account.password_hash && (session.kind !== "member" || session.credential_version !== account.credential_version)) throw new PortalError("Sign in with your customer password to continue.", 401);
-  if (session.website_session_hash) {
-    const unavailable = () => new PortalError("Open this invoice from your website account again.", 401);
-    if (challenge || !account.password_hash || session.credential_version !== account.credential_version) throw unavailable();
-    const { readWebsiteCustomerSession } = await import("./website-customer-account");
-    const websiteSession = await readWebsiteCustomerSession(session.workspace_id);
-    if (!websiteSession || websiteSession.sessionHash !== session.website_session_hash || websiteSession.email !== account.email) throw unavailable();
-    const { data: link, error: linkError } = await db.from("website_customer_invoice_links").select("invoice_id")
-      .eq("website_account_id", websiteSession.id).eq("invoice_id", invoice.id).eq("credential_version", account.credential_version).maybeSingle();
-    if (linkError) throw linkError;
-    if (!link) throw unavailable();
-  }
   return { session, account, invoice };
 }
 export async function loadPortalData(id: string): Promise<PortalData> {

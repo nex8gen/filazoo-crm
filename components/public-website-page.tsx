@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getPublicWebsite } from "@/lib/data/public-website";
 import { readWebsiteCatalogProduct } from "@/lib/data/website-catalog";
+import { readWebsiteCustomerAccount } from "@/lib/data/website-customer-account";
 import { readWebsitePageCommerce, websiteCatalogReturnHref, type WebsiteSearchParams } from "@/lib/data/website-page-commerce";
 import { portalRequestHost } from "@/lib/portal-domains";
 import { portalWebsiteDesign, visibleWebsiteRoute } from "@/lib/portal-website-design";
@@ -25,12 +26,13 @@ export async function PublicWebsitePage({ params, searchParams }: { params: Prom
   const productSegment = websiteProductRouteSegment(page);
   const product = productSegment ? await readWebsiteCatalogProduct(workspaceId, productSegment) : undefined;
   if (productSegment ? !product : !visibleWebsiteRoute(website, page)) notFound();
+  const account = website.header?.enabled !== false ? readWebsiteCustomerAccount(workspaceId).catch(() => null) : null;
   const commerce = product ? { product, catalogReturn: websiteCatalogReturnHref(website, basePath, await searchParams) }
     : await readWebsitePageCommerce(workspaceId, website, page, searchParams);
   const hostname = portalRequestHost((await headers()).get("host") || "");
   const token = hostname ? mintWebsitePerformanceToken(workspaceId, hostname) : null;
   return <>
-    <PortalWebsite design={design} page={page} basePath={basePath} workspaceKey={workspaceId} {...commerce} />
+    <PortalWebsite design={design} page={page} basePath={basePath} workspaceKey={workspaceId} accountSignedIn={Boolean(await account)} {...commerce} />
     {token && <WebsitePerformanceReporter workspaceId={workspaceId} token={token} />}
   </>;
 }

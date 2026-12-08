@@ -10,7 +10,7 @@ export { websiteMenuHref, websiteMenuRoute };
 type PublicPortalWebsite = PortalWebsite & {
   header?: NonNullable<PortalWebsite["header"]> & { mobileNavigation?: WebsiteMenuItem[] };
 };
-export type PublicWebsiteDesign = Pick<PortalDesign, "brandName" | "logoUrl" | "accent" | "theme" | "announcement" | "footer" | "supportEmail"> & {
+export type PublicWebsiteDesign = Pick<PortalDesign, "brandName" | "logoUrl" | "faviconUrl" | "accent" | "theme" | "announcement" | "footer" | "supportEmail"> & {
   website?: PublicPortalWebsite;
 };
 
@@ -113,8 +113,8 @@ export function visibleWebsiteNavigation(navigation: WebsiteMenuItem[], website:
 }
 
 export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
-  const { brandName, logoUrl, accent, theme, announcement, footer, supportEmail, website } = design;
-  const published = { brandName, logoUrl, accent, theme, announcement, footer, supportEmail };
+  const { brandName, logoUrl, faviconUrl, accent, theme, announcement, footer, supportEmail, website } = design;
+  const published = { brandName, logoUrl, ...(faviconUrl && { faviconUrl }), accent, theme, announcement, footer, supportEmail };
   if (!website) return { ...published, website };
 
   const publicSite = { ...website };

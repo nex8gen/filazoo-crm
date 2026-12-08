@@ -8,15 +8,14 @@ import { portalWebsiteText } from "@/lib/portal-website-presentation";
 export type WebsiteAccountMode = "sign-in" | "sign-up";
 type WebsiteLanguage = Parameters<typeof portalWebsiteText>[0];
 
-export async function submitWebsiteAccount<T extends { action: string }>(workspaceId: string, payload: T, endpoint = "/api/customer/website-account") {
-  const response = await fetch(endpoint, {
+export async function submitWebsiteAccount(workspaceId: string, payload: { action: "sign-out" } | { action: WebsiteAccountMode; email: string; password: string }) {
+  const response = await fetch("/api/customer/website-account", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...payload, workspaceId }),
   });
-  const result: { error?: string; href?: string } | null = await response.json().catch(() => null);
+  const result: { error?: string } | null = await response.json().catch(() => null);
   if (!response.ok || !result) throw new Error(result?.error || "Something went wrong. Please try again.");
-  return result;
 }
 
 export function WebsiteAccountForm({ mode, language, workspaceId, accountHref }: {

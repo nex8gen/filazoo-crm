@@ -192,10 +192,10 @@ function CatalogSearch({ action, query, skuOnly, header = false, disabled, loadi
   </form>;
 }
 
-export function PortalWebsite({ design, page = "home", preview = false, previewDevice, thumbnail = false, basePath = "", workspaceKey = basePath, starterPage, catalog, catalogSearch, catalogSkuOnly, catalogUnavailable, catalogLoading, onCatalogPageChange, onCatalogSearch, catalogReturn, product, quoteProduct, onPageChange, selectedSection, selectedSectionArea, onSectionSelect, selectedElement, onElementSelect }: {
+export function PortalWebsite({ design, page = "home", preview = false, previewDevice, thumbnail = false, basePath = "", workspaceKey = basePath, accountSignedIn = false, starterPage, catalog, catalogSearch, catalogSkuOnly, catalogUnavailable, catalogLoading, onCatalogPageChange, onCatalogSearch, catalogReturn, product, quoteProduct, onPageChange, selectedSection, selectedSectionArea, onSectionSelect, selectedElement, onElementSelect }: {
   design: PublicWebsiteDesign; page?: string; preview?: boolean; thumbnail?: boolean; basePath?: string; starterPage?: PortalWebsitePage; catalog?: WebsiteCatalogPage; product?: WebsiteCatalogProduct; onPageChange?: (page: string) => void;
   previewDevice?: "desktop" | "mobile";
-  workspaceKey?: string; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogLoading?: boolean;
+  workspaceKey?: string; accountSignedIn?: boolean; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogLoading?: boolean;
   onCatalogPageChange?: (page: number) => void; onCatalogSearch?: (query: string, skuOnly?: boolean) => void;
   catalogReturn?: string; quoteProduct?: WebsiteCatalogProduct;
   selectedSection?: string; selectedSectionArea?: PortalWebsiteSectionArea; onSectionSelect?: (id: string, area: PortalWebsiteSectionArea) => void;
@@ -429,11 +429,13 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
       : previewDevice === "desktop" || headerLinks === mobileHeaderLinks ? headerMenu(headerLinks)
         : <>{headerMenu(headerLinks, " pws-header-desktop")}{headerMenu(mobileHeaderLinks, " pws-header-mobile")}</>
   );
+  const signedIn = accountSignedIn && !preview && !thumbnail;
   const legacyShowAccount = header?.showAccount !== false;
-  const showSignIn = header?.showSignIn ?? legacyShowAccount;
-  const showSignUp = header?.showSignUp ?? (storefrontHeader && legacyShowAccount);
-  const accountLabel = header?.accountLabel || t("Sign in");
-  const accountLink = showSignIn && destination("account/sign-in", <><UserRound aria-hidden="true" /><span>{accountLabel}</span></>, "pws-account", accountLabel);
+  const showSignIn = !signedIn && (header?.showSignIn ?? legacyShowAccount);
+  const showSignUp = !signedIn && (header?.showSignUp ?? (storefrontHeader && legacyShowAccount));
+  const accountLabel = signedIn ? t("Customer account") : header?.accountLabel || t("Sign in");
+  const accountLink = (signedIn || showSignIn) && destination(signedIn ? "account" : "account/sign-in",
+    <><UserRound aria-hidden="true" /><span>{accountLabel}</span></>, "pws-account", accountLabel);
   const utilityEmail = storefrontHeader && footer?.enabled !== false && footer?.showEmail !== false ? safeWebsiteLink(`mailto:${footerEmail}`) : undefined;
   const contactFragment = quoteTarget?.route === "home" && quoteTarget.sectionId ? `section-${quoteTarget.sectionId}` : undefined;
   const registration = showSignUp && (headerDestination(header?.registrationLink, t("Register"), "pws-register")
@@ -464,6 +466,7 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
       {showSignUp && destination("account/sign-up", t("Sign up"))}
     </div>
   </details>;
+  const accountAction = signedIn ? accountLink : accountMenu;
   const cartButton = showQuoteCart && <button type="button" className="pws-header-cart" aria-haspopup="dialog" aria-label={`${t("Quote cart")} (${cart.count})`} onClick={() => setCartOpen(true)}>
     <ShoppingCart aria-hidden="true" /><span>{t("Quote cart")}</span><small className="pws-cart-count">{cart.count}</small>
   </button>;
@@ -483,7 +486,7 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
             if (surface.current) surface.current.scrollTop = 0;
             onCatalogSearch(query, skuOnly);
           })} />}
-        {(accountMenu || cartButton) && <div className="pws-header-actions">{accountMenu}{cartButton}</div>}
+        {(accountAction || cartButton) && <div className="pws-header-actions">{accountAction}{cartButton}</div>}
       </div>
       {primaryNav}
     </> : <>{brand}{primaryNav}{accountLink}{showSignUp && destination("account/sign-up", t("Sign up"), "pws-account pws-register")}</>}

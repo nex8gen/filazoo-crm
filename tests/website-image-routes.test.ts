@@ -146,9 +146,10 @@ function loadWebsiteImageUpload(activeViewer: typeof viewer | null = viewer, has
     "@/lib/data/website-images": images, "@/lib/data/website-image-upload": imageUpload,
     "@/lib/portal-design": portalDesign, "@/lib/workspace-context": workspaceContext,
   });
-  const submit = (file: File, origin = "http://localhost:3000") => {
+  const submit = (file: File, origin = "http://localhost:3000", kind?: "favicon") => {
     const form = new FormData();
     form.set("file", file);
+    if (kind) form.set("kind", kind);
     return POST(new Request("http://localhost:3000/api/customer-portal/website-image", {
       method: "POST", headers: { Origin: origin }, body: form,
     }));
@@ -167,6 +168,26 @@ test("Theme settings uploads an image independently of AI and validates image co
   assert.equal((await submit(new File(["not a PNG"], "logo.png", { type: "image/png" }))).status, 400);
   const tooLarge = new File([new Uint8Array(websiteImage.maxWebsiteImageUploadBytes + 1)], "large.png", { type: "image/png" });
   assert.equal((await submit(tooLarge)).status, 413);
+  assert.equal(uploads.length, 1);
+});
+
+test("Theme settings stores a favicon as a square PNG with transparent padding", async () => {
+  const { submit, uploads } = loadWebsiteImageUpload();
+  const file = new File([png], "favicon.png", { type: "image/png" });
+  const response = await submit(file, undefined, "favicon");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { imageUrl: `${imageUrl}-favicon` });
+  assert.equal(uploads[0].path, `${workspaceId}/website-images/${imageId}.png`);
+  assert.equal(uploads[0].headers.get("content-type"), "image/png");
+  const image = sharp(uploads[0].data);
+  const { format, width, height } = await image.metadata();
+  assert.deepEqual([format, width, height], ["png", 48, 48]);
+  const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.channels, 4);
+  assert.equal(data[3], 0, "the first corner is transparent");
+  assert.equal(data[(24 * info.width + 24) * info.channels + 3], 255, "the center retains the uploaded image");
+  const invalid = new File(["not an image"], "favicon.png", { type: "image/png" });
+  assert.equal((await submit(invalid, undefined, "favicon")).status, 400);
   assert.equal(uploads.length, 1);
 });
 

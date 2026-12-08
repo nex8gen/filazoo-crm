@@ -8,7 +8,7 @@ import { workspaceWebsitePath } from "@/lib/data/public-website";
 import type { PortalWebsiteBlock } from "@/lib/portal-design";
 import { safeWebsiteLink } from "@/lib/portal-website-blocks";
 import type { PublicWebsiteDesign } from "@/lib/portal-website-design";
-import { websiteImagePath, websiteImageUploadTypes } from "@/lib/website-image";
+import { websiteFaviconImageIdSuffix, websiteImageFile, websiteImagePath, websiteImageUploadTypes } from "@/lib/website-image";
 
 const rasterFormats = new Set(["jpeg", "png", "webp", "gif", "heif"]);
 const rasterTypes = new Set<string>(websiteImageUploadTypes);
@@ -23,8 +23,8 @@ export class WebsiteImageStorageError extends Error {
   constructor(cause: unknown) { super("Could not store the website image.", { cause }); }
 }
 
-function objectPath(workspaceId: string, imageId: string) {
-  return `${workspaceId}/website-images/${imageId}.webp`;
+function objectPath(workspaceId: string, fileName: string) {
+  return `${workspaceId}/website-images/${fileName}`;
 }
 
 /** The legacy route alias resolves to the same UUID used for public website URLs. */
@@ -34,7 +34,7 @@ export async function websiteImageWorkspaceId(workspaceId: string) {
 
 export function websiteUsesImage(design: PublicWebsiteDesign, imageUrl: string) {
   const header = design.website?.header;
-  if (design.logoUrl === imageUrl || (header?.enabled !== false && header?.showLogo !== false
+  if (design.faviconUrl === imageUrl || design.logoUrl === imageUrl || (header?.enabled !== false && header?.showLogo !== false
     && (header?.logoUrl === imageUrl || header?.mobileLogoUrl === imageUrl))) return true;
 
   function blockUsesImage(block: PortalWebsiteBlock): boolean {
@@ -51,7 +51,7 @@ export function websiteUsesImage(design: PublicWebsiteDesign, imageUrl: string) 
   })));
 }
 
-async function normalizeWebsiteImage(bytes: Uint8Array) {
+async function normalizeWebsiteImage(bytes: Uint8Array, favicon: boolean) {
   if (!bytes.length || bytes.length > maxWebsiteImageSourceBytes) {
     throw new WebsiteImageError("Choose an image under 10 MB.", 413);
   }
@@ -63,17 +63,23 @@ async function normalizeWebsiteImage(bytes: Uint8Array) {
     if (!info.format || !rasterFormats.has(info.format) || (info.format === "heif" && info.compression !== "av1")) {
       throw new Error("Unsupported raster image");
     }
-    return await image.rotate().resize(2_000, 2_000, { fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+    image.rotate();
+    if (favicon) {
+      return await image.resize(48, 48, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+    }
+    return await image.resize(2_000, 2_000, { fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
   } catch {
     throw new WebsiteImageError("Choose a valid JPG, PNG, WebP, GIF, or AVIF image.", 400);
   }
 }
 
-export async function storeWebsiteImage(workspaceId: string, source: Uint8Array) {
-  const bytes = await normalizeWebsiteImage(source);
-  const imageId = randomUUID();
-  const { error } = await createSupabaseAdmin().storage.from(DOCUMENT_BUCKET).upload(objectPath(workspaceId, imageId), bytes, {
-    contentType: "image/webp", cacheControl: "0", upsert: false,
+export async function storeWebsiteImage(workspaceId: string, source: Uint8Array, kind: "image" | "favicon" = "image") {
+  const favicon = kind === "favicon";
+  const bytes = await normalizeWebsiteImage(source, favicon);
+  const imageId = `${randomUUID()}${favicon ? websiteFaviconImageIdSuffix : ""}`;
+  const { name, contentType } = websiteImageFile(imageId);
+  const { error } = await createSupabaseAdmin().storage.from(DOCUMENT_BUCKET).upload(objectPath(workspaceId, name), bytes, {
+    contentType, cacheControl: "0", upsert: false,
   });
   if (error?.message.includes("Plan limit reached: document storage.")) {
     throw new WebsiteImageError("Plan limit reached: document storage. Remove unused files or add capacity.", 409);
@@ -86,6 +92,7 @@ export async function storeWebsiteImage(workspaceId: string, source: Uint8Array)
 }
 
 export async function readWebsiteImage(workspaceId: string, imageId: string) {
-  const { data, error } = await createSupabaseAdmin().storage.from(DOCUMENT_BUCKET).download(objectPath(workspaceId, imageId));
+  const { name } = websiteImageFile(imageId);
+  const { data, error } = await createSupabaseAdmin().storage.from(DOCUMENT_BUCKET).download(objectPath(workspaceId, name));
   return error ? null : data;
 }

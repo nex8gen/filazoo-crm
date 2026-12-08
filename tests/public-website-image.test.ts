@@ -29,6 +29,10 @@ test("draft media stays in its workspace and only appears anonymously after publ
   const imageUrl = websiteImage.websiteImagePath(workspaceId, imageId);
   const objectPath = `${workspaceId}/website-images/${imageId}.webp`;
   const imageBytes = new Uint8Array(await sharp({ create: { width: 16, height: 12, channels: 3, background: "#136377" } }).webp().toBuffer());
+  const faviconId = `${imageId}-favicon`;
+  const faviconUrl = websiteImage.websiteImagePath(workspaceId, faviconId);
+  const faviconPath = `${workspaceId}/website-images/${imageId}.png`;
+  const faviconBytes = new Uint8Array(await sharp(imageBytes).png().toBuffer());
   const downloads: string[] = [];
   const images = load<typeof import("../lib/data/website-images")>("lib/data/website-images.ts", {
     "server-only": {}, "node:crypto": {}, sharp,
@@ -39,7 +43,7 @@ test("draft media stays in its workspace and only appears anonymously after publ
       assert.equal(bucket, DOCUMENT_BUCKET);
       return { download: async (path: string) => {
         downloads.push(path);
-        return { data: new Blob([imageBytes]), error: null };
+        return { data: new Blob([path === faviconPath ? faviconBytes : imageBytes]), error: null };
       } };
     } } }) },
   });
@@ -109,4 +113,23 @@ test("draft media stays in its workspace and only appears anonymously after publ
   assert.equal((await get("https://shop.example")).status, 404);
   signedIn = true;
   assert.equal((await get()).status, 200, "A workspace viewer can see a saved theme logo.");
+
+  const getFavicon = (origin = "http://localhost:3000") => GET(new Request(`${origin}${faviconUrl}`), {
+    params: Promise.resolve({ workspaceId, imageId: faviconId }),
+  });
+  draft.faviconUrl = faviconUrl;
+  assert.equal((await getFavicon()).status, 200, "A workspace viewer can see a saved favicon.");
+  memberWorkspace = otherWorkspace;
+  assert.equal((await getFavicon()).status, 404);
+  signedIn = false;
+  assert.equal((await getFavicon()).status, 404, "A draft favicon is private.");
+  published = true;
+  const favicon = await getFavicon("https://shop.example");
+  assert.equal(favicon.status, 200);
+  assert.equal(favicon.headers.get("content-type"), "image/png");
+  assert.equal(favicon.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(new Uint8Array(await favicon.arrayBuffer()), faviconBytes);
+  assert.equal(downloads.at(-1), faviconPath);
+  delete draft.faviconUrl;
+  assert.equal((await getFavicon("https://shop.example")).status, 404, "Removing the published favicon revokes public access.");
 });

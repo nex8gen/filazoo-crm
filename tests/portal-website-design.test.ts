@@ -10,6 +10,7 @@ import * as websiteBlocks from "../lib/portal-website-blocks.ts";
 import * as websitePresentation from "../lib/portal-website-presentation.ts";
 import * as websiteRoutes from "../lib/portal-website-routes.ts";
 import * as websiteCatalog from "../lib/website-catalog.ts";
+import { websiteFaviconImageIdSuffix, websiteImagePath } from "../lib/website-image.ts";
 import type { WebsiteSearchParams } from "../lib/data/website-page-commerce.ts";
 import type { WebsiteCatalogPage, WebsiteCatalogProduct } from "../lib/website-catalog.ts";
 
@@ -145,6 +146,19 @@ test("website validation protects page identities and only permits secure images
   ]) { const input = valid(); change(input); assert.equal(portalDesignSchema.safeParse(input).success, false); }
 });
 
+test("a theme can publish a validated favicon independently of its logo", () => {
+  const design = defaultPortalDesign();
+  const faviconUrl = websiteImagePath("29ff5b92-60b9-46c6-918c-8d05daa4299f", `843265ed-1c73-4be0-9f87-a47554e087ef${websiteFaviconImageIdSuffix}`);
+  assert.equal(website.publicWebsiteDesign(portalDesignSchema.parse(design)).faviconUrl, undefined);
+  const saved = portalDesignSchema.parse({ ...design, faviconUrl });
+  assert.equal(website.publicWebsiteDesign(saved).faviconUrl, faviconUrl);
+  assert.equal(saved.logoUrl, design.logoUrl);
+  assert.equal(portalDesignSchema.parse({ ...saved, faviconUrl: "" }).faviconUrl, undefined);
+  for (const invalid of ["http://example.com/icon.png", "javascript:alert(1)", "/api/customer/private.png"]) {
+    assert.equal(portalDesignSchema.safeParse({ ...saved, faviconUrl: invalid }).success, false);
+  }
+});
+
 test("website-only header and footer settings preserve local content and hide unpublished links", () => {
   const design = defaultPortalDesign();
   design.announcement = "Account announcement";
@@ -176,8 +190,9 @@ test("website-only header and footer settings preserve local content and hide un
   assert.equal(design.footer, "Account footer");
 });
 
-test("domain website rendering never reads customer sessions and account access remains tenant scoped", async () => {
-  let cookiesRead = 0;
+test("domain website rendering uses only its own website account and keeps private data out of public pages", async () => {
+  let signedIn = false;
+  let accountReads = 0;
   let hasWebsite = true;
   let published = true;
   let validPublication = true;
@@ -198,7 +213,7 @@ test("domain website rendering never reads customer sessions and account access 
   const deps: Record<string, unknown> = {
     "server-only": {},
     "next/server": { connection: async () => {} },
-    "next/headers": { headers: async () => new Headers({ host: "portal.example.com" }), cookies: async () => { cookiesRead++; } },
+    "next/headers": { headers: async () => new Headers({ host: "portal.example.com" }), cookies: async () => { throw new Error("Unexpected direct cookie read"); } },
     "next/navigation": { notFound: () => { throw new Error("not-found"); } },
     "@/lib/data/portal-domain-routing": { findPortalDomain: async () => ({ workspace_id: "tenant-a", status: "connected" }) },
     "@/lib/billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, "tenant-a"); assert.equal(feature, "website"); return hasWebsite; } },
@@ -219,6 +234,11 @@ test("domain website rendering never reads customer sessions and account access 
       },
       readWebsiteCatalogProduct: async (id: string, segment: string) => { productReads.push([id, segment]); return segment === product.segment ? product : null; },
     },
+    "@/lib/data/website-customer-account": { readWebsiteCustomerAccount: async (id: string) => {
+      assert.equal(id, "tenant-a");
+      accountReads++;
+      return signedIn ? { id: "customer", email: "customer@example.test" } : null;
+    } },
     "@/lib/portal-design": { defaultPortalDesign },
     "@/lib/portal-domains": { portalRequestHost: (host: string) => host },
     "@/lib/portal-website-design": website,
@@ -231,7 +251,7 @@ test("domain website rendering never reads customer sessions and account access 
     "@/lib/website-performance-token": { mintWebsitePerformanceToken: (workspaceId: string, hostname: string) => { mints.push([workspaceId, hostname]); return "signed"; } },
     "@/components/website-performance-reporter": { WebsitePerformanceReporter: "website-performance" },
   };
-  type Website = { type: string; props: { design: unknown; catalog?: WebsiteCatalogPage; product?: WebsiteCatalogProduct; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogReturn?: string; quoteProduct?: WebsiteCatalogProduct } };
+  type Website = { type: string; props: { design: unknown; accountSignedIn?: boolean; catalog?: WebsiteCatalogPage; product?: WebsiteCatalogProduct; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogReturn?: string; quoteProduct?: WebsiteCatalogProduct } };
   type Reporter = { type: string; props: { token: string } };
   type WebsiteRender = Promise<{ type: string; props: { children: [Website, Reporter | null]; workspaceId?: string; page?: string } }>;
   function load<T>(path: string) {
@@ -245,13 +265,17 @@ test("domain website rendering never reads customer sessions and account access 
   for (const page of ["home", "pages/about", "pages/contact", "blog", "blog/local-news", "chat"]) {
     const [publicWebsite, reporter] = (await PortalDomainPage({ page, searchParams: Promise.resolve({ productsPage: "2", q: "ignored", sku: "1", quote: product.segment }) })).props.children;
     assert.doesNotMatch(JSON.stringify(publicWebsite.props.design), /Private account heading|Private blog content/);
+    assert.equal(publicWebsite.props.accountSignedIn, false);
     if (page === "home") assert.deepEqual(publicWebsite.props.catalog, catalog);
     assert.equal(publicWebsite.props.catalogSearch, undefined);
     assert.equal(publicWebsite.props.catalogSkuOnly, undefined);
     assert.equal(publicWebsite.props.quoteProduct, page === "pages/contact" ? product : undefined);
     assert.equal(reporter?.type, "website-performance"); assert.equal(reporter?.props.token, "signed");
   }
+  signedIn = true;
   const listing = await PortalDomainPage({ page: "products", searchParams: Promise.resolve({ productsPage: "2", q: "  PETG  ", sku: "1" }) });
+  assert.equal(listing.props.children[0].props.accountSignedIn, true);
+  assert.doesNotMatch(JSON.stringify(listing.props.children[0].props), /customer@example\.test/);
   assert.equal(listing.props.children[0].props.catalog, catalog);
   assert.equal(listing.props.children[0].props.catalogSearch, "PETG");
   assert.equal(listing.props.children[0].props.catalogSkuOnly, true);
@@ -267,6 +291,7 @@ test("domain website rendering never reads customer sessions and account access 
   published = false;
   const [fallbackWebsite, reporter] = (await PortalDomainPage({ page: "home" })).props.children;
   assert.equal(fallbackWebsite.type, "website"); assert.equal(reporter, null);
+  assert.equal(fallbackWebsite.props.accountSignedIn, false);
   await assert.rejects(PortalDomainPage({ page: "products" }), /not-found/);
   await assert.rejects(PortalDomainPage({ page: `products/${product.segment}` }), /not-found/);
   await assert.rejects(PortalDomainPage({ page: "blog" }), /not-found/);
@@ -286,7 +311,7 @@ test("domain website rendering never reads customer sessions and account access 
     assert.equal(account.props.workspaceId, "tenant-a");
     assert.equal(account.props.page, page);
   }
-  assert.equal(cookiesRead, 0);
+  assert.equal(accountReads, 9);
   design.website = website.portalWebsiteDesign(design);
   design.website.pages.find(page => page.id === "about")!.enabled = false;
   await assert.rejects(PortalDomainPage({ page: "pages/about" }), /not-found/);

@@ -7,7 +7,7 @@ import { readWebsiteImage, websiteImageWorkspaceId, websiteUsesImage } from "@/l
 import { canManagePortal } from "@/lib/portal-design";
 import { isPlatformHost, portalRequestHost } from "@/lib/portal-domains";
 import { portalLibraryThemes } from "@/lib/portal-themes";
-import { websiteImagePath, websiteImagePathPattern } from "@/lib/website-image";
+import { websiteImageFile, websiteImagePath, websiteImagePathPattern } from "@/lib/website-image";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -33,7 +33,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
     }
     const image = await readWebsiteImage(workspaceId, imageId);
     if (!image) return unavailable();
-    return new Response(image, { headers: { ...headers, "Content-Type": "image/webp" } });
+    return new Response(image, { headers: { ...headers, "Content-Type": websiteImageFile(imageId).contentType } });
   } catch {
     return unavailable();
   }

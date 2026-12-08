@@ -67,7 +67,7 @@ export function portalThemeHasChanges(view: PortalDesignView, themeId: string) {
   return Boolean(theme && (livePortalThemeId(view) !== themeId || JSON.stringify(theme.design) !== JSON.stringify(view.published)));
 }
 export type PortalPage = { id: string; label: string; type: "home" | "tracking" | "invoice" | "messages" | "content"; sectionId?: string; enabled: boolean };
-export function portalPages(design: PortalDesign, includeHidden = false): PortalPage[] {
+export function portalPages(design: Pick<PortalDesign, "sections">, includeHidden = false): PortalPage[] {
   const pages: PortalPage[] = [{ id: "home", label: "Home", type: "home", sectionId: design.sections.find(s => s.type === "overview")?.id, enabled: true }];
   for (const section of design.sections) {
     if (section.type === "overview") continue;

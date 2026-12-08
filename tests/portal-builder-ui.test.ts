@@ -1582,6 +1582,53 @@ test("theme settings can upload and save a logo without the AI editor", async ()
   } finally { await ui.close(); }
 });
 
+test("theme settings can upload, publish, and remove a favicon independently of the logo", async () => {
+  const logoUrl = "https://cdn.example.com/logo.png";
+  const faviconUrl = "/api/customer/website-image/ae8e8849-3b64-4192-9f13-7fb5b7c48f22/b0d772ec-e268-41d9-a24c-e627573eadf4-favicon";
+  const file = new File(["icon"], "favicon.png", { type: "image/png" });
+  const ui = await mount(true, {
+    draft: { ...designTools.defaultPortalDesign(), logoUrl },
+    request: async (url, init) => {
+      assert.equal(url, "/api/customer-portal/website-image");
+      assert.equal(init?.method, "POST");
+      assert.ok(init.body instanceof FormData);
+      assert.equal(init.body.get("kind"), "favicon");
+      const uploaded = init.body.get("file");
+      assert.ok(uploaded instanceof File);
+      assert.equal(uploaded.name, file.name);
+      return Response.json({ imageUrl: faviconUrl });
+    },
+  });
+  const preview = () => ui.host.querySelector('[alt="Favicon preview"]');
+  try {
+    await ui.click("Theme settings");
+    const input = ui.host.querySelector<HTMLInputElement>('input[type="file"][aria-label="Favicon image file"]');
+    assert.ok(input);
+    assert.equal(preview(), null);
+    let openedPicker = false;
+    input.addEventListener("click", () => { openedPicker = true; }, { once: true });
+    await ui.click("Upload favicon");
+    assert.equal(openedPicker, true);
+
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await React.act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    assert.equal(preview()?.getAttribute("src"), faviconUrl);
+    assert.equal(ui.host.querySelector('[alt="Theme logo preview"]')?.getAttribute("src"), logoUrl);
+
+    await ui.click("Save");
+    await ui.click("Publish");
+    await ui.click("Publish theme");
+    assert.deepEqual(ui.calls.map(({ publish, design }) => [publish, design.faviconUrl]), [[false, faviconUrl], [true, faviconUrl]]);
+
+    await ui.click("Remove favicon");
+    assert.equal(preview(), null);
+    await ui.click("Publish");
+    await ui.click("Publish theme");
+    assert.equal(ui.calls[2].design.faviconUrl, undefined);
+    assert.equal(ui.calls[2].design.logoUrl, logoUrl);
+  } finally { await ui.close(); }
+});
+
 test("theme settings can preview an older logo URL with a trailing control character", async () => {
   const draft = designTools.defaultPortalDesign();
   const website = websiteTools.portalWebsiteDesign(draft);
@@ -1686,6 +1733,36 @@ test("customer app uses separate page links, sidebar navigation, and mobile navi
     assert.equal(host.querySelector(".cpa-metrics"), null);
     assert.equal(host.querySelector(".cpa-chat"), null);
     assert.ok(host.querySelector('.cpa-sidebar a[aria-current="page"][href$="/orders"]'));
+  } finally { await React.act(async () => root.unmount()); host.remove(); }
+});
+
+test("the themed website account works without an invoice and links to its enabled storefront features", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const design = designTools.defaultPortalDesign();
+  design.sections.push({ id: "guide", type: "content", title: "Customer guide", body: "Portal guide content", enabled: true });
+  const data = { design, email: "buyer@example.test", customerName: "", needsPassword: false, label: "", reference: "", invoice: null, overview: null, messages: [], shipment: null, order: null };
+  const basePath = "/website/test-workspace";
+  const websiteAccount = { href: `${basePath}/account`, websiteHref: basePath, catalogHref: `${basePath}/products`, chatHref: `${basePath}/chat` };
+  const show = (page: string) => React.act(async () => root.render(React.createElement(PortalExperience, { data, page, websiteAccount })));
+  try {
+    await show("home");
+    assert.ok(host.querySelector(`.cpa-sidebar a[href="${basePath}/account/orders"]`));
+    assert.ok(host.querySelector(`.cpa-mobile-nav a[href="${basePath}/account/billing"]`));
+    assert.ok(host.querySelector(`.cpa-shortcuts a[href="${basePath}/products"]`));
+    assert.ok(host.querySelector(`.cpa-topbar a[href="${basePath}"]`));
+    assert.ok(host.textContent?.includes("buyer@example.test"));
+
+    await show("orders");
+    assert.match(host.textContent ?? "", /No order updates/);
+    await show("billing");
+    assert.match(host.textContent ?? "", /No invoices yet\./);
+    assert.doesNotMatch(host.textContent ?? "", /Link invoice|secure link/i);
+    assert.equal(host.querySelector('a[href^="/api/customer/invoices"]'), null);
+    await show("messages");
+    assert.ok(host.querySelector(`.cpa-empty a[href="${basePath}/chat"]`));
+    await show("pages/guide");
+    assert.equal(host.querySelector(".cpa-content-page")?.textContent, "Portal guide content");
   } finally { await React.act(async () => root.unmount()); host.remove(); }
 });
 

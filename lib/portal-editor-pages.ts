@@ -1,7 +1,7 @@
 import { portalWebsiteTemplates, type PortalDesign, type PortalWebsite } from "./portal-design.ts";
 import { portalPages } from "./portal-theme-model.ts";
 import { portalWebsiteDesign, websiteCatalogLanding, websiteChatEnabled } from "./portal-website-design.ts";
-import { websiteProductRouteSegment } from "./portal-website-routes.ts";
+import { isWebsiteAccountRoute, websiteAccountPageId, websiteProductRouteSegment } from "./portal-website-routes.ts";
 import type { WebsiteCatalogPage } from "./website-catalog.ts";
 
 type PortalEditorPage = { id: string; label: string; enabled: boolean };
@@ -15,8 +15,7 @@ export const portalEditorCatalogPageLabel = "Product catalog";
 export const portalEditorChatPage = { id: "website/chat", label: "Chat support" } as const;
 
 export function portalEditorWebsitePage(route: string, website: PortalWebsite) {
-  if (route === "account") return "home";
-  if (route === "account/sign-in" || route === "account/sign-up") return portalAccountEntryPage.id;
+  if (isWebsiteAccountRoute(route)) return websiteAccountPageId(route) ?? portalAccountEntryPage.id;
   if (route === "products" && !websiteCatalogLanding(website)) return "website/pages/category";
   return `website/${route}`;
 }

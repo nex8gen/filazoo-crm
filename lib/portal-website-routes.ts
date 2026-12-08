@@ -1,12 +1,24 @@
 import { websiteProductSegmentPattern } from "./website-catalog.ts";
 
 const websiteBlogSlug = "[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,63}";
+const websitePageId = "[A-Za-z0-9_-]{1,64}";
+const websiteAccountRoute = `account(?:/(?:sign-in|sign-up|orders|billing|messages|pages/${websitePageId}))?`;
+const websiteAccountRoutePattern = new RegExp(`^${websiteAccountRoute}$`);
+
+type WebsiteAccountSubpage = "orders" | "billing" | "messages" | `pages/${string}`;
+export type WebsiteAccountRoute = "account" | "account/sign-in" | "account/sign-up" | `account/${WebsiteAccountSubpage}`;
 
 export const websiteBlogSlugPattern = new RegExp(`^${websiteBlogSlug}$`);
-export const websiteRoutePattern = new RegExp(`^(?:home|account(?:/sign-(?:in|up))?|chat|products|pages/[A-Za-z0-9_-]{1,64}|blog(?:/${websiteBlogSlug})?)$`);
+export const websiteRoutePattern = new RegExp(`^(?:home|${websiteAccountRoute}|chat|products|pages/${websitePageId}|blog(?:/${websiteBlogSlug})?)$`);
 
-export function isWebsiteAccountRoute(route: string): route is "account" | "account/sign-in" | "account/sign-up" {
-  return route === "account" || route === "account/sign-in" || route === "account/sign-up";
+export function isWebsiteAccountRoute(route: string): route is WebsiteAccountRoute {
+  return websiteAccountRoutePattern.test(route);
+}
+
+export function websiteAccountPageId(route: WebsiteAccountRoute): "home" | WebsiteAccountSubpage | undefined {
+  if (route === "account") return "home";
+  if (route === "account/sign-in" || route === "account/sign-up") return undefined;
+  return route.slice("account/".length) as WebsiteAccountSubpage;
 }
 
 export function websiteProductRouteSegment(route: string) {

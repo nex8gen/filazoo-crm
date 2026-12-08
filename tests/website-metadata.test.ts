@@ -24,7 +24,9 @@ test("published website titles and descriptions come from the site's public desi
   design.website.pages.find(page => page.id === "home")!.sections.push(websiteTools.createWebsiteSection("products", "home-products"));
   design.website.pages.push({ id: "bulk-order", title: "Bulk order", enabled: true, sections: [], bodyHtml: "<p>Shop bulk orders.</p>", seoTitle: "Order in bulk | Print Shop", seoDescription: "Bulk order discounts." });
   design.website.blogPosts = [{ id: "intro", slug: "a-new-filament", title: "A new filament", excerpt: "Notes from our workshop.", body: "Try our new product.", enabled: true }];
-  const published = websiteTools.publicWebsiteDesign(design);
+  const faviconUrl = "/api/customer/website-image/ae8e8849-3b64-4192-9f13-7fb5b7c48f22/b0d772ec-e268-41d9-a24c-e627573eadf4-favicon";
+  design.faviconUrl = faviconUrl;
+  let published = websiteTools.publicWebsiteDesign(design);
   const product = { sku: "PLA-1", segment: "~UExBLTE", name: "Engineering PLA", material: "PLA", diameter: "", weight: "", colors: [], imageUrl: "" };
   const productReads: [string, string][] = [];
   let connected = true;
@@ -58,12 +60,14 @@ test("published website titles and descriptions come from the site's public desi
   const home = await exports.publicWebsiteMetadata("tenant-a", "home");
   assert.equal(absoluteTitle(home), "Print Shop");
   assert.equal(home.description, "Shop our filament range.");
+  assert.equal((home.icons as { icon?: string })?.icon, faviconUrl);
   assert.equal(typeof home.robots === "object" && home.robots?.index, false);
   assert.equal(home.referrer, "no-referrer");
   assert.equal(absoluteTitle(await exports.portalDomainMetadata("pages/contact")), "Contact · Print Shop");
   const page = await exports.portalDomainMetadata("pages/bulk-order");
   assert.equal(absoluteTitle(page), "Order in bulk | Print Shop");
   assert.equal(page.description, "Bulk order discounts.");
+  assert.equal((page.icons as { icon?: string })?.icon, faviconUrl);
   assert.equal(absoluteTitle(await exports.publicWebsiteMetadata("tenant-a", "account")), "Member access · Print Shop");
   assert.equal(absoluteTitle(await exports.portalDomainMetadata("pages/about")), "Website");
   const article = await exports.portalDomainMetadata("blog/a-new-filament");
@@ -75,9 +79,13 @@ test("published website titles and descriptions come from the site's public desi
   assert.equal(absoluteTitle(await exports.portalDomainMetadata("products")), "Products · Print Shop");
   const chat = await exports.portalDomainMetadata("chat");
   assert.equal(absoluteTitle(chat), "Chat support · Print Shop");
+  assert.equal((chat.icons as { icon?: string })?.icon, faviconUrl);
   assert.equal(typeof chat.robots === "object" && chat.robots?.index, false);
   assert.equal(absoluteTitle(await exports.publicWebsiteMetadata("tenant-b", "products")), "Website");
   assert.deepEqual(productReads, [["tenant-a", product.segment], ["tenant-a", "~bWlzc2luZw"]]);
+
+  published = websiteTools.publicWebsiteDesign({ ...design, faviconUrl: undefined });
+  assert.equal((await exports.publicWebsiteMetadata("tenant-a", "home")).icons, undefined);
 
   const previousReads = reads.length;
   connected = false;

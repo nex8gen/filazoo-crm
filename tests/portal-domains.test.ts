@@ -8,7 +8,7 @@ import * as marketing from "../lib/marketing.ts";
 import ts from "typescript";
 import { NextRequest } from "next/server.js";
 import * as domains from "../lib/portal-domains.ts";
-import { isWebsiteRoute } from "../lib/portal-website-routes.ts";
+import { isWebsiteAccountRoute, isWebsiteRoute, websiteAccountPageId, websiteRouteFromSegments } from "../lib/portal-website-routes.ts";
 import { isAiPartnerVideoPath } from "../lib/ai/chat-partner-media.ts";
 import { websiteRedirectSource } from "../lib/website-redirects.ts";
 
@@ -144,6 +144,22 @@ test("host lookup independently rejects cross-workspace invoice capabilities and
   await api.assertPortalWorkspaceHost(new Request("https://crm.filazoosupply.com/api/customer/session"), "tenant-a");
 });
 
+test("website account routes resolve the same pages on hosted websites and custom domains", () => {
+  for (const [route, page] of [
+    ["account", "home"], ["account/sign-in", undefined], ["account/sign-up", undefined],
+    ["account/orders", "orders"], ["account/billing", "billing"], ["account/messages", "messages"],
+    ["account/pages/return_policy-A", "pages/return_policy-A"],
+  ] as const) {
+    assert.equal(websiteRouteFromSegments(route.split("/")), route);
+    assert.ok(isWebsiteAccountRoute(route));
+    assert.equal(websiteAccountPageId(route), page);
+  }
+  for (const segments of [["account", "other"], ["account", "pages"], ["account", "pages", "a/b"], ["account", "pages", "a", "b"]]) {
+    assert.equal(websiteRouteFromSegments(segments), undefined);
+    assert.equal(isWebsiteAccountRoute(segments.join("/")), false);
+  }
+});
+
 test("custom hosts serve customer routes and the welcome page, while staff, legacy and unknown hosts are blocked", async () => {
   let status = "connected";
   const api = load<typeof import("../proxy.ts")>("proxy.ts", {
@@ -160,8 +176,12 @@ test("custom hosts serve customer routes and the welcome page, while staff, lega
     assert.equal(response.status, 308);
     assert.equal(response.headers.get("location"), `${origin}/pages/about?via=old#details`);
   }
-  for (const path of ["/account", "/account/sign-in", "/account/sign-up", "/chat", "/pages/about", "/pages/contact?quote=~UExBLTE", "/blog", "/blog/company-news", "/products?q=PLA&productsPage=2", "/products/~UExBLTE?from=home&section=home-products"]) {
-    assert.equal((await api.proxy(new NextRequest(`https://portal.example.com${path}`))).headers.get("x-middleware-rewrite"), `https://portal.example.com/customer/domain${path}`);
+  for (const path of ["/account", "/account/sign-in", "/account/sign-up", "/account/orders", "/account/billing", "/account/messages",
+    "/account/pages/return_policy-A", "/chat", "/pages/about", "/pages/contact?quote=~UExBLTE", "/blog", "/blog/company-news",
+    "/products?q=PLA&productsPage=2", "/products/~UExBLTE?from=home&section=home-products"]) {
+    const response = await api.proxy(new NextRequest(`https://portal.example.com${path}`));
+    assert.equal(response.headers.get("x-middleware-rewrite"), `https://portal.example.com/customer/domain${path}`);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
   }
   assert.equal((await api.proxy(new NextRequest("https://portal.example.com/customer/invoices/id"))).status, 200);
   for (const path of ["/login", "/companies", "/api/invoices", "/customer/legacy/id", "/blog/Company-news", "/blog/company/news", "/products/PLA-1", "/products/~UExBLTE/other"]) assert.equal((await api.proxy(new NextRequest(`https://portal.example.com${path}`))).status, 404);

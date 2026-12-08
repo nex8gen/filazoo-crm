@@ -47,10 +47,10 @@ import "./portal-builder.css";
 
 const colors = ["#16776b", "#5261d8", "#8867ac", "#ab644d", "#333b49", "#2879a5"];
 type SaveFeedback = { action: "draft" | "publish"; error?: string; context?: string };
-type LogoTarget = "theme" | "desktop" | "mobile";
+type ImageUploadTarget = "theme" | "desktop" | "mobile" | "favicon";
 type EditorError =
   | { kind: "theme-field"; field: "name" | "accent"; message: string }
-  | { kind: "logo-upload"; target: LogoTarget; message: string }
+  | { kind: "image-upload"; target: ImageUploadTarget; message: string }
   | { kind: "elements"; surface: "structure" | "settings"; pageId: string; sectionId: string; message: string };
 type ElementChangeOptions = { surface: "structure" | "settings"; selectId?: string };
 type GlobalAiTarget = Extract<WebsiteAiSelection, { kind: "global" }>["id"];
@@ -70,14 +70,15 @@ function websiteSectionLabel(section: PortalWebsiteSection) {
   return section.name || section.title || (websiteSectionTypes.find(item => item.value === section.type)?.label ?? section.type);
 }
 
-const logoUploadLabels = {
+const imageUploadLabels: Record<ImageUploadTarget, { title: string; button: string; file: string; remove?: string }> = {
   theme: { title: "Theme logo", button: "Upload logo", file: "Logo image file" },
-  desktop: { title: "Desktop logo", button: "Upload desktop logo", file: "Desktop logo image file" },
-  mobile: { title: "Mobile logo", button: "Upload mobile logo", file: "Mobile logo image file" },
+  desktop: { title: "Desktop logo", button: "Upload desktop logo", file: "Desktop logo image file", remove: "Remove desktop logo" },
+  mobile: { title: "Mobile logo", button: "Upload mobile logo", file: "Mobile logo image file", remove: "Use desktop logo" },
+  favicon: { title: "Favicon", button: "Upload favicon", file: "Favicon image file", remove: "Remove favicon" },
 };
 
-function LogoUploadField({ target, value, uploading, error, onUpload, onRemove }: {
-  target: LogoTarget;
+function WebsiteImageUploadField({ target, value, uploading, error, onUpload, onRemove }: {
+  target: ImageUploadTarget;
   value?: string;
   uploading: boolean;
   error?: string;
@@ -86,28 +87,31 @@ function LogoUploadField({ target, value, uploading, error, onUpload, onRemove }
 }) {
   const input = useRef<HTMLInputElement>(null);
   const helpId = useId();
-  const { title, button, file } = logoUploadLabels[target];
-  const logoUrl = websiteImageUrlSchema.safeParse(value).data;
+  const { title, button, file, remove } = imageUploadLabels[target];
+  const isFavicon = target === "favicon";
+  const imageUrl = websiteImageUrlSchema.safeParse(value).data;
   // Next Image rejects surrounding control characters that URL parsing accepts.
-  const preview = logoUrl && (logoUrl.startsWith("/") ? logoUrl.trim() : new URL(logoUrl).href);
+  const preview = imageUrl && (imageUrl.startsWith("/") ? imageUrl.trim() : new URL(imageUrl).href);
 
   return <div className="pb-field">
     <span>{title}</span>
-    <div className="pb-logo-actions">
-      {preview && <Image src={preview} alt={`${title} preview`} width={84} height={44} unoptimized referrerPolicy="no-referrer" />}
+    <div className="pb-image-upload-actions">
+      {preview && <Image src={preview} alt={`${title} preview`} width={isFavicon ? 40 : 84} height={isFavicon ? 40 : 44} className={isFavicon ? "pb-favicon-preview" : undefined} unoptimized referrerPolicy="no-referrer" />}
       <Button type="button" variant="outline" size="sm" aria-describedby={helpId} onClick={() => input.current?.click()}>
-        {uploading ? <><LoaderCircle className="animate-spin" aria-hidden="true" />Uploading logo…</> : <><Upload aria-hidden="true" />{button}</>}
+        {uploading ? <><LoaderCircle className="animate-spin" aria-hidden="true" />{isFavicon ? "Uploading favicon…" : "Uploading logo…"}</> : <><Upload aria-hidden="true" />{button}</>}
       </Button>
-      {value && onRemove && <Button type="button" variant="ghost" size="sm" onClick={onRemove}>
-        {target === "mobile" ? "Use desktop logo" : "Remove desktop logo"}
-      </Button>}
+      {value && remove && onRemove && <Button type="button" variant="ghost" size="sm" onClick={onRemove}>{remove}</Button>}
     </div>
     <input hidden ref={input} type="file" aria-label={file} accept={websiteImageUploadTypes.join(",")} onChange={event => {
       const selected = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
       if (selected) onUpload(selected);
     }} />
-    <small id={helpId}>{target === "mobile" && !value && <><span>Uses the desktop logo by default.</span>{" "}</>}<span>JPG, PNG, WebP, GIF, or AVIF. Up to 4 MB.</span></small>
+    <small id={helpId}>
+      {target === "mobile" && !value && <><span>Uses the desktop logo by default.</span>{" "}</>}
+      {isFavicon && <><span>Use a square image for the browser tab.</span>{" "}</>}
+      <span>JPG, PNG, WebP, GIF, or AVIF. Up to 4 MB.</span>
+    </small>
     {error && <span className="pb-action-error" role="alert">{error}</span>}
   </div>;
 }
@@ -135,7 +139,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [showInspector, setShowInspector] = useState(!withAi);
   const [interacting, setInteracting] = useState(false);
-  const [busy, setBusy] = useState<"draft" | "publish" | "ai" | `${LogoTarget}-logo` | null>(null);
+  const [busy, setBusy] = useState<"draft" | "publish" | "ai" | `${ImageUploadTarget}-upload` | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<SaveFeedback | null>(null);
   const [editorError, setEditorError] = useState<EditorError | null>(null);
   const [confirmPublish, setConfirmPublish] = useState(false);
@@ -512,9 +516,9 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
       setBusy(null);
     }
   }
-  async function uploadLogo(target: LogoTarget, file: File) {
+  async function uploadWebsiteImage(target: ImageUploadTarget, file: File) {
     if (!canWrite || operationInProgress.current) return;
-    const showError = (message: string) => setEditorError({ kind: "logo-upload", target, message });
+    const showError = (message: string) => setEditorError({ kind: "image-upload", target, message });
     if (!file.size || !websiteImageUploadTypes.some(type => type === file.type)) {
       showError("Choose a JPG, PNG, WebP, GIF, or AVIF image.");
       return;
@@ -526,9 +530,10 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
 
     const body = new FormData();
     body.set("file", file);
-    const fallbackError = "Could not upload the logo. Try again.";
+    if (target === "favicon") body.set("kind", "favicon");
+    const fallbackError = target === "favicon" ? "Could not upload the favicon. Try again." : "Could not upload the logo. Try again.";
     operationInProgress.current = true;
-    setBusy(`${target}-logo`);
+    setBusy(`${target}-upload`);
     clearFeedback();
     try {
       const response = await fetch("/api/customer-portal/website-image", { method: "POST", body });
@@ -540,6 +545,8 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
       remember();
       if (target === "theme") {
         setDesign({ ...design, logoUrl: result.imageUrl });
+      } else if (target === "favicon") {
+        setDesign({ ...design, faviconUrl: result.imageUrl });
       } else {
         const logo = target === "desktop" ? { logoUrl: result.imageUrl } : { mobileLogoUrl: result.imageUrl };
         setDesign({ ...design, website: { ...website, header: { ...website.header, ...logo, showLogo: true } } });
@@ -622,8 +629,8 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   function updateHeader(patch: Partial<NonNullable<PortalWebsiteSettings["header"]>>) {
     updateWebsite({ header: { ...websiteHeader, ...patch } });
   }
-  function logoUploadError(target: LogoTarget) {
-    return editorError?.kind === "logo-upload" && editorError.target === target ? editorError.message : undefined;
+  function imageUploadError(target: ImageUploadTarget) {
+    return editorError?.kind === "image-upload" && editorError.target === target ? editorError.message : undefined;
   }
   function updateFooterContent(key: "text" | "supportEmail", value: string) {
     if (websiteFooter?.[key] === undefined) update(key === "text" ? "footer" : key, value);
@@ -752,12 +759,12 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
         }} /><small>Leave empty to hide the announcement bar.</small></Label>}
         {panel === "section" && blockArea !== "page" && (block === "header" || block.startsWith("header/")) && (hasWebsiteChrome ? <>
           <EditorSettingsGroup title="Logo">
-            <LogoUploadField target="desktop" value={websiteHeader?.logoUrl ?? design.logoUrl} uploading={busy === "desktop-logo"} error={logoUploadError("desktop")}
-              onUpload={file => void uploadLogo("desktop", file)} onRemove={() => updateHeader({ logoUrl: "" })} />
+            <WebsiteImageUploadField target="desktop" value={websiteHeader?.logoUrl ?? design.logoUrl} uploading={busy === "desktop-upload"} error={imageUploadError("desktop")}
+              onUpload={file => void uploadWebsiteImage("desktop", file)} onRemove={() => updateHeader({ logoUrl: "" })} />
             <EditorRange label="Desktop logo width" min={40} max={240} value={desktopLogoWidth}
               onChange={logoWidth => updateHeader({ logoWidth, mobileLogoWidth: websiteHeader?.mobileLogoWidth ?? desktopLogoWidth })} />
-            <LogoUploadField target="mobile" value={websiteHeader?.mobileLogoUrl} uploading={busy === "mobile-logo"} error={logoUploadError("mobile")}
-              onUpload={file => void uploadLogo("mobile", file)} onRemove={() => updateHeader({ mobileLogoUrl: undefined })} />
+            <WebsiteImageUploadField target="mobile" value={websiteHeader?.mobileLogoUrl} uploading={busy === "mobile-upload"} error={imageUploadError("mobile")}
+              onUpload={file => void uploadWebsiteImage("mobile", file)} onRemove={() => updateHeader({ mobileLogoUrl: undefined })} />
             <EditorRange label="Mobile logo width" min={40} max={240} value={websiteHeader?.mobileLogoWidth ?? desktopLogoWidth}
               onChange={mobileLogoWidth => updateHeader({ mobileLogoWidth })} />
           </EditorSettingsGroup>
@@ -856,9 +863,11 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
             {themeFieldError?.field === "name" && <span id={fieldErrorId} className="pb-action-error" role="alert">{themeFieldError.message}</span>}
           </Label>
           <Label className="pb-field">Brand name<Input value={design.brandName} maxLength={80} onChange={event => update("brandName", event.target.value)} /></Label>
-          <LogoUploadField target="theme" value={design.logoUrl} uploading={busy === "theme-logo"} error={logoUploadError("theme")}
-            onUpload={file => void uploadLogo("theme", file)} />
+          <WebsiteImageUploadField target="theme" value={design.logoUrl} uploading={busy === "theme-upload"} error={imageUploadError("theme")}
+            onUpload={file => void uploadWebsiteImage("theme", file)} />
           <Label className="pb-field">Logo URL<Input inputMode="url" value={design.logoUrl} placeholder="https://yourbrand.com/logo.png" maxLength={2000} onChange={event => update("logoUrl", event.target.value)} /></Label>
+          <WebsiteImageUploadField target="favicon" value={design.faviconUrl} uploading={busy === "favicon-upload"} error={imageUploadError("favicon")}
+            onUpload={file => void uploadWebsiteImage("favicon", file)} onRemove={() => update("faviconUrl", undefined)} />
           <div className="pb-field"><span>Brand color</span><div className="pb-colors">{colors.map(color => <button type="button" key={color} aria-label={`Use ${color}`} aria-pressed={design.accent === color} style={{ background: color }} onClick={() => update("accent", color)} />)}<input type="color" aria-label="Custom brand color" value={/^#[0-9a-f]{6}$/i.test(design.accent) ? design.accent : "#16776b"} onChange={event => update("accent", event.target.value)} /></div>
             <Input aria-label="Brand color hex code" aria-invalid={themeFieldError?.field === "accent" || undefined} aria-describedby={themeFieldError?.field === "accent" ? fieldErrorId : undefined} value={design.accent} maxLength={7} onChange={event => update("accent", event.target.value)} />
             {themeFieldError?.field === "accent" && <span id={fieldErrorId} className="pb-action-error" role="alert">{themeFieldError.message}</span>}

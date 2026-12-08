@@ -243,3 +243,26 @@ test("guest chat visibility requires the chat-capable website reader", async () 
   supportsChat = true;
   await capability.requireProductionWebsiteSupport(design);
 });
+
+test("publishing a favicon requires v10 and earlier readers keep their capability", async () => {
+  const baseUrl = "https://filazoo-crm.vercel.app/api/customer/website-publication-capability";
+  const previousUrl = `${baseUrl}?format=workspace-website-design-v9`;
+  let supportsFavicon = false;
+  const capability = publicationModule(async input => {
+    const url = new URL(String(input));
+    assert.equal(url.searchParams.get("format"), "workspace-website-design-v10");
+    return handler.GET(new Request(supportsFavicon ? url : previousUrl));
+  }, { VERCEL_PROJECT_PRODUCTION_URL: new URL(baseUrl).host });
+  const handler = {} as typeof import("../app/api/customer/website-publication-capability/route.ts");
+  const route = readFileSync(new URL("../app/api/customer/website-publication-capability/route.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(route, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  vm.runInNewContext(outputText, { exports: handler, require: () => capability, Response, URL });
+
+  const previous = handler.GET(new Request(previousUrl));
+  assert.deepEqual(await previous.json(), { websitePublicationFormat: "workspace-website-design-v9" });
+  const design = { ...legacyDesign(), faviconUrl: `${imageUrl}${websiteImages.websiteFaviconImageIdSuffix}` };
+  design.website.header = { showChatSupport: true };
+  await assert.rejects(capability.requireProductionWebsiteSupport(design), /live website does not support these changes/);
+  supportsFavicon = true;
+  await capability.requireProductionWebsiteSupport(design);
+});
