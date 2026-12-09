@@ -8,6 +8,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Git synchronization
+
+- Before editing `main`, fetch `origin/main` and fast-forward the clean checkout. Use a feature branch for parallel work.
+- Before publishing from a release worktree, fetch the latest `origin/main` and check the primary checkout for unpublished work. Coordinate overlapping changes on a feature branch. After publishing, fast-forward the primary checkout if it is clean and has no unpublished commits.
+
 ## AI customer access
 
 - Every non-admin user (operator, BD manager, or viewer) may give the AI access only to customers currently assigned to that user's ID and those customers' conversations. Unassigned customers and other users' customers are excluded.

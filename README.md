@@ -101,18 +101,31 @@ app. Compare the production deployment's Git SHA in Vercel if you need a specifi
 deployed version, since a newer commit on `main` can still have a failed deployment.
 Startup now reports missing or outdated packages before opening a broken app.
 
-### Working between the office computer and laptop
+### Working across computers and Git worktrees
 
 Both computers should use `https://github.com/nex8gen/filazoo-crm.git` as `origin`
 and track `origin/main`. This repository is connected to the Vercel project
 `filazoo-crm` under `nex8gens-projects`; its production domain is
 `https://crm.filazoosupply.com`.
 
-1. Before editing on either computer, use **Source Control → … → Pull** in VS Code.
-   When preparing the local CRM after an update, stop its server and run
-   `npm run crm:update`, then `npm run crm:start`.
-2. When finished, stage the intended files with **+**, enter a descriptive commit
-   message, and use **Commit & Sync**. Finish syncing before switching computers.
+Set up each clone once, including the laptop:
+
+```bash
+git config --local pull.ff only
+git config --local rerere.enabled true
+```
+
+Fast-forward-only pulls stop before starting a merge if local and remote
+commits have diverged. Git can reuse recorded resolutions if the same conflict
+comes up again. Linked worktrees share these settings.
+
+1. Before editing `main`, pull the latest commits with `git pull --ff-only` or
+   **Source Control → … → Pull** in VS Code. To update the local CRM release,
+   stop its server and run `npm run crm:update`, then `npm run crm:start`.
+2. When working in parallel, use a feature branch and integrate it against the
+   latest `origin/main` before publishing. After a release worktree pushes to
+   `main`, fast-forward the primary checkout if its working tree is clean and
+   it has no unpublished commits.
 3. A push to `main` starts the connected Vercel deployment. Check that deployment
    reaches **Ready** before expecting the website to show the update. A failed
    build leaves the preceding production deployment live.
@@ -120,8 +133,8 @@ and track `origin/main`. This repository is connected to the Vercel project
 The graph displays commit messages such as `home`, not the computer location or
 an update status. `M` and `U` files are uncommitted work; they appear in history
 only after committing. Pull retrieves commits, and push uploads commits.
-If both computers contain different commits, resolve that divergence before
-syncing; do not force-push or discard work to make the graph match.
+If a pull reports divergence, integrate the unpublished commits on a feature
+branch or in a separate worktree, verify the result, and push it normally.
 
 Use `npm run dev` and `http://localhost:3000` while changing application code.
 Development mode compiles routes on demand, disables automatic route prefetching,
