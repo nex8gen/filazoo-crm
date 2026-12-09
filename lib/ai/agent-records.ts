@@ -20,7 +20,7 @@ export async function loadAgentEmails(viewer: WorkspaceViewer, emailId?: string,
     const key = id ?? "default";
     const prior = accessOnly ? accessSnapshots?.get(key) : undefined;
     if (prior) return prior;
-    const read = getEmailInboxBackendData({ syncMailbox: false, history: true, ...(id ? { mailboxId: id } : {}) });
+    const read = getEmailInboxBackendData({ syncMailbox: false, history: true, ...(id ? { mailboxId: id } : {}), authorizedViewer: viewer });
     if (accessOnly) accessSnapshots?.set(key, read);
     return read;
   }

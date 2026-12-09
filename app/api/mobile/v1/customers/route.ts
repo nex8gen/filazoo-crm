@@ -4,8 +4,10 @@ import { companyListRequestSchema } from "@/lib/company-list";
 import { postCompanyComment } from "@/lib/data/company-interactions";
 import { listCompanyPage } from "@/lib/data/company-list";
 import { getCompanyProfile } from "@/lib/data/crm";
+import { canAskMobileAccount } from "@/lib/mobile/assistant-policy";
 import { mobileJson, withMobileWorkspace } from "@/lib/mobile/auth";
 import { mobileCustomer, mobileEditorRoles, mobilePage } from "@/lib/mobile/data";
+import { getMobileAccountSales } from "@/lib/mobile/sales";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 
 const pageSize = 25;
@@ -20,7 +22,12 @@ export async function GET(request: Request) {
         const filters = companyListRequestSchema.parse({ page: mobilePage.parse(params.get("page")), pageSize,
           query: params.get("q")?.trim().slice(0, 300) ?? "", sort: "name", descending: false });
         const result = await listCompanyPage(filters, undefined, undefined, viewer);
-        return mobileJson({ customers: result.companies.map(mobileCustomer), page: result.page, hasMore: result.page * pageSize < result.total });
+        const sales = await getMobileAccountSales(result.companies.map(company => company.id));
+        return mobileJson({ customers: result.companies.map(company => {
+          const summary = sales.get(company.id);
+          return { ...mobileCustomer(company), product: summary?.product, status: summary?.status, orderValue: summary?.orderValue,
+            currency: summary?.currency, sparkline: summary?.sparkline };
+        }), page: result.page, total: result.total, pageSize, hasMore: result.page * pageSize < result.total });
       }
 
       const id = z.uuid().safeParse(params.get("id"));
@@ -28,10 +35,14 @@ export async function GET(request: Request) {
       const { details } = await getCompanyProfile(id.data, viewer);
       if (!details) return mobileJson({ error: "Customer unavailable." }, 404);
 
-      const events = await createSupabaseAdmin().from("events").select("id,type,data,created_at")
-        .eq("company_id", id.data).in("type", visibleActivity).order("created_at", { ascending: false }).order("id").limit(20).throwOnError();
+      const [events, sales, canAsk] = await Promise.all([
+        createSupabaseAdmin().from("events").select("id,type,data,created_at")
+          .eq("company_id", id.data).in("type", visibleActivity).order("created_at", { ascending: false }).order("id").limit(20).throwOnError(),
+        getMobileAccountSales([id.data], true),
+        canAskMobileAccount(viewer, id.data),
+      ]);
       const customer = {
-        ...mobileCustomer(details.company), summary: details.company.summary, website: details.company.website,
+        ...mobileCustomer(details.company), ...sales.get(id.data), summary: details.company.summary, website: details.company.website,
         contacts: details.contacts.map(({ id, name, email, role }) => ({ id, name, email, role })),
         activity: (events.data ?? []).map((event) => ({
           id: event.id,
@@ -39,7 +50,7 @@ export async function GET(request: Request) {
           detail: typeof event.data?.summary === "string" ? event.data.summary : "Customer activity recorded.",
           createdAt: event.created_at,
         })),
-        canWrite: viewer.role !== "viewer",
+        canWrite: viewer.role !== "viewer", canAsk,
       };
       return mobileJson({ customer });
     } catch {

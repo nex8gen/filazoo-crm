@@ -12,16 +12,18 @@ const text = (value: unknown, max = 180) => typeof value === "string" ? value.sl
 const relation = (value: unknown) => object(Array.isArray(value) ? value[0] : value);
 
 /** All queries stay inside workspaceFetch and use an ownership join for every non-admin. */
-export async function readSalesReview(viewer: WorkspaceViewer, period: SalesReviewRange, policy: AiPolicy, signal: AbortSignal) {
+export async function readSalesReview(viewer: WorkspaceViewer, period: SalesReviewRange, policy: AiPolicy, signal: AbortSignal, options: { excludeSample?: boolean; assignedOnly?: boolean } = {}) {
   policy = await requireAiData("customers");
   const db = createSupabaseAdmin();
-  const customer = viewer.role === "admin" ? "company:companies!inner(id,name)" : "company:companies!inner(id,name,pipeline!inner(owner_id))";
+  const assignedOnly = options.assignedOnly || viewer.role !== "admin";
+  const customer = assignedOnly ? "company:companies!inner(id,name,pipeline!inner(owner_id))" : "company:companies!inner(id,name)";
   const limit = 50;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   async function read(table: string, fields: string, scope: string, privateOwner?: string): Promise<Source> {
     try {
       let query = db.from(table).select(`${fields},${customer}`);
-      if (viewer.role !== "admin") query = query.eq("company.pipeline.owner_id", viewer.id);
+      if (assignedOnly) query = query.eq("company.pipeline.owner_id", viewer.id);
+      if (options.excludeSample) query = query.or("source.is.null,source.neq.sample_seed", { referencedTable: "company" });
       if (privateOwner) query = query.eq(privateOwner, viewer.id);
       query = query.gte("created_at", period.since).lte("created_at", period.until);
       const { data, error } = await query.order("created_at", { ascending: false }).order("id").limit(limit + 1).abortSignal(deadline);
@@ -50,7 +52,7 @@ export async function readSalesReview(viewer: WorkspaceViewer, period: SalesRevi
     policy.data.tasks ? read("crm_tasks", "id,title,status,due_at,completed_at,priority,created_at", "Your customer-linked tasks created in the period", "assigned_to") : unavailable("Task data disabled"),
   ]);
   signal.throwIfAborted();
-  return { period, scope: viewer.role === "admin" ? "Current workspace customers; quotations and tasks remain user-scoped" : "Only customers currently assigned to the signed-in user; quotations and tasks remain user-scoped",
+  return { period, scope: assignedOnly ? "Only customers currently assigned to the signed-in user; quotations and tasks remain user-scoped" : "Current workspace customers; quotations and tasks remain user-scoped",
     sources: { events, orders, quotations, invoices, tasks },
     coverage: { maximumRowsPerSource: limit, externalMailboxHistoryScanned: false, historicalStatusTransitionsComplete: false,
       note: "Creation-date window plus audit events, not exhaustive conversion/payment history. Old records updated in this period may be omitted. Disabled, timed-out and failed sources are unavailable, not empty." } };

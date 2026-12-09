@@ -13,6 +13,7 @@ import { emailSubject, replyRecipients } from "@/lib/email-addresses";
 import type { InboxEmailItem } from "@/lib/email-inbox";
 import { validProviderFolder } from "@/lib/email-provider";
 import { normalizeMessageId, replyReferences, replyTarget, threadKeyForEmail } from "@/lib/email-threading";
+import { canDraftMobileReply } from "@/lib/mobile/assistant-policy";
 import { mobileJson, withMobileWorkspace } from "@/lib/mobile/auth";
 import { mobileEditorRoles, mobilePage } from "@/lib/mobile/data";
 import { websitePageContentText } from "@/lib/website-page-content";
@@ -29,6 +30,11 @@ const replyInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   requestId: z.uuid(),
 }).strict();
+const composeInput = z.object({ mailboxId: mailboxIdentifier, to: z.email(), subject: z.string().trim().min(1).max(300).regex(/^[^\r\n]+$/),
+  text: z.string().trim().min(1).max(20_000), requestId: z.uuid() }).strict();
+const mailWriteInput = z.union([replyInput, composeInput]);
+const emailFolder = z.enum(["all", "inbox", "sent"]).catch("inbox");
+const emailStatus = z.enum(["all", "read", "unread"]).catch("all");
 
 type ThreadScope = { viewer: WorkspaceViewer; mailboxes: WorkspaceMailboxRecord[]; mailboxId: string };
 
@@ -40,11 +46,10 @@ const present = (item: InboxEmailItem) => ({
 });
 
 async function readThread(scope: ThreadScope, threadId: string) {
-  const result = await getEmailInboxPageData({ ...scope, request: { folder: "inbox" }, thread: threadId });
+  const result = await getEmailInboxPageData({ ...scope, request: { folder: "all" }, thread: threadId });
   // The shared page lookup also returns surrounding conversations. Return only
   // the one thread that the inbox identified and the current user can still see.
-  return result.emails.filter((item) => conversationKey(item) === threadId && item.providerKind !== "drafts" &&
-    item.providerKind !== "spam" && item.folder !== "trash" && !/^(draft|pending approval|approved|scheduled|failed)$/i.test(item.status ?? ""))
+  return result.emails.filter((item) => conversationKey(item) === threadId && isVisibleEmail(item))
     .sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp) || left.id.localeCompare(right.id));
 }
 
@@ -59,6 +64,11 @@ function getReplyDetails(scope: ThreadScope, items: InboxEmailItem[]) {
 
 function messageText(item: InboxEmailItem) {
   return (item.body?.trim() || (item.html ? websitePageContentText(item.html.slice(0, 300_000)) : "") || item.preview || "").slice(0, 24_000);
+}
+
+function isVisibleEmail(item: InboxEmailItem) {
+  return item.providerKind !== "drafts" && item.providerKind !== "spam" && item.folder !== "trash" &&
+    !/^(draft|pending approval|approved|scheduled|failed)$/i.test(item.status ?? "");
 }
 
 async function readMessageText(
@@ -111,11 +121,16 @@ export async function GET(request: Request) {
         const messages = await Promise.all(items.slice(-12).map(async (item) => ({
           ...present(item), body: await readMessageText(viewer, mailbox, item, assignedContacts),
         })));
-        return mobileJson({ messages, reply: reply && { messageId: reply.email.id, recipient: reply.recipient } });
+        const canDraft = Boolean(reply && await canDraftMobileReply(viewer, reply.email.companyId).catch(() => false));
+        return mobileJson({ messages, reply: reply && { messageId: reply.email.id, recipient: reply.recipient }, canDraft });
       }
 
       const page = mobilePage.parse(params.get("page"));
-      const result = await getEmailInboxPageData({ viewer, mailboxes, mailboxId: requestedMailbox.data, request: { page, folder: "inbox" } });
+      const folder = emailFolder.parse(params.get("source"));
+      const status = emailStatus.parse(params.get("status"));
+      const query = params.get("q")?.trim().slice(0, 300) ?? "";
+      const result = await getEmailInboxPageData({ viewer, mailboxes, mailboxId: requestedMailbox.data,
+        request: { page, folder, query, source: status === "unread" ? "unread" : "all" } });
       if (page === 1 && params.get("refresh") === "1") {
         const mailbox = mailboxes.find((item) => item.id === result.selectedMailboxId);
         if (mailbox && mailboxHasImap(mailbox)) after(() => withWorkspaceViewer(viewer, async () => {
@@ -128,13 +143,21 @@ export async function GET(request: Request) {
         }));
       }
       const byThread = new Map<string, InboxEmailItem>();
+      const unread = new Set<string>();
       for (const item of result.emails) {
-        if (item.direction === "inbound" && item.folder !== "trash" && (!item.providerKind || item.providerKind === "inbox")) byThread.set(conversationKey(item), item);
+        if (!isVisibleEmail(item)) continue;
+        const key = conversationKey(item);
+        if (item.direction === "inbound" && item.read === false) unread.add(key);
+        const inFolder = folder === "all" || (folder === "sent" && item.direction === "outbound") ||
+          (folder === "inbox" && item.direction === "inbound" && (!item.providerKind || item.providerKind === "inbox"));
+        if (inFolder) byThread.set(key, item);
       }
       return mobileJson({
-        mailboxes: result.mailboxes.map(({ id, email }) => ({ id, email })),
+        mailboxes: result.mailboxes.map(({ id, email, sendConfigured }) => ({ id, email, canSend: viewer.role !== "viewer" && sendConfigured })),
         mailboxId: result.selectedMailboxId,
-        messages: [...byThread.values()].sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp) || left.id.localeCompare(right.id)).map(present),
+        messages: [...byThread].filter(([key]) => status === "all" || unread.has(key) === (status === "unread"))
+          .sort(([, left], [, right]) => Date.parse(right.timestamp) - Date.parse(left.timestamp) || left.id.localeCompare(right.id))
+          .map(([key, item]) => ({ ...present(item), read: !unread.has(key) })),
         page: result.pagination?.request.page ?? page,
         hasMore: Boolean(result.pagination && result.pagination.request.page * result.pagination.pageSize < result.pagination.total),
       });
@@ -146,21 +169,28 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return withMobileWorkspace(request, async (viewer) => {
-    const input = replyInput.safeParse(await request.json().catch(() => null));
-    if (!input.success) return mobileJson({ error: "Enter a reply of up to 20,000 characters." }, 400);
-    const { mailboxId, threadId, messageId, text, requestId } = input.data;
+    const input = mailWriteInput.safeParse(await request.json().catch(() => null));
+    if (!input.success) return mobileJson({ error: "Enter a valid email of up to 20,000 characters." }, 400);
+    const { mailboxId, text, requestId } = input.data;
     try {
       const mailboxes = await getViewerMailboxes(viewer.id);
-      if (!mailboxes.some((item) => item.id === mailboxId)) return mobileJson({ error: "Mailbox unavailable." }, 404);
-      const scope = { viewer, mailboxes, mailboxId };
-      const reply = getReplyDetails(scope, await readThread(scope, threadId));
-      if (!reply || reply.email.id !== messageId) return mobileJson({ error: "The conversation changed. Reopen it before sending a reply." }, 409);
-      const references = replyReferences(reply.email).filter((id) => id.length <= 1000);
-      const inReplyTo = reply.email.messageId?.match(/<[^<>\s]{1,998}>/)?.[0];
-      const sent = await deliverEmail(viewer, {
-        to: [reply.recipient], subject: emailSubject(reply.email.subject ?? "", "reply").replace(/[\r\n]+/g, " ").slice(0, 300),
-        text, mailboxId, threadId: threadKeyForEmail(reply.email), inReplyTo, references, requestId,
-      });
+      if (!mailboxHasSmtp(mailboxes.find((item) => item.id === mailboxId))) return mobileJson({ error: "Mailbox unavailable for sending." }, 404);
+      let delivery;
+      if ("to" in input.data) {
+        delivery = { to: [input.data.to], subject: input.data.subject, text, mailboxId, requestId };
+      } else {
+        const { threadId, messageId } = input.data;
+        const scope = { viewer, mailboxes, mailboxId };
+        const reply = getReplyDetails(scope, await readThread(scope, threadId));
+        if (!reply || reply.email.id !== messageId) return mobileJson({ error: "The conversation changed. Reopen it before sending a reply." }, 409);
+        const references = replyReferences(reply.email).filter((id) => id.length <= 1000);
+        const inReplyTo = reply.email.messageId?.match(/<[^<>\s]{1,998}>/)?.[0];
+        delivery = {
+          to: [reply.recipient], subject: emailSubject(reply.email.subject ?? "", "reply").replace(/[\r\n]+/g, " ").slice(0, 300),
+          text, mailboxId, threadId: threadKeyForEmail(reply.email), inReplyTo, references, requestId,
+        };
+      }
+      const sent = await deliverEmail(viewer, delivery);
       const result = await sent.json();
       if (!sent.ok) {
         const error = sent.status === 409 || sent.status === 400 ? result.error : "Delivery could not be confirmed. Check Sent in the CRM before sending again.";

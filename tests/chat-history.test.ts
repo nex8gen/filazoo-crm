@@ -498,8 +498,9 @@ test("history checks share an inbox snapshot within one request without loading 
     "../data/ai-settings": { requireAiData: async () => {} },
     "../supabase/admin": {}, "../company-commerce": {}, "../data/mailboxes": {}, "../email-threading": {},
     "../data/mailbox-sync": { loadMailboxMessageContent: () => { throw new Error("History must never load message bodies"); } },
-    "../email-inbox": { getEmailInboxBackendData: async (options: { syncMailbox: boolean; mailboxId: string }) => {
+    "../email-inbox": { getEmailInboxBackendData: async (options: { syncMailbox: boolean; mailboxId: string; authorizedViewer: typeof viewer }) => {
       inboxReads++; assert.equal(options.syncMailbox, false); assert.equal(options.mailboxId, "synthetic-mailbox");
+      assert.equal(options.authorizedViewer, viewer);
       return { selectedMailboxId: "synthetic-mailbox", emails: [{ id: "email-one", bodyLoaded: false }, { id: "email-two", bodyLoaded: false }] };
     } },
   });
