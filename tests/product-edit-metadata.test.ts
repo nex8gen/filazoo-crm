@@ -54,6 +54,7 @@ function fixture(role = "admin") {
     "@/lib/data/product-media": { validateProductMediaReferences: async (_viewer: unknown, urls: string[]) => urls.some(url => url?.includes("/api/product-media/")) && urls.some(url => url?.includes(otherId)) ? "Some selected media is unavailable in this company library." : null },
     "@/lib/data/product-personalization": service,
     "@/lib/data/flow-runtime": {}, "@/lib/lead-assignment": {}, "@/lib/company-commerce": commerce, "@/lib/data/catalog-pdfs": {},
+    "@/lib/data/company-interactions": {},
     "@/lib/company-creation": companyCreation, "@/lib/company-profile-fields": fields, "@/lib/product-edit-metadata": metadata,
   };
   const code = ts.transpileModule(readFileSync(new URL("../app/crm-actions.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;

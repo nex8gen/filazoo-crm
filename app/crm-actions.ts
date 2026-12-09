@@ -10,6 +10,7 @@ import { commerceDefaults, commerceSchema } from "@/lib/company-commerce";
 import { companyCreationSchema, manualCompanyCreationSchema } from "@/lib/company-creation";
 import { ensureCompanyCatalogPdf } from "@/lib/data/catalog-pdfs";
 import { companyProfileChangesSchema } from "@/lib/company-profile-fields";
+import { postCompanyComment, saveCompanyFollowup } from "@/lib/data/company-interactions";
 import { productEditMetadata } from "@/lib/product-edit-metadata";
 import { userProductRows } from "@/lib/data/product-personalization";
 import { validProductImage, validProductMedia, privateProductImagePattern, MAX_PRODUCT_MEDIA, productMediaTag } from "@/lib/product-images";
@@ -26,13 +27,9 @@ export async function addCompanyComment(companyId: string, _state: CrmActionStat
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
   const parsed = z.object({ companyId: z.uuid(), comment: z.string().trim().min(1).max(5000) }).safeParse({ companyId, comment: formData.get("comment") });
   if (!parsed.success) return { error: "Enter a comment of up to 5,000 characters." };
-  const admin = createSupabaseAdmin();
-  const { data: company, error: companyError } = await admin.from("companies").select("id").eq("id", parsed.data.companyId).maybeSingle();
-  if (companyError || !company) return { error: "This customer profile could not be found." };
-  const { error } = await admin.from("events").insert({ company_id: company.id, actor_id: viewer.id, type: "staff_comment", data: { summary: parsed.data.comment } });
-  if (error) return { error: "Your comment could not be posted. Please try again." };
-  revalidatePath(`/companies/${company.id}`);
-  return { success: "Comment posted." };
+  const result = await postCompanyComment(viewer, parsed.data.companyId, parsed.data.comment);
+  if (result.success) revalidatePath(`/companies/${parsed.data.companyId}`);
+  return result;
 }
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(""));
@@ -383,19 +380,9 @@ export async function scheduleCompanyFollowup(companyId: string, dueAt: string):
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
   const parsed = z.object({ companyId: z.uuid(), dueAt: z.union([z.literal(""), z.iso.datetime({ offset: true })]) }).safeParse({ companyId, dueAt });
   if (!parsed.success) return { error: "Choose a valid follow-up date and time." };
-  const admin = createSupabaseAdmin();
-  const { data: company, error: readError } = await admin.from("companies").select("id").eq("id", parsed.data.companyId).maybeSingle();
-  if (readError || !company) return { error: "The company could not be loaded. Please refresh and retry." };
-  // The database trigger saves/cancels the owner's task in this transaction.
-  const { error } = await admin.from("pipeline").upsert({ company_id: company.id, next_followup_at: parsed.data.dueAt || null }, { onConflict: "company_id" });
-  if (error) return { error: "The follow-up could not be saved. Please retry." };
-  const { error: auditError } = await admin.from("events").insert({ company_id: company.id, actor_id: viewer.id,
-    type: parsed.data.dueAt ? "followup_scheduled" : "followup_cancelled",
-    data: { summary: parsed.data.dueAt ? `Next follow-up scheduled for ${parsed.data.dueAt}.` : "Scheduled follow-up cancelled.", dueAt: parsed.data.dueAt || null },
-  });
-  refreshCompany(company.id);
-  if (auditError) return { error: "The follow-up was saved, but its activity entry could not be recorded. Refresh before retrying." };
-  return { success: parsed.data.dueAt ? "Follow-up scheduled." : "Follow-up cancelled." };
+  const result = await saveCompanyFollowup(viewer, parsed.data.companyId, parsed.data.dueAt || null);
+  if (result.saved) refreshCompany(parsed.data.companyId);
+  return result.error ? { error: result.error } : { success: result.success };
 }
 
 export async function createEmailDraft(_state: CrmActionState, formData: FormData): Promise<CrmActionState> {

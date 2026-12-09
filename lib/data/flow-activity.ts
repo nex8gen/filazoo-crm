@@ -1,5 +1,5 @@
 import "server-only";
-import { requireWorkspaceMember } from "../auth.ts";
+import { requireWorkspaceMember, type WorkspaceViewer } from "../auth.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import { isAutoReplySchemaMissing } from "../email-auto-reply.ts";
 import { activityPageSize, activityDayBounds, activitySearchPattern, taskEmailReplyPath, type ActivityListOptions, type ActivityCompany, type ActivityTask, type ActivityAlert } from "../task-activity.ts";
@@ -10,8 +10,8 @@ type TaskRow = Omit<ActivityTask, "company"> & { company: Relation<ActivityCompa
 type AlertRow = ActivityAlert & { task: Relation<{ flow_run_id?: string | null; company: Relation<ActivityCompany> }>; run: Relation<{ company: Relation<ActivityCompany> }> };
 const first = <T,>(value: Relation<T>): T | null => Array.isArray(value) ? value[0] ?? null : value;
 
-export async function listFlowActivity(summary = false, pages: ActivityListOptions = { taskPage: 0, alertPage: 0 }) {
-  const viewer = await requireWorkspaceMember();
+export async function listFlowActivity(summary = false, pages: ActivityListOptions = { taskPage: 0, alertPage: 0 }, authorizedViewer?: WorkspaceViewer) {
+  const viewer = authorizedViewer ?? await requireWorkspaceMember();
   const admin = createSupabaseAdmin();
   const now = new Date();
   const day = activityDayBounds(now);

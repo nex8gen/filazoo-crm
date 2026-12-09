@@ -1,6 +1,6 @@
 {
   "contractVersion": "2026-11-30.1",
-  "generatedOn": "2026-11-28",
+  "generatedOn": "2026-12-09",
   "capabilities": [
     {
       "name": "create_company",
@@ -419,6 +419,24 @@
       "mode": "guided",
       "tools": [],
       "explanation": "Use AI Leads to choose a country and product and browse matching entries in the shared company directory. Product classification uses a bounded text request under the signed-in workspace's AI settings and allowance. General chat hands off to the page."
+    },
+    {
+      "surface": "app/api/ai/projects/[id]/resources/[resourceId]/route.ts#DELETE",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Specialized UI test, composition or analysis flow; use its page controls. The agent must provide a handoff and must not claim it executed this feature."
+    },
+    {
+      "surface": "app/api/ai/projects/[id]/resources/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Specialized UI test, composition or analysis flow; use its page controls. The agent must provide a handoff and must not claim it executed this feature."
+    },
+    {
+      "surface": "app/api/ai/projects/[id]/route.ts#PATCH",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Specialized UI test, composition or analysis flow; use its page controls. The agent must provide a handoff and must not claim it executed this feature."
     },
     {
       "surface": "app/api/ai/reply-requests/route.ts#PATCH",
@@ -846,6 +864,55 @@
       "mode": "internal",
       "tools": [],
       "explanation": "Agent/history infrastructure, inbound integration, customer-only identity or background worker; not an employee feature to invoke arbitrarily."
+    },
+    {
+      "surface": "app/api/mobile/v1/assistant/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Staff ask a question or request a draft in Filazoo CRM Mobile. Workspace and assignment permissions govern the evidence sent to the AI provider. Staff can review the response before separately choosing to send a reply."
+    },
+    {
+      "surface": "app/api/mobile/v1/customers/route.ts#POST",
+      "mode": "direct",
+      "tools": [
+        "add_company_note"
+      ],
+      "explanation": "Typed proposals use the same validated business service; role/policy and review still apply."
+    },
+    {
+      "surface": "app/api/mobile/v1/inbox/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Staff use the mobile Email tab to compose or reply from an accessible mailbox, review the recipient and content, and submit the message."
+    },
+    {
+      "surface": "app/api/mobile/v1/messages/route.ts#PATCH",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Staff review an accessible conversation in mobile Messages and choose to resolve or reopen it for their workspace."
+    },
+    {
+      "surface": "app/api/mobile/v1/messages/route.ts#POST",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Staff open an accessible mobile Messages conversation, review the linked channel and reply, and explicitly submit it during the provider reply window."
+    },
+    {
+      "surface": "app/api/mobile/v1/tasks/route.ts#PATCH",
+      "mode": "direct",
+      "tools": [
+        "update_task"
+      ],
+      "explanation": "Typed proposals use the same validated business service; role/policy and review still apply."
+    },
+    {
+      "surface": "app/api/mobile/v1/tasks/route.ts#POST",
+      "mode": "direct",
+      "tools": [
+        "create_task",
+        "schedule_followup"
+      ],
+      "explanation": "Typed proposals use the same validated business service; role/policy and review still apply."
     },
     {
       "surface": "app/api/shopify/form-lead/route.ts#POST",

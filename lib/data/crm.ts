@@ -231,10 +231,10 @@ export async function listSegmentCompanies(): Promise<{ mode: DataMode; companie
   return { mode, companies };
 }
 
-export async function listCompanies(options: { ids?: string[]; maxCompanies?: number } = {}): Promise<{ mode: DataMode; companies: Company[] }> {
+export async function listCompanies(options: { ids?: string[]; maxCompanies?: number } = {}, authorizedViewer?: WorkspaceViewer): Promise<{ mode: DataMode; companies: Company[] }> {
   const mode = getCrmDataMode();
   if (mode === "demo") return { mode, companies: [] };
-  const viewer = await requireWorkspaceMember();
+  const viewer = authorizedViewer ?? await requireWorkspaceMember();
 
   return { mode, companies: await queryCompanies(undefined, options, viewer) };
 }
@@ -279,10 +279,10 @@ type CompanyEmailRow = { id: string; message_id: string | null; subject: string 
 type CompanyCatalogRow = { id: string; version: number; product_skus: string[] | null; created_at: string };
 
 /** Profile fields only: history is loaded separately when its tab is opened. */
-export async function getCompanyProfile(id: string): Promise<{ mode: DataMode; details: CompanyDetails | null }> {
+export async function getCompanyProfile(id: string, authorizedViewer?: WorkspaceViewer): Promise<{ mode: DataMode; details: CompanyDetails | null }> {
   const mode = getCrmDataMode();
   if (mode === "demo") return { mode, details: null };
-  const viewer = await requireWorkspaceMember();
+  const viewer = authorizedViewer ?? await requireWorkspaceMember();
   if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id)) return { mode, details: null };
   const admin = createSupabaseAdmin();
   const query = admin.from("companies")

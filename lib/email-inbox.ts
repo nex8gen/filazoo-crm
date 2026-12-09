@@ -354,8 +354,11 @@ export function createEmailInboxReadContext(viewer: WorkspaceViewer, mailboxes: 
   };
 }
 
-export async function getEmailInboxBackendData({ syncMailbox = true, history = false, mailboxId, context, interactive = false, providerFolder }: { syncMailbox?: boolean; history?: boolean; mailboxId?: string; context?: EmailInboxReadContext; interactive?: boolean; providerFolder?: string } = {}): Promise<EmailInboxBackendData> {
-  const viewer = context?.viewer ?? await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+export async function getEmailInboxBackendData({ syncMailbox = true, history = false, mailboxId, context, authorizedViewer, interactive = false, providerFolder }: {
+  syncMailbox?: boolean; history?: boolean; mailboxId?: string; context?: EmailInboxReadContext;
+  authorizedViewer?: WorkspaceViewer; interactive?: boolean; providerFolder?: string;
+} = {}): Promise<EmailInboxBackendData> {
+  const viewer = context?.viewer ?? authorizedViewer ?? await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
   const mailboxes = context?.mailboxes ?? await getViewerMailboxes(viewer.id);
   const defaultSender = defaultViewerMailbox(context?.senderMailboxes ?? mailboxes);
   const defaultMailbox = mailboxId !== undefined ? mailboxes.find((mailbox) => mailbox.id === mailboxId) : defaultSender;

@@ -71,8 +71,8 @@ export function sendWebsiteGuestReply(viewer: InboxViewer, input: { threadId: st
   });
 }
 
-export async function getMessengerInboxData(): Promise<MessengerInboxData> {
-  const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
+export async function getMessengerInboxData(authorizedViewer?: WorkspaceViewer): Promise<MessengerInboxData> {
+  const viewer = authorizedViewer ?? await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
   const [social, website] = await Promise.all([
     getMetaInboxData(),
     getWebsiteInboxData(viewer).then((data) => ({ data, error: null })).catch(() => ({
