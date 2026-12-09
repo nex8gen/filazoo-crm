@@ -36,7 +36,7 @@ const code = ts.transpileModule(readFileSync(new URL("../lib/data/flow-runtime.t
 
 // Execute the real enrollment and email runtime against an in-memory database.
 // SMTP is intercepted even when testing live-send mode.
-function runtime(options: { starter?: boolean; quotaError?: unknown; dormantState?: { eligible: boolean; baseline: string }; footerImages?: boolean; businessWindow?: Date | null; beforeQuery?: (table: string, operation: string) => Promise<void>; aiReplyError?: unknown; smtpError?: unknown; onAiPrepare?: () => Promise<void>; projectionError?: Error; projectionComplete?: boolean; targetedProjectionComplete?: boolean; freshnessError?: Error } = {}) {
+function runtime(options: { starter?: boolean; quotaError?: unknown; dormantState?: { eligible: boolean; baseline: string }; footerImages?: boolean; businessWindow?: Date | null; beforeQuery?: (table: string, operation: string) => Promise<void>; aiReplyError?: unknown; smtpError?: unknown; onAiPrepare?: () => Promise<void>; onAiContextRead?: () => void; projectionError?: Error; projectionComplete?: boolean; projectionFresh?: boolean; targetedProjectionComplete?: boolean; targetedProjectionError?: Error; freshnessError?: Error } = {}) {
   const contactId = randomUUID(), companyId = randomUUID(), flowId = randomUUID();
   const createdAt = new Date().toISOString();
   const quotaEvents: string[] = [];
@@ -125,6 +125,7 @@ function runtime(options: { starter?: boolean; quotaError?: unknown; dormantStat
   });
   const dependencies: Record<string, unknown> = {
     "./workflow-access.ts": { workspaceAllowsFlowRuntime: async () => !options.starter },
+    "./flow-audience.ts": { isActiveDormantAudienceAdmin: async (id: string) => db.workspace_members.some(member => member.user_id === id && member.role === "admin" && member.activated_at) },
     "../billing/workflow-email.ts": {
       reserveWorkflowEmail: async () => { quotaEvents.push("reserved"); if (options.quotaError) throw options.quotaError; return true; },
       finishWorkflowEmail: async (_run: string, _step: string, outcome: string) => { quotaEvents.push(outcome); },
@@ -133,8 +134,10 @@ function runtime(options: { starter?: boolean; quotaError?: unknown; dormantStat
     "./workspace-settings.ts": { getWorkspaceSettings: async () => ({ ...defaultWorkspaceSettings, timezone: "UTC" }) },
     "../ai/flow-reply.ts": { FlowReplyNotNeeded, flowCatalogAttached },
     "./dormant-customers.ts": {
-      dormantCustomers: async (_user: string, _months: number, input: { after?: string }) => input.after ? [] : [{ company_id: companyId, contact_id: contactId, last_activity_at: options.dormantState?.baseline, eligible: options.dormantState?.eligible }],
-      dormantRunEligible: async (_user: string, _months: number, _company: string, baseline: string) => options.dormantState?.eligible && baseline === options.dormantState.baseline,
+      dormantCustomers: async (_user: string, _months: number, input: { after?: string; workspaceWide?: boolean }) => input.after ? [] : [{ company_id: companyId, contact_id: contactId, last_activity_at: options.dormantState?.baseline, eligible: options.dormantState?.eligible,
+        ...(input.workspaceWide ? { owner_id: db.pipeline.find(row => row.company_id === companyId)?.owner_id ?? null } : {}) }],
+      dormantRunEligible: async (_user: string, _months: number, _company: string, baseline: string, input: { workspaceWide?: boolean; ownerId?: string | null }) => options.dormantState?.eligible && baseline === options.dormantState.baseline
+        && (!input.workspaceWide || input.ownerId === (db.pipeline.find(row => row.company_id === companyId)?.owner_id ?? null)),
     },
     "../flow-recovery.ts": recovery,
     "../email-threading.ts": threading,
@@ -162,7 +165,12 @@ function runtime(options: { starter?: boolean; quotaError?: unknown; dormantStat
     "./email-footers.ts": { getUserEmailFooter: async () => null, prepareUserEmail: async (_id: string, mail: Row) => options.footerImages ? { ...mail, attachments: [...((mail.attachments as Row[] | undefined) ?? []), { filename: "footer.png", contentType: "image/png", content: Buffer.from("image"), cid: "footer" }] } : mail },
     "../email-footer.ts": { removeStandardSignoff: (text: string) => text },
     "../mailer.ts": { verifyMailboxSmtp: async () => { if (failures.smtp) throw failures.smtp; }, sendMailboxEmail: async (mailbox: Row, mail: Row) => { if (failures.smtp) throw failures.smtp; delivered++; deliveries.push({ mailbox, mail }); return { messageId: `<test-${delivered}@example.com>` }; } },
-    "./flow-mail-sync.ts": { syncFlowMailboxMessages: async (input?: { mailboxId?: string }) => { if (options.projectionError) throw options.projectionError; return { complete: input?.mailboxId ? (options.targetedProjectionComplete ?? options.projectionComplete) !== false : options.projectionComplete !== false, projected: 0 }; } },
+    "./flow-mail-sync.ts": { syncFlowMailboxMessages: async (input?: { mailboxId?: string }) => {
+      const error = input?.mailboxId ? options.targetedProjectionError : options.projectionError;
+      if (error) throw error;
+      const complete = input?.mailboxId ? (options.targetedProjectionComplete ?? options.projectionComplete) !== false : options.projectionComplete !== false;
+      return { complete, fresh: complete && options.projectionFresh !== false, projected: 0 };
+    } },
     "./flow-mail-context.ts": { requireFreshFlowMailbox: async () => { if (options.freshnessError) throw options.freshnessError; } },
     "./flow-sender.ts": { ...senderExports, assignedFlowActor: async (_author: string, company: string, pinned?: string) => {
       const owner = db.pipeline.find(row => row.company_id === company)?.owner_id;
@@ -170,7 +178,11 @@ function runtime(options: { starter?: boolean; quotaError?: unknown; dormantStat
       return owner;
     }, assignedFlowCandidates: async () => ["sales-owner"] },
     "./flow-ai-reply.ts": { hasFlowReplyProvider: () => true, prepareFlowAiReply: async (input: Row) => {
-      const inbound = (db.emails ?? []).filter(row => row.contact_id === input.contactId && row.direction === "received" && (/^(company:|shopify:|lead:)/.test(String(input.conversationId)) || row.thread_id === input.conversationId)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+      const authorizeContext = input.authorizeContext as (() => Promise<void>) | undefined;
+      const inbound = (db.emails ?? []).filter(row => row.contact_id === input.contactId && row.direction === "received" && (/^(company:|shopify:|lead:)/.test(String(input.conversationId)) || row.thread_id === input.conversationId)
+        && (!authorizeContext || (!row.owner_id || row.owner_id === input.userId) && (!input.inquiryBefore || String(row.created_at) >= String(input.inquiryBefore)))).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+      options.onAiContextRead?.();
+      await authorizeContext?.();
       aiCalls.push(input); if (options.onAiPrepare) await options.onAiPrepare(); if (failures.ai) throw failures.ai;
       return { subject: "AI reply", body: "Synthetic provider reply", attachments: [], contextMessageId: inbound?.message_id ?? null };
     }, prepareFlowTemplateCatalog: async () => [{ filename: "Filazoo-product-catalog.pdf", content: Buffer.from("test catalog"), contentType: "application/pdf" }] },
@@ -439,6 +451,79 @@ test("manually stopping an inactive-customer run during AI preparation prevents 
   await app.exports.processFlowRun(String(run.id)); run.next_run_at = null;
   await app.exports.processFlowRun(String(run.id));
   assert.equal(run.status, "cancelled"); assert.equal(app.delivered(), 0);
+});
+
+function setWorkspaceDormantFlow(app: ReturnType<typeof runtime>) {
+  const definition = createFlowRecipe("dormant");
+  app.db.flows[0].trigger_type = "dormant_customer";
+  app.db.flows[0].trigger_config = { ...definition.triggerConfig, dormantAudience: "workspace", senderRouting: "assigned_user_or_team" };
+  app.db.flow_steps = definition.steps.map((step, position) => ({ ...step, flow_id: app.flowId, position }));
+}
+
+test("workspace dormancy uses the assigned sender or the admin for unassigned customers and keeps historical reply context", async () => {
+  for (const ownerId of ["sales-owner", null]) {
+    const baseline = new Date(Date.now() - 45 * 86400_000).toISOString();
+    const app = runtime({ dormantState: { eligible: true, baseline }, businessWindow: null });
+    setWorkspaceDormantFlow(app);
+    app.db.pipeline[0].owner_id = ownerId;
+    app.db.emails = [{ id: "old-reply", contact_id: app.contactId, direction: "received", owner_id: ownerId, message_id: "<old@buyer.example>", created_at: baseline }];
+    assert.equal(await app.exports.scanTimeBasedFlowTriggers(undefined, undefined, { deferExecution: true }), 1);
+    const run = app.db.flow_runs[0];
+    assert.equal((run.context as Row).dormantOwnerId, ownerId);
+    await app.exports.processFlowRun(String(run.id));
+    run.next_run_at = null;
+    await app.exports.processFlowRun(String(run.id));
+    assert.equal(app.delivered(), 1);
+    assert.equal(app.aiCalls[0].userId, ownerId ?? "owner");
+    assert.equal(app.aiCalls[0].inquiryBefore, undefined);
+  }
+});
+
+test("active workspace dormancy stops when assignment, admin authorization or the trigger changes", async () => {
+  for (const change of ["assignment", "admin role", "trigger"]) {
+    const baseline = new Date(Date.now() - 45 * 86400_000).toISOString();
+    const app = runtime({ dormantState: { eligible: true, baseline }, businessWindow: null });
+    setWorkspaceDormantFlow(app);
+    assert.equal(await app.exports.scanTimeBasedFlowTriggers(undefined, undefined, { deferExecution: true }), 1);
+    const run = app.db.flow_runs[0];
+    await app.exports.processFlowRun(String(run.id));
+    if (change === "assignment") app.db.pipeline[0].owner_id = "specific-user";
+    if (change === "admin role") app.db.workspace_members[0].role = "operator";
+    if (change === "trigger") app.db.flows[0].trigger_type = "new_lead";
+    run.next_run_at = null;
+    assert.equal((await app.exports.processFlowRun(String(run.id))).status, "cancelled");
+    assert.equal(app.aiCalls.length, 0);
+    assert.equal(app.delivered(), 0);
+  }
+  const unauthorized = runtime({ dormantState: { eligible: true, baseline: new Date(Date.now() - 45 * 86400_000).toISOString() } });
+  setWorkspaceDormantFlow(unauthorized);
+  unauthorized.db.workspace_members[0].role = "operator";
+  assert.equal(await unauthorized.exports.scanTimeBasedFlowTriggers(), 0);
+});
+
+test("admin demotion while dormant reply context loads prevents its submission to the model", async () => {
+  const baseline = new Date(Date.now() - 45 * 86400_000).toISOString();
+  const app = runtime({ dormantState: { eligible: true, baseline }, businessWindow: null, onAiContextRead: () => { app.db.workspace_members[0].role = "operator"; } });
+  setWorkspaceDormantFlow(app);
+  await app.exports.scanTimeBasedFlowTriggers(undefined, undefined, { deferExecution: true });
+  const run = app.db.flow_runs[0];
+  await app.exports.processFlowRun(String(run.id));
+  run.next_run_at = null;
+  assert.equal((await app.exports.processFlowRun(String(run.id))).status, "cancelled");
+  assert.equal(app.aiCalls.length, 0);
+  assert.equal(app.delivered(), 0);
+});
+
+test("workspace dormancy queues customers when all receiving snapshots recover", async () => {
+  const baseline = new Date(Date.now() - 45 * 86400_000).toISOString();
+  const options = { dormantState: { eligible: true, baseline }, projectionFresh: false };
+  const app = runtime(options);
+  setWorkspaceDormantFlow(app);
+  await app.exports.processDueFlowRuns(0, { syncMailbox: true, budgetMs: 30_000 });
+  assert.equal(app.db.flow_runs?.length ?? 0, 0);
+  options.projectionFresh = true;
+  await app.exports.processDueFlowRuns(0, { syncMailbox: true, budgetMs: 30_000 });
+  assert.equal(app.db.flow_runs.length, 1);
 });
 
 test("budgeted recovery queues enrollment without sending and resumes it once on the next tick", async () => {

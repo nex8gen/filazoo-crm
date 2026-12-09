@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultFlowInput } from "../lib/flows.ts";
+import { defaultFlowInput, flowInputSchema, type FlowInput } from "../lib/flows.ts";
 import { applyTriggerEvent, applyTriggerProfiles, editableTriggerTypes, triggerEventDraft, triggerProfileSummary, triggerSettingsError } from "../lib/flow-trigger-editor.ts";
 import { matchesFlowCustomer, matchesProfileFilters } from "../lib/flow-engine.ts";
 import { createSegmentFlowDraft } from "../lib/segment-flows.ts";
@@ -16,6 +16,20 @@ test("trigger choices include inactive customers and all defaults validate", () 
     const config = triggerEventDraft(defaultFlowInput, type, ["Wholesale"]);
     assert.equal(triggerSettingsError(type, config), null, type);
   }
+});
+
+test("workspace inactivity is explicit, stays local to dormant triggers, and cannot override a locked scope", () => {
+  const legacy: FlowInput = { ...defaultFlowInput, triggerType: "dormant_customer", triggerConfig: { inactivityMonths: 1 } };
+  assert.equal(flowInputSchema.parse(legacy).triggerConfig.dormantAudience, undefined);
+  const widened = { ...legacy, ...applyTriggerEvent(legacy, "dormant_customer", { inactivityMonths: 1, dormantAudience: "workspace" }) };
+  assert.equal(flowInputSchema.parse(widened).triggerConfig.dormantAudience, "workspace");
+  assert.equal(triggerEventDraft(widened, "dormant_customer").dormantAudience, "workspace");
+  assert.equal(applyTriggerProfiles(widened, { country: "Canada" }).dormantAudience, "workspace");
+  assert.equal(applyTriggerEvent(widened, "dormant_customer", { inactivityMonths: 1 }).triggerConfig.dormantAudience, undefined);
+  assert.equal(applyTriggerEvent(widened, "new_lead", {}).triggerConfig.dormantAudience, undefined);
+  assert.equal(flowInputSchema.safeParse({ ...legacy, triggerConfig: { dormantAudience: "all" } }).success, false);
+  const scoped = { ...widened, triggerConfig: { ...widened.triggerConfig, flowScope: "company", scopeCompanyId: companyId } };
+  assert.match(triggerSettingsError(scoped.triggerType, scoped.triggerConfig) || "", /unscoped workflow/);
 });
 
 test("changing events preserves audience filters, recipient scope, and re-entry settings", () => {

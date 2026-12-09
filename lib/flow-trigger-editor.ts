@@ -2,13 +2,17 @@ import { emailCategories, flowInputSchema, flowLeadLists, type FlowInput, type J
 import { isSegmentAudienceFlow } from "./segment-flows.ts";
 
 export const editableTriggerTypes = ["new_lead", "email_received", "category_changed", "no_reply", "lead_added_to_list", "company_segment_changed", "dormant_customer"] as const;
-const eventFields = ["category", "amount", "unit", "businessDays", "receivingMailboxId", "listId", "stage", "inactivityMonths"];
+const dormantFields = ["inactivityMonths", "dormantAudience"];
+const eventFields = ["category", "amount", "unit", "businessDays", "receivingMailboxId", "listId", "stage", ...dormantFields];
 
 export function triggerEventDraft(flow: Pick<FlowInput, "triggerType" | "triggerConfig">, type: TriggerType, segments: string[] = []): JsonConfig {
   const config = { ...flow.triggerConfig };
   for (const key of eventFields) delete config[key];
   if (type === "category_changed") config.category = flow.triggerConfig.category || emailCategories[0];
-  if (type === "dormant_customer") config.inactivityMonths = flow.triggerConfig.inactivityMonths || 1;
+  if (type === "dormant_customer") {
+    config.inactivityMonths = flow.triggerConfig.inactivityMonths || 1;
+    if (flow.triggerType === type && flow.triggerConfig.dormantAudience === "workspace") config.dormantAudience = "workspace";
+  }
   if (type === "no_reply") Object.assign(config, { amount: flow.triggerConfig.amount ?? 2, unit: flow.triggerConfig.unit || "days", businessDays: flow.triggerConfig.businessDays ?? true });
   if (type === "lead_added_to_list") config.listId = flow.triggerConfig.listId || flowLeadLists[0];
   if (type === "company_segment_changed") config.segment = flow.triggerConfig.segment || segments[0] || "";
@@ -16,12 +20,12 @@ export function triggerEventDraft(flow: Pick<FlowInput, "triggerType" | "trigger
   return config;
 }
 
-/** Event changes cannot replace the workflow's audience or re-entry policy. */
+/** Event changes retain profile filters, locked scope, and the re-entry policy. */
 export function applyTriggerEvent(flow: Pick<FlowInput, "triggerType" | "triggerConfig">, type: TriggerType, candidate: JsonConfig) {
   if (isSegmentAudienceFlow(flow.triggerType, flow.triggerConfig)) return { triggerType: flow.triggerType, triggerConfig: { ...flow.triggerConfig } };
   const config = { ...flow.triggerConfig };
   for (const key of eventFields) delete config[key];
-  const fields = type === "dormant_customer" ? ["inactivityMonths"] : type === "category_changed" ? ["category"] : type === "no_reply" ? ["amount", "unit", "businessDays"] : type === "lead_added_to_list" ? ["listId"] : type === "company_segment_changed" ? ["segment"] : type === "email_received" ? ["receivingMailboxId"] : [];
+  const fields = type === "dormant_customer" ? dormantFields : type === "category_changed" ? ["category"] : type === "no_reply" ? ["amount", "unit", "businessDays"] : type === "lead_added_to_list" ? ["listId"] : type === "company_segment_changed" ? ["segment"] : type === "email_received" ? ["receivingMailboxId"] : [];
   for (const key of fields) if (key in candidate) config[key] = candidate[key];
   return { triggerType: type, triggerConfig: config };
 }

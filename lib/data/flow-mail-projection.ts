@@ -10,13 +10,26 @@ function emailId(key: string) {
 }
 
 /** Cache projection only. Receiving mail never depends on who authored a flow. */
-export async function syncFlowMailboxMessages(options: { deadline?: number; mailboxId?: string; contactId?: string } = {}) {
+export async function syncFlowMailboxMessages(options: { deadline?: number; mailboxId?: string; contactId?: string; companyId?: string } = {}) {
   const deadline = options.deadline ?? Date.now() + 20_000;
   const expired = () => Date.now() >= deadline - 500;
   const admin = createSupabaseAdmin();
   let projected = 0;
+  let mailboxError: string | undefined;
+  let stale = false;
   const { data: selectedContact } = options.contactId ? await admin.from("contacts").select("id,email").eq("id", options.contactId).maybeSingle().throwOnError() : { data: null };
   if (options.contactId && !selectedContact) throw new Error("The workflow contact no longer exists.");
+  const selectedAddresses = selectedContact || options.companyId ? new Set<string>() : null;
+  if (selectedContact) selectedAddresses!.add(selectedContact.email.toLowerCase());
+  if (options.companyId && selectedAddresses) {
+    for (let offset = 0; ; offset += 100) {
+      if (expired()) return { projected, complete: false, fresh: false, mailboxError };
+      const { data } = await admin.from("contacts").select("email").eq("company_id", options.companyId).not("email", "is", null)
+        .order("id").range(offset, offset + 99).throwOnError();
+      for (const contact of data ?? []) selectedAddresses.add(contact.email.toLowerCase());
+      if (!data || data.length < 100) break;
+    }
+  }
   const contactsByEmail = new Map<string, string | null>();
   async function loadContacts(addresses: string[]) {
     const missing = [...new Set(addresses.map(address => address.toLowerCase()))].filter(address => !contactsByEmail.has(address));
@@ -60,12 +73,21 @@ export async function syncFlowMailboxMessages(options: { deadline?: number; mail
   for (const row of ordered) {
     if (expired()) break;
     const mailbox = normalizeMailboxRow(row);
-    if (!mailbox) continue;
-    const snapshot = await loadSyncedMailbox(mailbox, { sync: false, includeContent: false });
-    if (snapshot.error) throw new Error(`Mailbox cache is not current: ${snapshot.error}`);
+    if (!mailbox || !mailbox.imapHost && !mailbox.imapUsername && !mailbox.imapPassword) continue;
+    let snapshot: Awaited<ReturnType<typeof loadSyncedMailbox>>;
+    try {
+      snapshot = await loadSyncedMailbox(mailbox, { sync: false, includeContent: false });
+      if (snapshot.error) throw new Error(`Mailbox cache is not current: ${snapshot.error}`);
+    } catch (cause) {
+      if (options.mailboxId) throw cause;
+      mailboxError ??= cause instanceof Error ? cause.message : "Unable to read a receiving mailbox cache.";
+      continue;
+    }
+    const syncedAt = Date.parse(snapshot.syncedAt || "");
+    if (!Number.isFinite(syncedAt) || Date.now() - syncedAt > 5 * 60_000) stale = true;
     const candidates = snapshot.messages.filter(message => message.messageId && message.direction !== "outbound"
       && message.status !== "Sent" && !message.providerRemoved && Number.isFinite(Date.parse(message.timestamp))
-      && (!selectedContact || message.contact.toLowerCase() === selectedContact.email.toLowerCase())
+      && (!selectedAddresses || selectedAddresses.has(message.contact.toLowerCase()))
       && !ownAddresses.has(message.contact.toLowerCase())).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
     await loadContacts(candidates.map(message => message.contact));
     const matched = candidates.filter(message => contactsByEmail.get(message.contact.toLowerCase()));
@@ -103,9 +125,14 @@ export async function syncFlowMailboxMessages(options: { deadline?: number; mail
       }
     }
   }
-  if (!expired()) {
+  const addresses = [...selectedAddresses ?? []];
+  const sentBatches: Array<string[] | null> = selectedAddresses ? [] : [null];
+  for (let offset = 0; offset < addresses.length; offset += 100) sentBatches.push(addresses.slice(offset, offset + 100));
+  for (const batch of sentBatches) {
+    if (expired()) break;
     let sentQuery = admin.from("mailbox_sent_messages").select("*").eq("status", "sent");
-    if (selectedContact) sentQuery = sentQuery.eq("to_email", selectedContact.email.toLowerCase());
+    if (batch?.length === 1) sentQuery = sentQuery.eq("to_email", batch[0]);
+    else if (batch) sentQuery = sentQuery.in("to_email", batch);
     const { data } = await sentQuery.order("sent_at", { ascending: false }).limit(1000).throwOnError();
     const sent = (data ?? []).filter(message => message.message_id && message.status === "sent");
     await loadContacts(sent.map(message => message.to_email));
@@ -120,5 +147,6 @@ export async function syncFlowMailboxMessages(options: { deadline?: number; mail
       if (writes.length) await admin.from("emails").upsert(writes, { onConflict: "id", ignoreDuplicates: true }).throwOnError();
     }
   }
-  return { projected, complete: !expired() };
+  const complete = !expired() && !mailboxError;
+  return { projected, complete, fresh: complete && !stale, mailboxError };
 }

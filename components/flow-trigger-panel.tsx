@@ -11,17 +11,22 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FlowCustomerPicker } from "@/components/flow-customer-picker";
-import { companyStatuses, emailCategories, flowLeadLists, triggerLabels, type FlowInput, type JsonConfig, type TriggerType } from "@/lib/flows";
+import { companyStatuses, emailCategories, flowLeadLists, formatTrigger, isEmailScopedFlow, triggerLabels, type FlowInput, type JsonConfig, type TriggerType } from "@/lib/flows";
 import { isSegmentAudienceFlow, segmentCompaniesHref } from "@/lib/segment-flows";
 import { applyTriggerEvent, applyTriggerProfiles, editableTriggerTypes, triggerEventDraft, triggerProfileFields, triggerProfileSummary, triggerSettingsError } from "@/lib/flow-trigger-editor";
 
 type Option = { id: string; label: string };
+const dormantAudienceOptions = [
+  { id: "owner", label: "Customers assigned to the workflow owner" },
+  { id: "workspace", label: "Customers and leads across this workspace" },
+];
 type Props = {
   flow: FlowInput;
   onChange: (flow: FlowInput) => void;
   onClose: () => void;
   onPreview: () => void;
   disabled: boolean;
+  isAdmin: boolean;
   filterOptions: { segments: string[]; countries: string[] };
   receivingMailboxes: Option[];
   footer?: ReactNode;
@@ -34,13 +39,14 @@ function TriggerChoice({ label, value, options, onChange, disabled }: { label: s
   return <div className="wf-trigger-field"><Label>{label}</Label><Select value={value} onValueChange={next => { if (next) onChange(next); }} disabled={disabled}><SelectTrigger className="w-full" aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(option => <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>)}</SelectContent></Select></div>;
 }
 
-export function FlowTriggerPanel({ flow, onChange, onClose, onPreview, disabled, filterOptions, receivingMailboxes, footer, editorRef, onDirtyChange, onNavigate }: Props) {
+export function FlowTriggerPanel({ flow, onChange, onClose, onPreview, disabled, isAdmin, filterOptions, receivingMailboxes, footer, editorRef, onDirtyChange, onNavigate }: Props) {
   const [view, setView] = useState<"overview" | "event" | "filters">("overview");
   const [pending, setPending] = useState<{ type: TriggerType; config: JsonConfig } | null>(null);
   const [error, setError] = useState("");
   const fixedSegment = isSegmentAudienceFlow(flow.triggerType, flow.triggerConfig);
   const config = pending?.config ?? flow.triggerConfig;
   const type = pending?.type ?? flow.triggerType;
+  const workspaceAudience = config.dormantAudience === "workspace";
   const summaries = triggerProfileSummary(flow);
   const segments = [...new Set([String(config.segment || ""), ...filterOptions.segments])].filter(Boolean);
   const countries = [...new Set([String(config.country || ""), ...filterOptions.countries])].filter(Boolean);
@@ -81,7 +87,8 @@ export function FlowTriggerPanel({ flow, onChange, onClose, onPreview, disabled,
       : flow.triggerType === "company_segment_changed" ? String(flow.triggerConfig.segment || "Choose a segment")
         : flow.triggerType === "email_received" ? receivingMailboxes.find(mailbox => mailbox.id === flow.triggerConfig.receivingMailboxId)?.label || (flow.triggerConfig.receivingMailboxId ? "Selected mailbox is unavailable" : "Any available mailbox")
           : flow.triggerType === "no_reply" ? `${flow.triggerConfig.amount ?? 2} ${flow.triggerConfig.unit || "days"}${flow.triggerConfig.businessDays ? " · business days only" : ""}`
-            : flow.triggerType === "new_lead" ? "When a new lead is created" : "Choose a supported event";
+            : flow.triggerType === "dormant_customer" ? formatTrigger(flow.triggerType, flow.triggerConfig)
+              : flow.triggerType === "new_lead" ? "When a new lead is created" : "Choose a supported event";
   const scopeNote = flow.triggerConfig.flowScope ? <div className="wf-trigger-scope"><LockKeyhole /><div><strong>{flow.triggerConfig.flowScope === "company" ? "Only this company" : "Only this email address"}</strong><span data-no-translate>{String(flow.triggerConfig.scopeLabel || "Selected audience")}</span></div></div> : null;
 
   return <aside className="wf-panel wf-inspector wf-trigger-panel" aria-label="Trigger settings">
@@ -96,6 +103,7 @@ export function FlowTriggerPanel({ flow, onChange, onClose, onPreview, disabled,
           <div className="wf-trigger-section-heading"><div><h3>Trigger</h3><p>Contacts enter the workflow when this happens.</p></div><Button variant="outline" size="sm" onClick={onPreview}>Preview</Button></div>
           <div className="wf-trigger-event-summary"><small>{triggerLabels[flow.triggerType]}</small><div><strong data-no-translate={flow.triggerType === "company_segment_changed" || flow.triggerType === "lead_added_to_list" || undefined}>{eventDetail}</strong>{!fixedSegment ? <Button variant="ghost" size="sm" disabled={disabled} onClick={() => open("event")}>Change</Button> : null}</div></div>
           {scopeNote}
+          {flow.triggerType === "dormant_customer" && !scopeNote ? <p className="wf-trigger-caption">{dormantAudienceOptions[flow.triggerConfig.dormantAudience === "workspace" ? 1 : 0].label}</p> : null}
           {fixedSegment ? <div className="wf-trigger-segment-note"><p>This segment defines the audience. Existing and newly matching companies can enter after activation.</p><Link href={segmentCompaniesHref(flow.triggerConfig)}>View customers in this segment</Link></div> : null}
         </section>
         <section className="wf-trigger-section">
@@ -134,7 +142,17 @@ export function FlowTriggerPanel({ flow, onChange, onClose, onPreview, disabled,
         {view === "event" ? <>
           <TriggerChoice label="Trigger event" value={type} options={[...(type === "pipeline_stage_changed" ? [{ id: type, label: "Retired sales trigger — choose a supported event" }] : []), ...editableTriggerTypes.map(id => ({ id, label: triggerLabels[id] }))]} onChange={value => { const next = value as TriggerType; setPending({ type: next, config: triggerEventDraft(flow, next, filterOptions.segments) }); setError(""); }} disabled={disabled} />
           {type === "category_changed" ? <TriggerChoice label="Customer tag" value={String(config.category || emailCategories[0])} options={categories.map(value => ({ id: value, label: value }))} onChange={value => setField("category", value)} disabled={disabled} /> : null}
-          {type === "dormant_customer" ? <div className="wf-trigger-field"><Label htmlFor="trigger-inactivity">Months without human contact or an order</Label><Input id="trigger-inactivity" type="number" min={1} max={24} value={Number(config.inactivityMonths || 1)} onChange={event => setField("inactivityMonths", Number(event.target.value))} disabled={disabled} /><small>Assigned customers with a previous quotation or completed order. Open orders and scheduled manual follow-ups are excluded. A reply, new order, or manual takeover ends the current sequence.</small></div> : null}
+          {type === "dormant_customer" ? <>
+            {isAdmin && !isEmailScopedFlow(config) ? <TriggerChoice label="Inactivity audience" value={workspaceAudience ? "workspace" : "owner"} options={dormantAudienceOptions} onChange={value => setField("dormantAudience", value === "workspace" ? value : undefined)} disabled={disabled} /> : null}
+            {!isAdmin && workspaceAudience ? <div className="wf-trigger-field"><span>{dormantAudienceOptions[1].label}</span><Button variant="outline" size="sm" disabled={disabled} onClick={() => setField("dormantAudience", undefined)}>Limit to assigned customers</Button></div> : null}
+            {workspaceAudience && flow.status === "live" && flow.triggerConfig.dormantAudience !== "workspace" ? <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-5">Saving this live workflow can automatically enroll matching customers and leads once mailbox sync is healthy.</p> : null}
+            <div className="wf-trigger-field">
+              <Label htmlFor="trigger-inactivity">Months without human contact or an order</Label>
+              <Input id="trigger-inactivity" type="number" min={1} max={24} value={Number(config.inactivityMonths || 1)} onChange={event => setField("inactivityMonths", Number(event.target.value))} disabled={disabled} />
+              <small>{workspaceAudience ? "Assigned and unassigned customers and leads can qualify, including those without a quotation or order. They need an eligible email contact and recorded activity older than the inactivity threshold." : "Customers assigned to the workflow owner need an eligible email contact and a previous shared quotation or order."}</small>
+              <small>Open orders and scheduled manual follow-ups exclude customers. A reply, new order, or manual takeover ends the sequence.</small>
+            </div>
+          </> : null}
           {type === "no_reply" ? <><div className="wf-trigger-field-pair"><div className="wf-trigger-field"><Label htmlFor="trigger-duration">Duration</Label><Input id="trigger-duration" type="number" min={1} max={365} value={Number(config.amount ?? 2)} onChange={event => setField("amount", Number(event.target.value))} disabled={disabled} /></div><TriggerChoice label="Duration unit" value={String(config.unit || "days")} options={[{ id: "hours", label: "Hours" }, { id: "days", label: "Days" }]} onChange={value => setField("unit", value)} disabled={disabled} /></div><label className="wf-trigger-checkbox"><Checkbox checked={Boolean(config.businessDays)} disabled={disabled} onCheckedChange={checked => setField("businessDays", checked === true)} /><span>Count business days only<small>Skip weekends when checking the trigger.</small></span></label></> : null}
           {type === "lead_added_to_list" ? <TriggerChoice label="Lead list" value={String(config.listId || flowLeadLists[0])} options={flowLeadLists.map(value => ({ id: value, label: value }))} onChange={value => setField("listId", value)} disabled={disabled} /> : null}
           {type === "company_segment_changed" ? segments.length ? <TriggerChoice label="Company segment" value={String(config.segment || "")} options={segments.map(value => ({ id: value, label: value }))} onChange={value => setField("segment", value)} disabled={disabled} /> : <div className="wf-trigger-field"><Label htmlFor="trigger-segment">Company segment</Label><Input id="trigger-segment" value={String(config.segment || "")} onChange={event => setField("segment", event.target.value)} disabled={disabled} /></div> : null}

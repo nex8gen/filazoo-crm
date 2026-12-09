@@ -31,6 +31,8 @@ function loadModule(file: string, dependencies: Record<string, unknown>, globals
     "@/lib/billing/feature-access": { WorkspaceFeatureUnavailableError, workspaceHasFeature: async () => true },
     "../billing/feature-access.ts": { requireWorkspaceFeature: async () => {} },
     "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
+    "@/lib/data/flow-audience": { DormantAudienceAccessError: class extends Error {} },
+    "./flow-audience.ts": { validateDormantAudience: async () => {} },
   };
   vm.runInNewContext(code, { exports, require: (name: string) => name === "@/components/ui/notification-toast" ? notificationToastModule : (policyTestDependency(name) ?? dependencies[name] ?? defaults[name] ?? {}), Response, Error, Date, URL, ...globals });
   return exports;
@@ -536,7 +538,7 @@ test("the reference editor switches one left panel between actions and selected 
   const hooks = { values: [] as unknown[], cursor: 0 };
   const render = builder(hooks);
   const flow = { ...flowModel.defaultFlowInput, id: "editor-flow", createdBy: "alice", updatedAt: "2026-10-27T00:00:00Z" };
-  const props = { initialFlows: [flow], initialFlowId: flow.id, viewerId: "alice", canEdit: true, mailboxOptions: [], memberOptions: [], filterOptions: { segments: [], countries: [] } };
+  const props = { initialFlows: [flow], initialFlowId: flow.id, viewerId: "alice", canEdit: true, isAdmin: true, mailboxOptions: [], memberOptions: [], filterOptions: { segments: [], countries: [] } };
   const refresh = async () => { hooks.cursor = 0; return render(props); };
   let tree = await refresh();
   const component = (name: string) => elements(tree).find(node => typeof node.type === "function" && node.type.name === name);
@@ -548,6 +550,7 @@ test("the reference editor switches one left panel between actions and selected 
   assert.equal(component("FlowActionPalette"), undefined);
   const trigger = elements(tree).find(node => node.type === "FlowTriggerPanel")!;
   assert.ok(trigger);
+  assert.equal(trigger.props.isAdmin, true);
   assert.equal(elements(tree).filter(node => node.type === "FlowTriggerPanel").length, 1);
   (trigger.props.onClose as () => void)();
   tree = await refresh();

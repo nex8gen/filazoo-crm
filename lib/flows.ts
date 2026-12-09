@@ -107,7 +107,7 @@ const triggerConfigSchemas: Record<TriggerType, z.ZodType<JsonConfig>> = {
   lead_added_to_list: z.object({ listId: z.enum(flowLeadLists), ...profileFilters }),
   company_segment_changed: z.object({ ...profileFilters, segment: z.string().trim().min(1).max(120) }),
   pipeline_stage_changed: z.object({ stage: z.enum(pipelineStages), ...profileFilters }),
-  dormant_customer: z.object({ ...profileFilters, inactivityMonths: z.number().int().min(1).max(24).default(1) }),
+  dormant_customer: z.object({ ...profileFilters, inactivityMonths: z.number().int().min(1).max(24).default(1), dormantAudience: z.literal("workspace").optional() }),
 };
 
 export const conditionOperators = ["equals", "not_equals", "contains", "not_contains", "starts_with", "ends_with", "is_set", "is_not_set", "gte", "gt", "lte", "lt"] as const;
@@ -327,6 +327,9 @@ export const flowInputSchema = z.object({
   }
   if (scope.flowScope === "company" && scope.scopeContactId) {
     context.addIssue({ code: "custom", path: ["triggerConfig"], message: "Company workflows cannot specify an individual email scope." });
+  }
+  if (flow.triggerType === "dormant_customer" && scope.dormantAudience === "workspace" && isEmailScopedFlow(scope)) {
+    context.addIssue({ code: "custom", path: ["triggerConfig"], message: "Choose an unscoped workflow to use the workspace inactivity audience." });
   }
   if (scope.reentryMode === "after_period" && (!scope.reentryAfterAmount || !scope.reentryAfterUnit)) {
     context.addIssue({ code: "custom", path: ["triggerConfig"], message: "Choose the re-entry waiting period." });

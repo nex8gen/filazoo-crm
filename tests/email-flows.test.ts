@@ -57,7 +57,8 @@ function fixture() {
   const auth = { requireWorkspaceMember: async () => { if (!role) throw new Error("Access denied."); return { id: "alice", role }; } };
   const dependencies = { zod: { z }, "../auth.ts": auth, "../billing/feature-access.ts": { requireWorkspaceFeature: async () => {} }, "../supabase/admin.ts": { createSupabaseAdmin: () => admin }, "../flows.ts": flowModel, "../flow-editor-draft.ts": editorDraftModel, "./flow-runtime.ts": { validateFlowSenderAccess: async () => {} } };
   const scope = load("../lib/data/email-flows.ts", dependencies);
-  const flows = load("../lib/data/flows.ts", { ...dependencies, "./email-flows.ts": scope });
+  const flows = load("../lib/data/flows.ts", { ...dependencies, "./email-flows.ts": scope,
+    "./flow-audience.ts": load("../lib/data/flow-audience.ts", dependencies) });
   return { rows, calls, scope, flows, auth, role: (value: string | null) => { role = value; }, fail: () => { failure = true; } };
 }
 

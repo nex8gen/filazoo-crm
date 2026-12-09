@@ -16,7 +16,7 @@ function elements(value: unknown): Element[] {
   const element = value as Element;
   return [element, ...elements(element.props.children)];
 }
-function harness(initial: flows.FlowInput = flows.defaultFlowInput, disabled = false) {
+function harness(initial: flows.FlowInput = flows.defaultFlowInput, disabled = false, isAdmin = false) {
   let flow = structuredClone(initial), writes = 0, previews = 0, cursor = 0;
   const state: unknown[] = [];
   const editorRef: { current: FlowPanelEditor | null } = { current: null };
@@ -32,7 +32,7 @@ function harness(initial: flows.FlowInput = flows.defaultFlowInput, disabled = f
   const output: Record<string, (props: Record<string, unknown>) => Element> = {};
   const code = ts.transpileModule(readFileSync(new URL("../components/flow-trigger-panel.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(code, { exports: output, require: (name: string) => dependencies[name] || components });
-  const render = () => { cursor = 0; return output.FlowTriggerPanel({ flow, disabled, editorRef, onChange: (next: flows.FlowInput) => { flow = next; writes++; }, onClose: () => {}, onPreview: () => { previews++; }, filterOptions: { segments: ["Wholesale"], countries: ["Canada", "France"] }, receivingMailboxes: [] }); };
+  const render = () => { cursor = 0; return output.FlowTriggerPanel({ flow, disabled, isAdmin, editorRef, onChange: (next: flows.FlowInput) => { flow = next; writes++; }, onClose: () => {}, onPreview: () => { previews++; }, filterOptions: { segments: ["Wholesale"], countries: ["Canada", "France"] }, receivingMailboxes: [] }); };
   return { render, editorRef, get flow() { return flow; }, get writes() { return writes; }, get previews() { return previews; } };
 }
 function button(tree: Element, label: string) {
@@ -112,6 +112,37 @@ test("event editing preserves existing filters and uses supported event options"
   assert.equal(app.flow.triggerConfig.country, "Canada");
   assert.equal(app.flow.triggerConfig.reentryMode, "no_reentry");
   assert.ok(!("amount" in app.flow.triggerConfig));
+});
+
+test("an administrator can opt a live dormant flow into workspace eligibility", () => {
+  const flow: flows.FlowInput = { ...flows.defaultFlowInput, status: "live", triggerType: "dormant_customer", triggerConfig: { inactivityMonths: 1 } };
+  const app = harness(flow, false, true);
+  assert.match(JSON.stringify(app.render()), /Customers assigned to the workflow owner/);
+  click(app.render(), "Change");
+  const audience = choice(app.render(), "Inactivity audience");
+  assert.equal(audience.props.value, "owner");
+  (audience.props.onChange as (value: string) => void)("workspace");
+  assert.match(JSON.stringify(app.render()), /can automatically enroll matching customers and leads/);
+  assert.equal(app.flow.triggerConfig.dormantAudience, undefined);
+  click(app.render(), "Save");
+  assert.equal(app.flow.triggerConfig.dormantAudience, "workspace");
+  assert.equal(app.flow.triggerConfig.inactivityMonths, 1);
+  assert.match(JSON.stringify(app.render()), /Customers and leads across this workspace/);
+
+  const scoped = harness({ ...flow, triggerConfig: { ...flow.triggerConfig, flowScope: "company", scopeCompanyId: "11111111-1111-4111-8111-111111111111" } }, false, true);
+  click(scoped.render(), "Change");
+  assert.equal(choice(scoped.render(), "Inactivity audience"), undefined);
+});
+
+test("a regular editor can narrow an existing workspace audience but cannot opt in", () => {
+  const app = harness({ ...flows.defaultFlowInput, triggerType: "dormant_customer", triggerConfig: { inactivityMonths: 1, dormantAudience: "workspace" } });
+  click(app.render(), "Change");
+  assert.equal(choice(app.render(), "Inactivity audience"), undefined);
+  click(app.render(), "Limit to assigned customers");
+  click(app.render(), "Save");
+  assert.equal(app.flow.triggerConfig.dormantAudience, undefined);
+  click(app.render(), "Change");
+  assert.equal(button(app.render(), "Limit to assigned customers"), undefined);
 });
 
 test("invalid fit scores stay in the editor and do not reach the workflow", () => {

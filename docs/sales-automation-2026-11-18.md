@@ -6,6 +6,8 @@ The CRM now includes the remaining PRD capabilities in the existing workflow, em
 
 Choose **Workflow → Create workflow → Reactivate inactive customers**. The trigger finds customers assigned to the workflow owner who have a shared quotation or previous order and no human contact or order within the configured number of calendar months. Open orders, future manual follow-ups, suppressed addresses and active conversation automations are excluded.
 
+An administrator who owns the workflow can open **Trigger → Trigger event → Inactivity audience** and choose **Customers and leads across this workspace**. The workflow can then enroll assigned and unassigned companies, including leads without a quotation or order. A company needs recorded human email or order activity older than the configured threshold and an eligible email address. Saving this audience on a live workflow allows the scheduler to enroll eligible companies automatically.
+
 The default sequence sends at months 1, 3, 6 and 12 after enrollment. Each wait is an editable calendar-month milestone anchored to entry, so old customers do not receive catch-up messages in quick succession. The inactivity baseline is saved separately from message timestamps. Automated workflow emails do not refresh human activity.
 
 The scheduler checks eligibility during waits and again immediately before delivery. Replies, orders, account reassignment or manual takeover stop the cycle. The existing delivery receipts, sending limits, unsubscribe checks and SMTP uncertainty handling remain in effect. A database constraint prevents two simultaneous inactive-customer cycles for one company. Email follow-up filters show the actual workflow enrollment, next scheduled action, progress and paused states.

@@ -9,21 +9,24 @@ import type { FlowInput, JsonConfig } from "../flows.ts";
 import { resolveFlowSender } from "../flow-mailboxes.ts";
 import { getViewerMailboxes } from "./mailboxes.ts";
 
-export type DormantCustomer = { company_id: string; contact_id: string; last_activity_at: string; eligible: boolean };
+export type DormantCustomer = { company_id: string; contact_id: string; last_activity_at: string; eligible: boolean; owner_id?: string | null };
 
 /** The database returns activity dates, never another salesperson's private mail. */
-export async function dormantCustomers(userId: string, months: number, options: { companyId?: string; after?: string } = {}) {
+export async function dormantCustomers(userId: string, months: number, options: { companyId?: string; after?: string; workspaceWide?: boolean } = {}) {
   const { data, error } = await createSupabaseAdmin().rpc("crm_dormant_customers", {
     p_user_id: userId, p_months: months, p_company_id: options.companyId || null, p_after: options.after || null,
+    ...(options.workspaceWide ? { p_workspace_wide: true } : {}),
   });
   if (error) throw new Error(`Unable to check inactive customers: ${error.message}`);
   return (data || []) as DormantCustomer[];
 }
 
-export async function dormantRunEligible(userId: string, months: number, companyId: string | null, baseline: string) {
+export async function dormantRunEligible(userId: string, months: number, companyId: string | null, baseline: string, options: { workspaceWide?: boolean; ownerId?: string | null } = {}) {
   if (!companyId || !Number.isFinite(Date.parse(baseline))) return false;
-  const customer = (await dormantCustomers(userId, months, { companyId }))[0];
-  return Boolean(customer?.eligible && Date.parse(customer.last_activity_at) === Date.parse(baseline));
+  if (options.workspaceWide && options.ownerId === undefined) return false;
+  const customer = (await dormantCustomers(userId, months, { companyId, workspaceWide: options.workspaceWide }))[0];
+  return Boolean(customer?.eligible && Date.parse(customer.last_activity_at) === Date.parse(baseline)
+    && (!options.workspaceWide || customer.owner_id === options.ownerId));
 }
 
 export async function listDormantActions(viewer: WorkspaceViewer, mailbox: Pick<NormalizedMailboxRecord, "id">, authorizedMailboxes?: Awaited<ReturnType<typeof getViewerMailboxes>>): Promise<FollowupActionRecord[]> {

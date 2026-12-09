@@ -36,10 +36,11 @@ export async function prepareFlowTemplateCatalog(userId?: string) {
   return [{ filename: "Filazoo-product-catalog.pdf", contentType: "application/pdf", content }];
 }
 
-export async function prepareFlowAiReply({ userId, contactId, companyId, conversationId, config, inquiryBefore, inquiryOrigin, onGeneration }: {
+export async function prepareFlowAiReply({ userId, contactId, companyId, conversationId, config, inquiryBefore, inquiryOrigin, onGeneration, authorizeContext }: {
   userId: string; contactId: string; companyId: string; conversationId: string; config: JsonConfig;
   inquiryBefore?: string; inquiryOrigin?: { source: string; id: string };
   onGeneration?: (generation: GatewayGeneration) => Promise<void>;
+  authorizeContext?: () => Promise<void>;
 }) {
   const policy = await requireAiAutomation(["sending", ...(config.attachCatalog === true ? ["catalogs"] as const : [])], ["emails", "customers", "team", ...(config.nurture ? ["billing"] as const : []), ...(config.useProducts || config.attachCatalog ? ["products"] as const : [])]);
   if (!await resolveGatewayTokenAsync(process.env)) throw new Error("AI auto-reply is not configured. Add an AI provider in the server settings.");
@@ -65,12 +66,12 @@ export async function prepareFlowAiReply({ userId, contactId, companyId, convers
   const { data: deliveries } = messageIds.length ? await admin.from("mailbox_sent_messages").select("message_id,attachments,sent_at")
     .eq("user_id", userId).eq("to_email", contact.data.email.trim().toLowerCase()).eq("status", "sent").in("message_id", messageIds).throwOnError() : { data: [] };
   const catalogDeliveries = (deliveries ?? []).filter(message => flowCatalogAttached(message.attachments));
-  return generateFlowAiReply({ usageUserId: userId, onGeneration, config, contact: contact.data, company: company.data, managerName: manager.data?.display_name || null,
+  return generateFlowAiReply({ usageUserId: userId, onGeneration, authorizeContext, config, contact: contact.data, company: company.data, managerName: manager.data?.display_name || null,
     messages: await hydrateFlowMessages(messages.data ?? [], userId), productRows: products, previousAutomatedMessages: (messages.data ?? []).filter(message => message.direction === "sent").length,
     previousCatalogMessages: catalogDeliveries.length, approvedBusinessFacts: knowledge.data, inquiry, purchaseHistory: purchaseHistory.data });
 }
 
-export async function generateFlowAiReply({ usageUserId, config, contact, company, managerName, messages, productRows, previousAutomatedMessages, previousCatalogMessages, approvedBusinessFacts, inquiry, purchaseHistory, onGeneration }: {
+export async function generateFlowAiReply({ usageUserId, config, contact, company, managerName, messages, productRows, previousAutomatedMessages, previousCatalogMessages, approvedBusinessFacts, inquiry, purchaseHistory, onGeneration, authorizeContext }: {
   usageUserId?: string; config: JsonConfig; contact: { name: string | null; email: string }; company: { name: string; country?: string | null; segment?: string | null };
   managerName: string | null; messages: FlowReplyMessage[]; productRows: CrmProductRow[]; previousAutomatedMessages: number;
   inquiry?: FlowInquiry | null;
@@ -78,6 +79,7 @@ export async function generateFlowAiReply({ usageUserId, config, contact, compan
   previousCatalogMessages?: number;
   approvedBusinessFacts?: Array<{ title: string; content: string }> | null;
   onGeneration?: (generation: GatewayGeneration) => Promise<void>;
+  authorizeContext?: () => Promise<void>;
 }) {
   const token = await resolveGatewayTokenAsync(process.env);
   if (!token) throw new Error("AI auto-reply is not configured. Add an AI provider in the server settings.");
@@ -97,6 +99,7 @@ export async function generateFlowAiReply({ usageUserId, config, contact, compan
   const firstIntroduction = config.leadIntake && !history.some(message => message.direction === "sent");
   const catalogMessageCount = previousCatalogMessages ?? (firstIntroduction ? 0 : previousAutomatedMessages);
   const generate = async (systemInstruction: string, prompt: string) => {
+    await authorizeContext?.();
     const options = { systemInstruction: systemInstruction + aiBehaviorInstruction(policy, true), prompt, maxOutputTokens: 8192 };
     return generateGatewayText({ usageUserId, onGeneration, ...options, signal, token: token!, model: process.env.AI_GATEWAY_EMAIL_MODEL?.trim(), task: "reply", userText: config.instructions as string | undefined });
   };

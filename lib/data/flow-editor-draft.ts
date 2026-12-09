@@ -7,6 +7,7 @@ import { validateFlowResources, validateFlowSenderAccess } from "./flow-runtime.
 import { workflowErrorMessage } from "../flow-execution-errors.ts";
 import { validateEmailFlowScope } from "./email-flows.ts";
 import { getFlowEditingResult } from "./flows.ts";
+import { validateDormantAudience } from "./flow-audience.ts";
 
 export async function saveFlowEditingCopy(viewer: WorkspaceViewer, input: FlowEditorSave) {
   if (!["admin", "operator", "bd_manager"].includes(viewer.role)) throw new Error("Access denied.");
@@ -23,6 +24,7 @@ export async function saveFlowEditingCopy(viewer: WorkspaceViewer, input: FlowEd
     const scope = (data.trigger_config ?? {}) as JsonConfig;
     if (isEmailScopedFlow(scope) && ["flowScope", "scopeCompanyId", "scopeContactId"].some(key => scope[key] !== input.flow.triggerConfig[key])) throw new Error("An email workflow must keep its original scope.");
   }
+  await validateDormantAudience(viewer, input.flow, ownerId);
   if (isEmailScopedFlow(input.flow.triggerConfig)) await validateEmailFlowScope(input.flow.triggerConfig);
   const { error } = await db.rpc("save_flow_editor_draft", { p_user_id: ownerId, p_flow_id: input.flowId, p_create: input.create, p_revision: input.revision, p_base_updated_at: input.baseUpdatedAt, p_input: input.flow });
   if (error) {

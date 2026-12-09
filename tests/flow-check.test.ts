@@ -47,6 +47,7 @@ function fixture(options: { smtpFailure?: Error; providerStatus?: number; missin
     "./flow-ai-reply.ts": { loadFlowReplyProducts: async () => [{ sku: "PLA", active: true }] },
     "./crm.ts": { listSegmentCompanies: async () => ({ companies: [{ id: "company", name: "Company", segment: "Wholesale", hasEmail: !options.missingEmail }] }) },
     "../segments.ts": segments, "./email-flows.ts": { validateEmailFlowScope: async () => {} },
+    "./flow-audience.ts": { validateDormantAudience: async () => {} },
     "../flows.ts": model, "../flow-execution-errors.ts": errors, "../flow-check.ts": checkModel,
   };
   const exports: Record<string, unknown> = {};
