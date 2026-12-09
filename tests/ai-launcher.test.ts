@@ -6,6 +6,7 @@ import vm from "node:vm";
 import * as React from "react";
 import { JSDOM } from "jsdom";
 import ts from "typescript";
+import { aiPartnerNames } from "../lib/ai/partner-names.ts";
 import { getPageAiPrompts } from "../lib/page-ai-prompts.ts";
 import { translateUiText } from "../lib/i18n.ts";
 
@@ -45,6 +46,7 @@ test("page prompts resolve specific sections, records, and unrelated route prefi
 });
 
 async function mount(pathname = "/email") {
+  let language: "en" | "zh-CN" = "en";
   const launches: { mode: string; prompt?: string }[] = [];
   const exports = {} as typeof import("../components/ai-launcher.tsx");
   const code = ts.transpileModule(readFileSync(new URL("../components/ai-launcher.tsx", import.meta.url), "utf8"), {
@@ -53,17 +55,23 @@ async function mount(pathname = "/email") {
   vm.runInNewContext(code, { exports, document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, require: (name: string) => {
     if (name === "@/components/ai-partner") return { AiPartner: ({ role, compact }: { role: string; compact?: boolean }) => React.createElement("span", { "data-test-partner": role, "data-test-compact": compact }) };
     if (name === "@/components/home-prompt-icon") return { HomePromptIcon: ({ name }: { name: string }) => React.createElement("span", { "data-prompt-artwork": name }) };
-    if (name === "@/components/language-provider") return { useLanguage: () => ({ t: (value: string) => value }) };
+    if (name === "@/components/language-provider") return { useLanguage: () => ({ t: (value: string) => translateUiText(value, language) }) };
+    if (name === "@/lib/ai/partner-names") return { aiPartnerNames };
     if (name === "@/lib/page-ai-prompts") return { getPageAiPrompts };
     if (name.endsWith(".css")) return {};
     return require(name);
   } });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  async function render(route = pathname) {
+  async function render(route = pathname, nextLanguage = language) {
+    language = nextLanguage;
     await React.act(async () => root.render(React.createElement(exports.AiLauncher, { key: route, pathname: route, onSelect: (mode, prompt) => launches.push({ mode, prompt }) })));
   }
-  function control(mode: "chat" | "agent") { return host.querySelector<HTMLButtonElement>(`[aria-label="Open NewAI ${mode === "chat" ? "Chat" : "Agent"}"]`)!; }
+  function control(mode: "chat" | "agent") {
+    const button = host.querySelector(`[data-test-partner="${mode}"]`)?.closest("button");
+    assert.ok(button);
+    return button;
+  }
   function capsules() { return [...host.querySelectorAll<HTMLButtonElement>(".workspace-ai-launcher-prompt")]; }
   async function pointer(target: Element, type: string, pointerType = "mouse", relatedTarget: EventTarget | null = null) {
     const event = new dom.window.MouseEvent(type, { bubbles: true, relatedTarget });
@@ -77,6 +85,10 @@ async function mount(pathname = "/email") {
 test("each launcher button keeps its own compact partner portrait", async () => {
   const ui = await mount();
   try {
+    assert.equal(ui.control("chat").getAttribute("aria-label"), "Open Ein (Chat)");
+    assert.equal(ui.control("chat").title, "Open Ein (Chat)");
+    assert.equal(ui.control("agent").getAttribute("aria-label"), "Open Rob (Agent)");
+    assert.equal(ui.control("agent").title, "Open Rob (Agent)");
     const chatPortrait = ui.control("chat").querySelector('[data-test-partner="chat"][data-test-compact="true"]');
     const agentPortrait = ui.control("agent").querySelector('[data-test-partner="agent"][data-test-compact="true"]');
     assert.ok(chatPortrait);
@@ -92,6 +104,20 @@ test("each launcher button keeps its own compact partner portrait", async () => 
     await ui.pointer(ui.host.querySelector(".workspace-ai-launcher")!, "pointerout", "mouse", document.body);
     assert.equal(ui.control("chat").querySelector("[data-test-partner]"), chatPortrait);
     assert.equal(ui.control("agent").disabled, true);
+  } finally { await ui.close(); }
+});
+
+test("launcher labels switch partner names with the CRM language", async () => {
+  const ui = await mount();
+  try {
+    await ui.render("/email", "zh-CN");
+    assert.equal(ui.control("chat").getAttribute("aria-label"), "打开爱因（聊天）");
+    assert.equal(ui.control("chat").title, "打开爱因（聊天）");
+    assert.equal(ui.control("agent").getAttribute("aria-label"), "打开萝卜（智能体）");
+    assert.equal(ui.control("agent").title, "打开萝卜（智能体）");
+    await ui.render("/email", "en");
+    assert.equal(ui.control("chat").getAttribute("aria-label"), "Open Ein (Chat)");
+    assert.equal(ui.control("agent").getAttribute("aria-label"), "Open Rob (Agent)");
   } finally { await ui.close(); }
 });
 

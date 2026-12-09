@@ -1070,6 +1070,12 @@
       "explanation": "Workspace admins use Menus, Pages, Blog Posts and URL redirects under /customer-portal to save revisions and publish shared website content."
     },
     {
+      "surface": "app/customer-portal/actions.ts#updateWebsiteProductTemplate",
+      "mode": "guided",
+      "tools": [],
+      "explanation": "Workspace admins choose a storefront template in the product detail view under /products. The server verifies the shared catalog product, template availability, and current website revision."
+    },
+    {
       "surface": "app/customer-portal/domains/actions.ts#updatePortalDomain",
       "mode": "guided",
       "tools": [],

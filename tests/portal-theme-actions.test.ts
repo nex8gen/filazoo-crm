@@ -32,8 +32,11 @@ function actions(role = "admin", hasWebsite = true) {
     "@/lib/portal-themes": themeTools,
     "@/lib/website-catalog": catalogTools,
     "@/lib/website-shared-content": sharedContent,
-    "@/lib/data/portal-design": { getPortalDesign: async () => view, savePortalDesign: record, saveWorkspaceWebsiteContent: record, managePortalTheme: record, addPortalTheme: async (...args: unknown[]) => ({ saved: await record(...args), themeId: "new-theme" }) },
-    "@/lib/data/website-catalog": { readWebsiteCatalog: async (workspaceId: string, options: { page: number; preview: boolean; query?: string; skuOnly?: boolean }) => {
+    "@/lib/data/portal-design": { getPortalDesign: async () => view, savePortalDesign: record, saveWorkspaceWebsiteContent: record, saveWorkspaceWebsiteProductTemplate: record, managePortalTheme: record, addPortalTheme: async (...args: unknown[]) => ({ saved: await record(...args), themeId: "new-theme" }) },
+    "@/lib/data/website-catalog": {
+      websiteProductSegment: (sku: string) => `~${Buffer.from(sku).toString("base64url")}`,
+      hasWebsiteCatalogProduct: async (workspaceId: string, sku: string) => { assert.equal(scoped, true); assert.equal(workspaceId, "workspace-a"); return sku === "PLA"; },
+      readWebsiteCatalog: async (workspaceId: string, options: { page: number; preview: boolean; query?: string; skuOnly?: boolean }) => {
       assert.equal(scoped, true, "Catalog previews must use the authenticated workspace");
       reads.push([workspaceId, { ...options }]);
       return { products: [], page: options.page, hasNextPage: false };
@@ -57,6 +60,20 @@ test("theme and website content mutations require an admin on a plan with Websit
     await assert.rejects(api.updateWebsiteContent({ website: portalWebsiteDesign(design), revision: 2, publish: true, section: "pages" }), message);
     assert.equal(writes.length, 0);
   }
+});
+
+test("product template assignment requires an admin and an active shared product", async () => {
+  const request = { sku: "PLA", templateId: "product-template-technical", revision: 2 };
+  const viewer = actions("viewer");
+  await assert.rejects(viewer.api.updateWebsiteProductTemplate(request), /Forbidden/);
+  assert.deepEqual(viewer.writes, []);
+  const { api, writes, invalidated } = actions();
+  assert.match((await api.updateWebsiteProductTemplate({ ...request, sku: "PRIVATE" })).error ?? "", /unavailable/);
+  assert.ok((await api.updateWebsiteProductTemplate({ ...request, templateId: "page-template-incorrect" })).error);
+  assert.deepEqual(writes, []);
+  assert.ok((await api.updateWebsiteProductTemplate(request)).saved);
+  assert.deepEqual(writes, [["~UExB", request.templateId, 2, "admin-id", "Test business"]]);
+  assert.deepEqual(invalidated, [["/products/[sku]", "page"], ["/customer-portal", "layout"]]);
 });
 
 test("library actions validate input and bind mutations to the authenticated workspace before revalidation", async () => {

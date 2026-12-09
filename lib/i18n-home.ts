@@ -1,9 +1,13 @@
 import { zhCNAiResponses } from "./i18n-ai-responses.ts";
 import { bdHomePrompts, ownerHomePrompts } from "./home-prompts.ts";
+import { aiPartnerNames, aiPartnerNamesZh } from "./ai/partner-names.ts";
+
+const { chat: chatName, agent: agentName } = aiPartnerNames;
 
 export const zhCNHome: Record<string, string> = {
   ...zhCNAiResponses,
-  ...Object.fromEntries([...ownerHomePrompts, ...bdHomePrompts].flatMap(({ label, labelZh, description, descriptionZh }) => [[label, labelZh], [description, descriptionZh]])),
+  ...Object.fromEntries(ownerHomePrompts.map(({ label, labelZh }) => [label, labelZh])),
+  ...Object.fromEntries(bdHomePrompts.flatMap(({ label, labelZh, description, descriptionZh }) => [[label, labelZh], [description, descriptionZh]])),
   "Back to prompts": "返回快捷提问", "Answer ready": "回答已生成", "Response stopped": "已停止回复",
   "Connect all your tools": "连接您的所有工具",
   "Suggested CRM prompts": "推荐 CRM 提示",
@@ -18,7 +22,12 @@ export const zhCNHome: Record<string, string> = {
   "Turn your due tasks into a practical daily plan.": "根据待办任务制定可行的每日计划。",
   "Check saved availability and inventory freshness.": "查看已记录的库存状态和更新时间。",
   "Back to overview": "返回概览", "Open conversation": "打开对话",
-  "Ask NewAI anything…": "向 NewAI 提问……", "What would you like to get done?": "您希望完成什么？", "Quick prompts": "快捷提示",
+  "Quick prompts": "快捷提示",
+  [`Ask ${chatName}`]: `咨询${aiPartnerNamesZh.chat}`, [`Ask ${agentName}`]: `咨询${aiPartnerNamesZh.agent}`,
+  [`Ask ${chatName} anything…`]: `向${aiPartnerNamesZh.chat}提问……`, [`Tell ${agentName} what to do…`]: `告诉${aiPartnerNamesZh.agent}您希望完成的任务……`,
+  [`Message ${chatName}`]: `向${aiPartnerNamesZh.chat}发送消息`, [`Message ${agentName}`]: `向${aiPartnerNamesZh.agent}发送消息`,
+  [`Send to ${chatName}`]: `发送至${aiPartnerNamesZh.chat}`, [`Send to ${agentName}`]: `发送至${aiPartnerNamesZh.agent}`,
+  [`What should ${agentName} handle?`]: `您想让${aiPartnerNamesZh.agent}处理什么？`,
   "Team overview": "团队概览", "About team metrics": "关于团队指标", "Team metrics": "团队指标",
   "Team sales share": "团队销售额占比", "Assigned customers": "负责客户",
   "Uses the date range at the top of the page. Assigned customers are current totals. Sales and orders belong to the current customer owner and exclude drafts and cancellations. Bars show each person’s share of sales among the members shown, in the selected currency.": "使用页面顶部的日期范围。负责客户显示当前总数。销售额和订单归属于客户当前负责人，不含草稿和已取消订单。进度条按所选币种显示每位成员在当前显示团队中的销售额占比。",

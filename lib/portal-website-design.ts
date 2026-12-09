@@ -1,8 +1,10 @@
-import { portalWebsiteTemplates, websiteColorSchema, type PortalDesign, type PortalWebsite, type PortalWebsitePage, type PortalWebsiteSection, type WebsiteMenuItem } from "./portal-design.ts";
+import { portalWebsiteTemplates, websiteColorSchema, websiteDefaultProductTemplateName, type PortalDesign, type PortalWebsite, type PortalWebsitePage, type PortalWebsiteSection, type WebsiteMenuItem } from "./portal-design.ts";
 import { publicWebsiteBlocks, resolveWebsiteBlocks } from "./portal-website-blocks.ts";
 import { websiteMenuHref, websiteMenuRoute } from "./website-menu-links.ts";
 import { isWebsiteAccountRoute, websiteRoutePattern } from "./portal-website-routes.ts";
 import { websiteSectionUsesCatalog } from "./website-catalog.ts";
+import { resolveWebsitePageLayout, websitePageArticleLayout } from "./website-page-templates.ts";
+import { websiteProductTemplateDefinition } from "./website-product-templates.ts";
 
 export { portalWebsiteTemplates };
 export { websiteMenuHref, websiteMenuRoute };
@@ -50,7 +52,7 @@ export function websitePageIsVisible(page: Pick<PortalWebsitePage, "enabled" | "
   return page.enabled && (!page.publishAt || Date.parse(page.publishAt) <= now);
 }
 
-export function visibleWebsiteRoute(website: Pick<PortalWebsite, "pages" | "blogPosts" | "header">, page: string) {
+export function visibleWebsiteRoute(website: Pick<PortalWebsite, "pages" | "pageTemplates" | "blogPosts" | "header">, page: string) {
   if (page === "products") return Boolean(websiteCatalogLanding(website));
   if (page === "chat") return websiteChatEnabled(website);
   if (!websiteRoutePattern.test(page)) return false;
@@ -61,26 +63,27 @@ export function visibleWebsiteRoute(website: Pick<PortalWebsite, "pages" | "blog
   return website.pages.some(item => item.id === id && websitePageIsVisible(item));
 }
 
-export function websitePageHasCatalog(website: Pick<PortalWebsite, "pages">, route: string) {
+export function websitePageHasCatalog(website: Pick<PortalWebsite, "pages" | "pageTemplates">, route: string) {
   if (route === "products") return Boolean(websiteCatalogLanding(website));
   const id = route === "home" ? "home" : route.startsWith("pages/") ? route.slice("pages/".length) : undefined;
-  return website.pages.some(page => page.id === id && websitePageIsVisible(page) && page.sections.some(websiteSectionUsesCatalog));
+  return website.pages.some(page => page.id === id && websitePageIsVisible(page) && resolveWebsitePageLayout(website, page).sections.some(websiteSectionUsesCatalog));
 }
 
-export function websiteCatalogLanding(website: Pick<PortalWebsite, "pages">) {
-  const pages = website.pages.filter(page => websitePageIsVisible(page) && page.sections.some(websiteSectionUsesCatalog));
+export function websiteCatalogLanding(website: Pick<PortalWebsite, "pages" | "pageTemplates">) {
+  const pages = website.pages.filter(page => websitePageIsVisible(page)).map(page => resolveWebsitePageLayout(website, page))
+    .filter(page => page.sections.some(websiteSectionUsesCatalog));
   return pages.find(page => page.id === "category") ?? pages.find(page => page.id === "products")
     ?? pages.find(page => page.id !== "product") ?? pages[0];
 }
 
-export function websiteChatEnabled(website: Pick<PortalWebsite, "pages" | "header">) {
+export function websiteChatEnabled(website: Pick<PortalWebsite, "pages" | "pageTemplates" | "header">) {
   return website.header?.enabled !== false && website.header?.showChatSupport !== false && Boolean(websiteCatalogLanding(website));
 }
 
-export function websiteQuoteTarget(website: Pick<PortalWebsite, "pages">) {
+export function websiteQuoteTarget(website: Pick<PortalWebsite, "pages" | "pageTemplates">) {
   const contactSection = (page: PortalWebsite["pages"][number]) => page.sections.find(section => section.type === "contact"
     && section.enabled && (section.style?.desktopVisible !== false || section.style?.mobileVisible !== false));
-  const pages = website.pages.filter(page => websitePageIsVisible(page) && page.id !== "product");
+  const pages = website.pages.filter(page => websitePageIsVisible(page) && page.id !== "product").map(page => resolveWebsitePageLayout(website, page));
   const contact = pages.find(page => page.id === "contact") ?? pages.find(page => contactSection(page));
   if (!contact) return undefined;
   return { route: contact.id === "home" ? "home" : `pages/${contact.id}`, sectionId: contactSection(contact)?.id };
@@ -101,7 +104,7 @@ export function websiteMenuNavigation(website: PublicPortalWebsite, area: "heade
   return settings?.navigation ?? fallback;
 }
 
-export function visibleWebsiteNavigation(navigation: WebsiteMenuItem[], website: Pick<PortalWebsite, "pages" | "blogPosts" | "header">): WebsiteMenuItem[] {
+export function visibleWebsiteNavigation(navigation: WebsiteMenuItem[], website: Pick<PortalWebsite, "pages" | "pageTemplates" | "blogPosts" | "header">): WebsiteMenuItem[] {
   return navigation.flatMap(item => {
     if (!item.enabled) return [];
     const route = websiteMenuRoute(item.link);
@@ -110,6 +113,17 @@ export function visibleWebsiteNavigation(navigation: WebsiteMenuItem[], website:
     if (!item.link && !children?.length) return [];
     return [children ? { ...item, children } : item];
   });
+}
+
+export function publicWebsiteHeaderBranding(design: Pick<PortalDesign, "logoUrl" | "website">) {
+  const header = design.website?.header;
+  const headerLogo = header?.logoUrl ?? design.logoUrl;
+  const showBrand = header?.showBrand ?? !headerLogo;
+  return {
+    showBrand: header?.showBrand ?? (header?.showLogo === false ? showBrand : undefined),
+    brandName: header?.enabled !== false && (showBrand || ((headerLogo || header?.mobileLogoUrl) && header?.showLogo !== false))
+      ? header?.brandName : undefined,
+  };
 }
 
 export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
@@ -121,17 +135,35 @@ export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
   delete publicSite.menus;
   delete publicSite.redirects;
   delete publicSite.pageMetafieldDefinitions;
-  const visiblePages = website.pages.filter(page => websitePageIsVisible(page));
+  delete publicSite.pageTemplates;
+  delete publicSite.productTemplateAssignments;
+  delete publicSite.productTemplates;
+  const visiblePages = website.pages.filter(page => websitePageIsVisible(page)).map(page => resolveWebsitePageLayout(website, page));
   const { header, footer: websiteFooter } = website;
   const navigation = (items?: WebsiteMenuItem[]) => items && visibleWebsiteNavigation(items, website);
-  const headerLogo = header?.logoUrl ?? logoUrl;
-  const showHeaderBrand = header?.showBrand ?? !headerLogo;
+  const publicSections = new Map<PortalWebsiteSection[], PortalWebsiteSection[]>();
+  function projectSections(sections: PortalWebsiteSection[]) {
+    const existing = publicSections.get(sections);
+    if (existing) return existing;
+    const projected = sections.filter(section => section.enabled && !(section.style?.desktopVisible === false && section.style?.mobileVisible === false)).map(section => section.blocks ? {
+      ...section, name: undefined, title: "", body: "", buttonLabel: "", buttonPage: "account", imageUrl: ["hero", "banner"].includes(section.type) ? section.imageUrl : "",
+      blocks: publicWebsiteBlocks(resolveWebsiteBlocks(section.blocks, { brandName, supportEmail, pages: visiblePages })),
+    } : { ...section, name: undefined });
+    publicSections.set(sections, projected);
+    return projected;
+  }
+  const assignedProductTemplates = new Set(Object.values(website.productTemplateAssignments ?? {}));
+  const productTemplates = website.productTemplates?.length && assignedProductTemplates.size && websiteCatalogLanding(website)
+    ? website.productTemplates.filter(template => assignedProductTemplates.has(template.id))
+      .map(({ id, sections }) => ({ id, name: websiteDefaultProductTemplateName, sections: projectSections(sections) }))
+    : undefined;
   return {
     ...published,
     announcement: website.announcement === undefined ? announcement : "",
     footer: websiteFooter?.text === undefined ? footer : "",
     website: {
       ...publicSite,
+      ...(productTemplates?.length && { productTemplates }),
       blogPosts: website.blogPosts?.filter(post => post.enabled),
       navigation: navigation(website.navigation),
       header: header?.enabled === false ? { enabled: false } : header && {
@@ -139,8 +171,7 @@ export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
         supportChatUrl: undefined,
         menuId: undefined,
         mobileMenuId: undefined,
-        showBrand: header.showBrand ?? (header.showLogo === false ? showHeaderBrand : undefined),
-        brandName: showHeaderBrand || ((headerLogo || header.mobileLogoUrl) && header.showLogo !== false) ? header.brandName : undefined,
+        ...publicWebsiteHeaderBranding(design),
         logoUrl: header.showLogo === false ? undefined : header.logoUrl,
         mobileLogoUrl: header.showLogo === false ? undefined : header.mobileLogoUrl,
         navigation: header.showNavigation === false ? undefined : navigation(header.menuId ? websiteMenuNavigation(website, "header", []) : header.navigation),
@@ -155,11 +186,8 @@ export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
       },
       pages: visiblePages.map(page => ({
         id: page.id, title: page.title, enabled: page.enabled, bodyHtml: page.bodyHtml,
-        templateId: page.templateId, seoTitle: page.seoTitle, seoDescription: page.seoDescription,
-        sections: page.sections.filter(section => section.enabled && !(section.style?.desktopVisible === false && section.style?.mobileVisible === false)).map(section => section.blocks ? {
-          ...section, name: undefined, title: "", body: "", buttonLabel: "", buttonPage: "account", imageUrl: ["hero", "banner"].includes(section.type) ? section.imageUrl : "",
-          blocks: publicWebsiteBlocks(resolveWebsiteBlocks(section.blocks, { brandName, supportEmail, pages: visiblePages, pageId: page.id })),
-        } : { ...section, name: undefined }),
+        templateId: websitePageArticleLayout(website, page.templateId), seoTitle: page.seoTitle, seoDescription: page.seoDescription,
+        sections: projectSections(page.sections),
       })),
     },
   };
@@ -190,8 +218,10 @@ const legacyProductScaffold = {
   body: "Explore the features, specifications, and available options.",
 } satisfies PortalWebsiteSection;
 
-/** The saved product page supplies shared editorial sections for CRM product detail routes. */
-export function websiteProductTemplate(website: Pick<PortalWebsite, "pages">, preview = false) {
+/** Product detail routes share the selected sections while keeping their own catalog data. */
+export function websiteProductTemplate(website: Pick<PortalWebsite, "pages" | "productTemplates">, preview = false, templateId?: string): PortalWebsitePage | undefined {
+  const template = websiteProductTemplateDefinition(website, templateId);
+  if (template) return { id: template.id, title: template.name, enabled: true, sections: template.sections };
   const page = website.pages.find(item => item.id === "product");
   if (!page || (!preview && !websitePageIsVisible(page))) return undefined;
   const sections = page.sections.filter(section => {

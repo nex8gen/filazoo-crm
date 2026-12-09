@@ -6,6 +6,7 @@ import {
 import { portalThemeIdSchema } from "../portal-themes.ts";
 import { changeWebsiteBlock, updateWebsiteSectionContent, websiteBlockAt, websiteBlockPath, websiteSectionBlocks } from "../portal-website-blocks.ts";
 import { portalWebsiteDesign } from "../portal-website-design.ts";
+import { websitePageTemplate } from "../website-page-templates.ts";
 
 const header = portalWebsiteSchema.shape.header.unwrap();
 const footer = portalWebsiteSchema.shape.footer.unwrap();
@@ -44,9 +45,14 @@ export function selectedWebsitePatchGuide(selection: WebsiteAiSelection) {
   return JSON.stringify(z.toJSONSchema(patchSchema(selection), { target: "draft-7", reused: "ref" }));
 }
 
+export function websiteAiEditablePage(website: PortalWebsite, pageId: string) {
+  const page = website.pages.find(item => item.id === pageId);
+  return page && !websitePageTemplate(website, page.templateId) ? page : undefined;
+}
+
 function locateSelection(design: PortalDesign, selection: Exclude<WebsiteAiSelection, { kind: "global" }>) {
   const website = portalWebsiteDesign(design);
-  const page = website.pages.find(item => item.id === selection.pageId);
+  const page = websiteAiEditablePage(website, selection.pageId);
   const section = page?.sections.find(item => item.id === selection.sectionId);
   if (!page || !section) return;
   const displayedBlocks = websiteSectionBlocks(section, {

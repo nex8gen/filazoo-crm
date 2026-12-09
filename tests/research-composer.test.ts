@@ -8,6 +8,7 @@ import { homePrompts } from "../lib/home-prompts.ts";
 import * as history from "../lib/ai/chat-history.ts";
 import * as researchRequest from "../lib/ai/research-request.ts";
 import * as researchProgress from "../lib/ai/research-progress.ts";
+import * as partnerNames from "../lib/ai/partner-names.ts";
 import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import * as sessionRecovery from "../lib/ai/session-recovery-fetch.ts";
 import * as sessionResponse from "../lib/workspace-session-response.ts";
@@ -40,6 +41,7 @@ for (const turnOff of [false, true]) test(`Analytics composer sends explicit com
     "@/components/ui/customer-research": { WebSearchOption: Toggle, CustomerResearchSources: () => null },
     "@/lib/ai/chat-history": history, "@/lib/ai/research-request": researchRequest,
     "@/lib/ai/research-progress": researchProgress,
+    "@/lib/ai/partner-names": partnerNames,
     "@/lib/ai/partner-state": { aiPartnerActivity },
     "@/lib/ai/session-recovery-fetch": sessionRecovery,
     "@/lib/workspace-session-response": sessionResponse,

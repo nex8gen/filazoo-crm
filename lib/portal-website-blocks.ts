@@ -134,7 +134,7 @@ export function duplicateWebsiteBlock(block: PortalWebsiteBlock, preserveBinding
   return { ...block, id: crypto.randomUUID(), ...(!preserveBindings ? { binding: block.binding === "eyebrow" ? "eyebrow" as const : undefined, sourcePageId: undefined, contentOverride: true } : {}), ...(block.children ? { children: block.children.map(child => duplicateWebsiteBlock(child, preserveBindings)) } : {}) };
 }
 /** Context bindings remain live until the merchant edits that element's content. */
-export function resolveWebsiteBlocks(blocks: PortalWebsiteBlock[], context: WebsiteBlockContext): PortalWebsiteBlock[] {
+export function resolveWebsiteBlocks(blocks: PortalWebsiteBlock[], context: Pick<WebsiteBlockContext, "brandName" | "supportEmail" | "pages">): PortalWebsiteBlock[] {
   return blocks.map(block => {
     const page = block.sourcePageId ? context.pages.find(item => item.id === block.sourcePageId) : undefined;
     return { ...block,

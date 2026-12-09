@@ -70,9 +70,20 @@ test("unverified opportunities cannot survive as product cards when research fai
 test("explicit customer requests remain valid without public research", () => {
   const product = b2bProducts.find(product => product.sku === "PETG-BASIC")!;
   const output = attachSummaryProducts(JSON.stringify({ ...brief,
-    productRecommendations: [{ sku: product.sku, reason: "Customer asked for PETG.", basis: "requested", sourceIds: [] }],
-  }), { status: "available", products: [product] });
-  const result = parseEmailSummary(attachSummaryResearch(output, { ...research, status: "unavailable" }));
+  }), { status: "available", products: [product] }, { text: "Can you quote Basic PETG?" });
+  const result = parseEmailSummary(attachSummaryResearch(output, { ...research, status: "unavailable" }, true));
   assert.deepEqual(result.productSkus, [product.sku]);
   assert.equal(result.productRecommendations?.[0].basis, "requested");
+});
+
+test("fresh analyses exclude bare model SKUs and fabricated requested evidence", () => {
+  const product = b2bProducts.find(product => product.sku === "PETG-BASIC")!;
+  const output = attachSummaryProducts(JSON.stringify({ ...brief,
+    productRecommendations: [{ sku: product.sku, reason: "Fake request.", basis: "requested", sourceIds: [] }],
+  }), { status: "available", products: [product] }, { text: "Could we discuss pricing?" });
+  const result = parseEmailSummary(attachSummaryResearch(output, research, true));
+  assert.deepEqual(result.productSkus, []);
+  assert.deepEqual(result.products, []);
+  assert.deepEqual(result.productRecommendations, []);
+  assert.equal(result.productMatchStatus, "no_match");
 });

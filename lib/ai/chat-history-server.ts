@@ -190,11 +190,11 @@ export async function beginSavedTurn(reference: HistoryReference, input: Convers
   } catch (error) { await failSavedTurn(reference, viewer); throw error; }
 }
 
-export async function finishSavedTurn(reference: HistoryReference, viewer: WorkspaceViewer, prior: Awaited<ReturnType<typeof beginSavedTurn>>, userMessage: { content: string; images?: { name: string }[]; files?: { name: string }[] }, response: { output: string; [key: string]: unknown }, language?: AppLanguage) {
+export async function finishSavedTurn(reference: HistoryReference, viewer: WorkspaceViewer, prior: Awaited<ReturnType<typeof beginSavedTurn>>, userMessage: { content: string; images?: { name: string }[]; files?: { name: string }[] }, response: { output: string; [key: string]: unknown }, language?: AppLanguage, generatedTitle?: string) {
   const summary = conversationMemory([...prior.messages, { role: "user", content: userMessage.content }, { role: "assistant", content: response.output }], prior.row.summary).summary;
   const attachmentNames = [...(userMessage.images ?? []), ...(userMessage.files ?? [])].map(file => file.name);
   const title = prior.row.version === 0 && prior.row.title === "New conversation"
-    ? conversationTitle(userMessage.content, { language, hasAttachments: attachmentNames.length > 0, pathname: prior.row.pathname })
+    ? generatedTitle ?? conversationTitle(userMessage.content, { language, hasAttachments: attachmentNames.length > 0, pathname: prior.row.pathname })
     : prior.row.title;
   const saved = { ...response, history: { conversationId: reference.conversationId, version: prior.row.version + 1, summary, title } };
   const args = { p_user_id: viewer.id, p_conversation_id: reference.conversationId, p_request_id: reference.requestId, p_user_message: { content: userMessage.content, attachmentNames }, p_response: saved, p_summary: summary };

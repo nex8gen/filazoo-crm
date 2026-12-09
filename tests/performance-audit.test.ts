@@ -11,6 +11,7 @@ import * as inventory from "../lib/product-inventory.ts";
 import * as threading from "../lib/email-threading.ts";
 import * as customerTags from "../lib/customer-tags.ts";
 import * as leadInquiries from "../lib/lead-inquiries.ts";
+import { readActivityHistory } from "../lib/data/activity-history.ts";
 import { workspaceIdSchema, workspaceCookie } from "../lib/workspaces.ts";
 import { readTableColumnPreferences } from "../lib/table-column-preferences.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
@@ -94,6 +95,36 @@ test("inventory status and scoped snapshots start in parallel and retain every s
   assert.deepEqual(pages, [0, 1000], "prepared inventory must not trigger a second read");
 });
 
+test("CRM reply history reads older pages with stable ordering while the inbox keeps its recent limit", async () => {
+  const ranges: number[][] = [], limits: number[] = [], order: string[] = [];
+  const rows = Array.from({ length: 501 }, (_, index) => ({ id: String(index), mailbox_id: "mailbox", subject: "Inquiry", body: `Reply ${index}`, created_at: "2026-11-27T01:00:00Z" }));
+  const api = load("../lib/data/crm.ts", {
+    "../env.ts": { hasSupabaseConfig: () => true },
+    "../email-samples.ts": { isSampleEmailSubject: () => false },
+    "./activity-history.ts": { readActivityHistory },
+    "../supabase/admin.ts": { createSupabaseAdmin: () => ({ from(table: string) {
+      assert.equal(table, "emails");
+      let start = 0, end = rows.length;
+      const query = chain(null, (method, args) => {
+        if (method === "order") order.push(String(args[0]));
+        if (method === "range") { start = Number(args[0]); end = Number(args[1]) + 1; ranges.push([start, end - 1]); }
+        if (method === "limit") { end = Number(args[0]); limits.push(end); }
+      });
+      query.then = (resolve: (value: unknown) => void) => Promise.resolve({ data: rows.slice(start, end), error: null }).then(resolve);
+      return query;
+    } }) },
+  });
+  const viewer = { id: "staff", role: "admin" };
+  const recent = await api.listReplies(viewer, { mailboxId: "mailbox" }) as { replies: Array<{ body: string }> };
+  const history = await api.listReplies(viewer, { mailboxId: "mailbox", history: true }) as typeof recent;
+  assert.equal(recent.replies.length, 200);
+  assert.equal(history.replies.length, 501);
+  assert.equal(history.replies.at(-1)?.body, "Reply 500");
+  assert.deepEqual(limits, [200]);
+  assert.deepEqual(ranges, [[0, 499], [500, 999]]);
+  assert.deepEqual(order, ["created_at", "created_at", "id"]);
+});
+
 test("multi-account inbox reads share CRM and state snapshots within one authorized request", async () => {
   const counts = { states: 0, drafts: 0, replies: 0, assigned: 0, shopify: 0, sent: 0 };
   const viewer = { id: "staff", role: "admin" };
@@ -105,14 +136,14 @@ test("multi-account inbox reads share CRM and state snapshots within one authori
     "./auth.ts": { requireWorkspaceMember: () => { throw new Error("Authorized context must be reused"); } },
     "./data/mailboxes.ts": { mailboxHasImap: () => false, mailboxHasSmtp: () => false },
     "./mailbox-utils.ts": { defaultViewerMailbox: () => mailboxes[0] },
-    "./data/crm.ts": { listEmailDrafts: async () => { counts.drafts++; return { emails: [], mode: "live" }; }, listReplies: async () => { counts.replies++; return { replies: [] }; } },
+    "./data/crm.ts": { listEmailDrafts: async () => { counts.drafts++; return { emails: [], mode: "live" }; }, listReplies: async (_viewer: unknown, options: { history?: boolean }) => { assert.equal(options.history, true); counts.replies++; return { replies: [] }; } },
     "./data/email-state.ts": { listEmailInboxStates: async () => { counts.states++; return new Map(); }, listSentMailboxMessages: async () => { counts.sent++; return []; }, getEmailAutomationSettings: async () => ({ enabled: false, queueCount: 0, steps: [] }) },
     "./data/email-access.ts": { getAssignedEmailContacts: async () => { counts.assigned++; return null; } },
     "./data/inbox-companies.ts": { listInboxCompanies: async () => ({ companies: [] }) },
     "./email-access.ts": { canViewEmail: () => true }, "./email-threading.ts": threading,
     "./supabase/admin.ts": { createSupabaseAdmin: () => ({ from(table: string) { assert.equal(table, "shopify_leads"); counts.shopify++; return chain({ data: [], error: null }); } }) },
   });
-  const context = api.createEmailInboxReadContext(viewer, mailboxes);
+  const context = api.createEmailInboxReadContext(viewer, mailboxes, undefined, undefined, { history: true });
   const snapshots = await Promise.all(mailboxes.map(mailbox => api.getEmailInboxBackendData({ syncMailbox: false, mailboxId: mailbox.id, context })));
   assert.equal(snapshots.length, 3);
   assert.deepEqual(counts, { states: 1, drafts: 1, replies: 1, assigned: 1, shopify: 1, sent: 3 });

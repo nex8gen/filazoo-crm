@@ -151,7 +151,7 @@ async function companyResponse(request: Request, params: Promise<{ id: string }>
     const threads = await conversations;
     const payload = { output, ...(threads.length ? { presentation: { version: 1, capturedAt: new Date().toISOString(), sections: [], conversations: threads } } : {}), ...(activity.length ? { activity: activity.map(step => ({ ...step })) } : {}), sources: [...citedCompanySources(output, sources), ...(research?.sources ?? [])], coverage: context.coverage, research: research ? { ...research, findings: undefined } : undefined };
     await ensureActive();
-    return Response.json(session ? await session.complete(payload) : payload, { headers });
+    return Response.json(session ? await session.complete(payload, signal) : payload, { headers });
   } catch (error) {
     await session?.fail();
     if (error instanceof HistoryError) return Response.json({ error: error.message }, { status: error.status, headers });

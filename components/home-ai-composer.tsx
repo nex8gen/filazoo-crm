@@ -7,6 +7,7 @@ import { AiPartner } from "@/components/ai-partner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { launchWorkspaceAi } from "@/lib/ai/launch";
+import { aiPartnerNames, getAiPartnerName } from "@/lib/ai/partner-names";
 import { bdHomePrompts, homePrompts, ownerHomePrompts, type HomePrompt, type HomeReportPrompt } from "@/lib/home-prompts";
 import { HomePromptIcon } from "@/components/home-prompt-icon";
 import { HomeAiComposerContext } from "@/components/home-ai-composer-context";
@@ -50,6 +51,9 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
   const reportProgress = inlineAnswer?.status === "loading" ? inlineAnswer.progress : undefined;
   const reportState = inlineAnswer?.status === "ready" || reportProgress === "Preparing your answer" ? "responding"
     : reportProgress === "Looking up saved records" ? "searching" : "thinking";
+  const ownerScanning = isWorkspaceOwner && thinking;
+  const scanState = reportState === "responding" ? "settling" : "scanning";
+  const progressLabel = t(inlineAnswer?.status === "loading" ? reportProgress || "Connecting to assistant…" : "Preparing your answer");
   const prompts = isWorkspaceOwner ? ownerHomePrompts : isBdManager ? bdHomePrompts : homePrompts;
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", hourCycle: "h23" }).format(new Date(asOf)));
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -59,18 +63,23 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
   };
   const selectPrompt = (item: HomePrompt | HomeReportPrompt, button: HTMLButtonElement) => {
     if ("labelZh" in item) {
-      const stage = promptStage.current?.getBoundingClientRect();
-      const chip = button.getBoundingClientRect();
-      const canTravel = Boolean(stage?.height && chip.width && promptMotionAllowed());
-      setPromptOrigin(stage?.height ? {
-        "--home-prompt-start-x": `${chip.left + chip.width / 2 - stage.left - stage.width / 2}px`,
-        "--home-prompt-start-y": `${chip.top + chip.height / 2 - stage.top - stage.height / 2}px`,
-        "--home-prompt-center-y": `${stage.height / 2}px`,
-        "--home-prompt-start-width": `${chip.width}px`,
-        "--home-prompt-start-height": `${chip.height}px`,
-        "--home-prompt-stage-height": `${stage.height}px`,
-      } : undefined);
-      setMotion(canTravel ? "travel" : "static");
+      const stage = isWorkspaceOwner ? undefined : promptStage.current?.getBoundingClientRect();
+      if (stage?.height) {
+        const chip = button.getBoundingClientRect();
+        const centerY = stage.height / 2;
+        setPromptOrigin({
+          "--home-prompt-start-x": `${chip.left + chip.width / 2 - stage.left - stage.width / 2}px`,
+          "--home-prompt-start-y": `${chip.top + chip.height / 2 - stage.top - centerY}px`,
+          "--home-prompt-center-y": `${centerY}px`,
+          "--home-prompt-start-width": `${chip.width}px`,
+          "--home-prompt-start-height": `${chip.height}px`,
+          "--home-prompt-stage-height": `${stage.height}px`,
+        });
+        setMotion(chip.width && promptMotionAllowed() ? "travel" : "static");
+      } else {
+        setPromptOrigin(undefined);
+        setMotion("static");
+      }
       activePrompt.current = item.id;
       setReportMode(mode);
       void run(item, mode, language);
@@ -94,19 +103,21 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
   }, [traveling, expanding]);
 
   useEffect(() => {
-    if (thinking) thinkingHeading.current?.focus({ preventScroll: true });
-    else if (showingAnswer && !expanding) answerHeading.current?.focus({ preventScroll: true });
-    else if (!showingAnswer && activePrompt.current) {
+    const heading = thinking ? thinkingHeading.current : showingAnswer && !expanding ? answerHeading.current : null;
+    if (heading) {
+      heading.focus({ preventScroll: true });
+      if (isWorkspaceOwner && !traveling) heading.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+    } else if (!showingAnswer && activePrompt.current) {
       promptGroup.current?.querySelector<HTMLButtonElement>(`[data-home-prompt="${activePrompt.current}"]`)?.focus();
       activePrompt.current = null;
     }
-  }, [showingAnswer, thinking, expanding]);
+  }, [showingAnswer, thinking, traveling, expanding, isWorkspaceOwner]);
 
   const canRetry = inlineAnswer?.status === "stopped" || (inlineAnswer?.status === "error" && inlineAnswer.retryable);
   const backButton = <button type="button" className="home-owner-answer-back" aria-label={t("Back to prompts")} onClick={backToPrompts}>
     <ChevronLeft aria-hidden="true" className="size-6" strokeWidth={3} />
   </button>;
-
+  const stopButton = <button type="button" className="home-owner-answer-action" onClick={stop}>{t("Stop response")}</button>;
   return <section aria-labelledby="home-ai-heading" className="home-ai">
     <div className="home-dashboard-columns">
       <header className="home-ai-welcome">
@@ -114,38 +125,53 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
         <p>Let’s keep your business moving.</p>
       </header>
       <div ref={promptStage} className="home-owner-prompt-stage" style={promptOrigin}>
-        <div ref={promptGroup} className="home-ai-suggestions" role="group" aria-labelledby={promptsHeadingId} inert={showingAnswer} data-report-open={showingAnswer || undefined} data-report-expanded={showingAnswer && !thinking && !expanding || undefined}>
-          <header className="home-ai-prompt-header">
-            <h3 id={promptsHeadingId}>{t("Ask NewAI")}</h3>
+        <div ref={promptGroup} className="home-ai-suggestions" role="group" aria-labelledby={promptsHeadingId} inert={showingAnswer && !ownerScanning} data-owner-prompts={isWorkspaceOwner || undefined} data-owner-scan={ownerScanning ? scanState : undefined} data-report-open={showingAnswer || undefined} data-report-expanded={showingAnswer && !thinking && !expanding || undefined}>
+          {!isWorkspaceOwner ? <header className="home-ai-prompt-header">
+            <h3 id={promptsHeadingId}>{t(`Ask ${aiPartnerNames[mode]}`)}</h3>
             <div className="home-ai-prompt-hub">
               <AiPartner role={mode} state={partnerState ?? (question.trim() ? "listening" : "ready")} animate={partnerMotionEnabled && !showingAnswer} className="size-full" />
             </div>
-          </header>
+          </header> : null}
           <div className="home-ai-prompt-grid">
+            {isWorkspaceOwner ? <div className="home-prompt-radar">
+              <div className="home-prompt-radar-field" aria-hidden="true">
+                <div className="home-prompt-radar-sweep" />
+                <div className="home-prompt-radar-spokes" />
+              </div>
+              <div className="home-prompt-radar-core">
+                <AiPartner role={ownerScanning ? reportMode : mode} state={ownerScanning ? reportState : partnerState ?? (question.trim() ? "listening" : "ready")} animate={partnerMotionEnabled && (!showingAnswer || ownerScanning)} className="size-16" />
+                <h3 id={promptsHeadingId} ref={thinkingHeading} tabIndex={-1} aria-label={ownerScanning && inlineAnswer ? t(inlineAnswer.prompt.label) : undefined}>
+                  {t(`Ask ${aiPartnerNames[ownerScanning ? reportMode : mode]}`)}
+                </h3>
+                {ownerScanning ? <p className="home-prompt-radar-progress" role="status">{progressLabel}</p> : null}
+              </div>
+              {ownerScanning ? <div className="home-prompt-radar-actions">{backButton}{stopButton}</div> : null}
+            </div> : null}
             {prompts.map(item => {
               const label = t(item.label);
-              const descriptionId = `${promptsHeadingId}-${item.id}`;
+              const description = "description" in item ? t(item.description) : undefined;
+              const descriptionId = description ? `${promptsHeadingId}-${item.id}` : undefined;
 
-              return <button key={item.id} type="button" className="home-ai-prompt-chip" data-home-prompt={item.id} data-selected={inlineAnswer?.prompt.id === item.id || undefined} aria-label={label} aria-describedby={descriptionId} onClick={event => selectPrompt(item, event.currentTarget)}>
-                <span className="home-ai-prompt-icon"><HomePromptIcon name={item.icon} size={20} /></span>
+              return <button key={item.id} type="button" className="home-ai-prompt-chip" data-home-prompt={item.id} data-selected={inlineAnswer?.prompt.id === item.id || undefined} disabled={ownerScanning} aria-label={label} aria-describedby={descriptionId} onClick={event => selectPrompt(item, event.currentTarget)}>
+                {!isWorkspaceOwner ? <span className="home-ai-prompt-icon"><HomePromptIcon name={item.icon} size={20} /></span> : null}
                 <span className="home-ai-prompt-copy">
                   <span className="home-ai-prompt-label">{label}</span>
-                  <span id={descriptionId} className="home-ai-prompt-description">{t(item.description)}</span>
+                  {description ? <span id={descriptionId} className="home-ai-prompt-description">{description}</span> : null}
                 </span>
                 <ArrowUpRight aria-hidden="true" className="home-ai-prompt-arrow" />
               </button>;
             })}
           </div>
         </div>
-        {inlineAnswer && (thinking || expanding) ? <section className="home-owner-transition" data-phase={expanding ? "expanding" : "loading"} data-entering={traveling || undefined} aria-labelledby={thinkingHeadingId} inert={expanding}>
+        {!isWorkspaceOwner && inlineAnswer && (thinking || expanding) ? <section className="home-owner-transition" data-phase={expanding ? "expanding" : "loading"} data-entering={traveling || undefined} aria-labelledby={thinkingHeadingId} inert={expanding}>
           <h3 ref={thinkingHeading} id={thinkingHeadingId} tabIndex={-1} className="home-owner-transition-chip" onAnimationEnd={event => {
             if (event.target === event.currentTarget && event.animationName === "home-owner-prompt-arrive") setMotion("center");
           }}><HomePromptIcon name={inlineAnswer.prompt.icon} size={18} /><span>{t(inlineAnswer.prompt.label)}</span></h3>
           <div className="home-owner-transition-status">
-            <p className="home-owner-transition-thinking" role="status"><AiPartner role={reportMode} state={reportState} animate={partnerMotionEnabled && !expanding} className="size-12 shrink-0" />{t(inlineAnswer.status === "loading" ? reportProgress || "Connecting to assistant…" : "Preparing your answer")}</p>
+            <p className="home-owner-transition-thinking" role="status"><AiPartner role={reportMode} state={reportState} animate={partnerMotionEnabled && !expanding} className="size-12 shrink-0" />{progressLabel}</p>
             <div className="home-owner-transition-actions">
               {backButton}
-              {inlineAnswer.status === "loading" ? <button type="button" className="home-owner-answer-action" onClick={stop}>{t("Stop response")}</button> : null}
+              {inlineAnswer.status === "loading" ? stopButton : null}
             </div>
           </div>
         </section> : null}
@@ -159,7 +185,7 @@ export function HomeAiComposer({ name, asOf, sales, isWorkspaceOwner, isBdManage
               <h3 id={answerHeadingId} ref={answerHeading} tabIndex={-1}>{t(inlineAnswer.prompt.label)}</h3>
             </div>
             {canRetry ? <button type="button" className="home-owner-answer-action" onClick={() => {
-              setMotion(promptMotionAllowed() ? "center" : "static");
+              setMotion(!isWorkspaceOwner && promptMotionAllowed() ? "center" : "static");
               setReportMode(mode);
               void run(inlineAnswer.prompt, mode, language);
             }}>{t("Try again")}</button> : null}
@@ -192,17 +218,19 @@ type HomeAiInputProps = {
   quickPrompts?: readonly (HomePrompt | HomeReportPrompt)[];
 };
 
-export function HomeAiInput({ id, inputRef, mode, onModeChange, value, onChange, onSend, canSend, busy = false, canStop = false, onStop, onOpen, onPaste, children, tools, compact = false, welcome = false, leadingTools, inputLabel = "Ask NewAI", placeholder, maxLength = 6000, sendLabel = "Send to NewAI", quickPrompts = homePrompts }: HomeAiInputProps) {
+export function HomeAiInput({ id, inputRef, mode, onModeChange, value, onChange, onSend, canSend, busy = false, canStop = false, onStop, onOpen, onPaste, children, tools, compact = false, welcome = false, leadingTools, inputLabel, placeholder, maxLength = 6000, sendLabel, quickPrompts = homePrompts }: HomeAiInputProps) {
+  const { language, t } = useLanguage();
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const sendToPartner = sendLabel ?? t(`Send to ${aiPartnerNames[mode]}`);
   const input = <textarea key="draft" ref={inputRef} id={id} aria-describedby={`${id}-hint`} value={value} disabled={busy} onPaste={onPaste} onChange={event => onChange(event.target.value)} onKeyDown={event => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) onSend(value); }
-  }} maxLength={maxLength} rows={1} placeholder={placeholder ?? (mode === "chat" ? "Ask NewAI anything…" : "What would you like to get done?")} className={compact ? "home-composer-compact-input block max-h-[min(8rem,25dvh)] min-h-8 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-base leading-5 outline-none [field-sizing:content] placeholder:text-muted-foreground sm:text-sm" : "home-composer-input"} />;
-  const submit = <Button key="submit" type={busy ? "button" : "submit"} onClick={busy && canStop ? onStop : undefined} size="icon" disabled={busy ? !canStop : !canSend} aria-label={busy ? canStop ? "Stop AI response" : "Agent action in progress" : sendLabel} title={busy ? "Stop AI response" : sendLabel} className="home-composer-submit size-8 rounded-full">{busy ? <Square aria-hidden="true" className="size-3 fill-current" /> : <ArrowUp aria-hidden="true" className="size-4" />}</Button>;
+  }} maxLength={maxLength} rows={1} placeholder={placeholder ?? t(mode === "chat" ? `Ask ${aiPartnerNames.chat} anything…` : `Tell ${aiPartnerNames.agent} what to do…`)} className={compact ? "home-composer-compact-input block max-h-[min(8rem,25dvh)] min-h-8 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-base leading-5 outline-none [field-sizing:content] placeholder:text-muted-foreground sm:text-sm" : "home-composer-input"} />;
+  const submit = <Button key="submit" type={busy ? "button" : "submit"} onClick={busy && canStop ? onStop : undefined} size="icon" disabled={busy ? !canStop : !canSend} aria-label={busy ? canStop ? "Stop AI response" : "Agent action in progress" : sendToPartner} title={busy ? "Stop AI response" : sendToPartner} className="home-composer-submit size-8 rounded-full">{busy ? <Square aria-hidden="true" className="size-3 fill-current" /> : <ArrowUp aria-hidden="true" className="size-4" />}</Button>;
   const actions = tools ? <div key="tools" className="home-composer-tools flex shrink-0 items-center gap-1">{tools}</div> : null;
   const leading = leadingTools ? <div key="leading" className="home-composer-leading home-composer-tools flex shrink-0 items-center">{leadingTools}</div> : null;
 
   return <form onSubmit={event => { event.preventDefault(); if (canSend) onSend(value); }} className={compact ? "home-composer-compact ai-composer mx-auto w-full max-w-[40rem] rounded-[1.5rem] border border-border bg-muted/65 p-1.5 transition-colors focus-within:border-ring/40" : "home-composer ai-composer"}>
-      <label htmlFor={id} className="sr-only">{inputLabel}</label>
+      <label htmlFor={id} className="sr-only">{inputLabel ?? t(`Message ${aiPartnerNames[mode]}`)}</label>
       {children}
       {compact ? <div className="home-composer-compact-row flex min-w-0 items-end gap-1">
         {welcome ? [input, leading, actions, submit] : [leading, input, actions, submit]}
@@ -210,8 +238,8 @@ export function HomeAiInput({ id, inputRef, mode, onModeChange, value, onChange,
         {input}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <div role="group" aria-label="AI assistant mode" className="flex gap-0.5 rounded-lg bg-muted/60 p-0.5">
-            {(["chat", "agent"] as const).map(option => <button key={option} type="button" disabled={busy} aria-pressed={mode === option} onClick={() => { onModeChange(option); inputRef.current?.focus(); }} className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium disabled:opacity-50 ${mode === option ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-              <AiPartner role={option} compact className="size-5" />{option === "chat" ? "Chat" : "Agent"}
+            {(["chat", "agent"] as const).map(option => <button key={option} type="button" disabled={busy} aria-pressed={mode === option} title={option === "chat" ? "Chat" : "Agent"} onClick={() => { onModeChange(option); inputRef.current?.focus(); }} className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium disabled:opacity-50 ${mode === option ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+              <AiPartner role={option} compact className="size-5" />{getAiPartnerName(option, language)}
             </button>)}
           </div>
           <div className="ml-auto flex items-center gap-1">
@@ -220,8 +248,10 @@ export function HomeAiInput({ id, inputRef, mode, onModeChange, value, onChange,
               <PopoverTrigger disabled={busy} aria-label="Quick prompts" title="Quick prompts" className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><Plus className="size-4" /></PopoverTrigger>
               <PopoverContent side="top" align="end" sideOffset={12} className="home-ai-prompts-menu !w-64 !gap-1 !rounded-xl !p-2">
                 <PopoverTitle className="px-2 py-1.5 text-xs">Quick prompts</PopoverTitle>
-                {quickPrompts.map(({ id, icon, label, prompt }) => {
-                  return <button key={id} type="button" disabled={busy} onClick={() => { setPromptsOpen(false); onChange(prompt); inputRef.current?.focus(); }} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"><HomePromptIcon name={icon} size={18} />{label}</button>;
+                {quickPrompts.map(item => {
+                  const label = "group" in item && language === "zh-CN" ? item.labelZh : item.label;
+                  const prompt = "group" in item ? label : item.prompt;
+                  return <button key={item.id} type="button" disabled={busy} onClick={() => { setPromptsOpen(false); onChange(prompt); inputRef.current?.focus(); }} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"><HomePromptIcon name={item.icon} size={18} />{label}</button>;
                 })}
               </PopoverContent>
             </Popover>

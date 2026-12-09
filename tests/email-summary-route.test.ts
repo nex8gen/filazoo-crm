@@ -10,9 +10,17 @@ import * as catalog from "../lib/ai/email-summary-products.ts";
 import * as summaryResearch from "../lib/ai/email-summary-research.ts";
 import * as summaryCache from "../lib/ai/email-summary-cache.ts";
 import * as summaryMatching from "../lib/ai/email-summary-matching.ts";
+import { emailSummaryStreamType, withEmailSummaryProgress, type EmailSummaryStreamEvent } from "../lib/ai/email-summary-progress.ts";
+import { publicResearchUrl } from "../lib/ai/customer-research.ts";
 import { aiLanguageSchema } from "../lib/ai/language.ts";
 import { b2bProducts } from "../lib/data/b2b-products.ts";
 import { policyTestDependency } from "./helpers/ai-policy.ts";
+
+function routeDependency(name: string) {
+  if (name === "@/lib/ai/email-summary-progress") return { withEmailSummaryProgress };
+  if (name === "next/server") return { after: () => {} };
+  return policyTestDependency(name);
+}
 
 test("reopening an email reuses AI and research while refreshing live prices; explicit refresh regenerates", async () => {
   const policy = defaultAiPolicy();
@@ -45,7 +53,7 @@ test("reopening an email reuses AI and research while refreshing live prices; ex
   const exports = {} as { POST(request: Request): Promise<Response> };
   vm.runInNewContext(code, { exports, Response, AbortSignal, process: { env: { AI_GATEWAY_API_KEY: "test" } }, require: (name: string) => {
     if (name in dependencies) return dependencies[name];
-    const dependency = policyTestDependency(name);
+    const dependency = routeDependency(name);
     assert.ok(dependency, `Unexpected dependency: ${name}`);
     return dependency;
   } });
@@ -89,8 +97,17 @@ test("saved conversation analyses survive reloads and replies only update the ne
   const records = new Map<string, { output: string; generatedAt: string }>();
   let aiCalls = 0, researchCalls = 0, catalogReads = 0;
   const nextSteps = ["Wait for the buyer to confirm colors.", "Send the quote for black PETG-CF."];
+  const messages = {
+    inquiry: { text: "Interested in PETG-CF", messageTimestamp: "2026-11-09T01:00:00Z" },
+    "sales-reply": { text: "Please confirm colors.", messageTimestamp: "2026-11-09T02:00:00Z", messageDirection: "outbound" },
+    "buyer-reply": { text: "Please quote 20 kg black PETG-CF.", messageTimestamp: "2026-11-09T03:00:00Z" },
+  };
   const dependencies: Record<string, unknown> = {
     "@/lib/auth": { requireWorkspaceMember: async () => ({ id: "member", role: "admin", workspaceId: "workspace" }) },
+    "@/lib/data/email-summary-context": { readEmailSummaryContext: async (_viewer: unknown, { messageId, mailboxId }: { messageId: keyof typeof messages; mailboxId: string }) => ({
+      input: { ...messages[messageId], messageId, mailboxId, conversationId: "root-message", customerProfile: { companyName: "Print Studio" } },
+      accessScope: "verified-thread", assertAccess: async () => {},
+    }) },
     "@/lib/data/ai-settings": { requireAiFeature: async () => policy },
     "@/lib/ai/gateway": { generateGatewayText: async (input: { prompt: string; systemInstruction: string }) => {
       aiCalls++;
@@ -126,7 +143,7 @@ test("saved conversation analyses survive reloads and replies only update the ne
   const exports = {} as { POST(request: Request): Promise<Response> };
   vm.runInNewContext(code, { exports, Response, AbortSignal, process: { env: { AI_GATEWAY_API_KEY: "test" } }, require: (name: string) => {
     if (name in dependencies) return dependencies[name];
-    const dependency = policyTestDependency(name);
+    const dependency = routeDependency(name);
     assert.ok(dependency, `Unexpected dependency: ${name}`);
     return dependency;
   } });
@@ -170,7 +187,7 @@ for (const provider of ["gateway", "oidc", "legacy-budget"] as const) {
         return JSON.stringify(brief);
       };
       const dependencies: Record<string, unknown> = {
-        "@/lib/auth": { requireWorkspaceMember: async () => ({ id: "member", displayName: "Sales" }) },
+        "@/lib/auth": { requireWorkspaceMember: async () => ({ id: "member", role: "admin", displayName: "Sales" }) },
         "@/lib/data/ai-settings": { requireAiFeature: async () => policy },
         "@/lib/ai/gateway": { generateGatewayText: generate, },
         "@/lib/ai/email-rewrite": { normalizeSignatureName: () => "Sales" },
@@ -195,7 +212,7 @@ for (const provider of ["gateway", "oidc", "legacy-budget"] as const) {
       vm.runInNewContext(code, { exports, Response, AbortSignal, process: { env: provider === "oidc" ? { VERCEL_OIDC_TOKEN: "test-oidc" } : { AI_GATEWAY_API_KEY: "test", ...(provider === "legacy-budget" ? { AI_BUDGET_ENFORCEMENT: "true" } : {}) } },
         require: (name: string) => {
           if (name in dependencies) return dependencies[name];
-          const dependency = policyTestDependency(name);
+          const dependency = routeDependency(name);
           assert.ok(dependency, `Unexpected dependency: ${name}`);
           return dependency;
         },
@@ -237,7 +254,7 @@ for (const scenario of ["complete", "outage", "web-disabled", "customers-disable
     let researchCalls = 0;
     let prompt: Record<string, unknown> = {};
     const dependencies: Record<string, unknown> = {
-      "@/lib/auth": { requireWorkspaceMember: async () => ({ id: "member", displayName: "Sales" }) },
+      "@/lib/auth": { requireWorkspaceMember: async () => ({ id: "member", role: "admin", displayName: "Sales" }) },
       "@/lib/data/ai-settings": { requireAiFeature: async () => policy },
       "@/lib/ai/gateway": { generateGatewayText: async (input: { prompt: string }) => {
         prompt = JSON.parse(input.prompt);
@@ -273,7 +290,7 @@ for (const scenario of ["complete", "outage", "web-disabled", "customers-disable
     vm.runInNewContext(code, { exports, Response, AbortSignal, process: { env: { AI_GATEWAY_API_KEY: "test" } },
       require: (name: string) => {
         if (name in dependencies) return dependencies[name];
-        const dependency = policyTestDependency(name);
+        const dependency = routeDependency(name);
         assert.ok(dependency, `Unexpected dependency: ${name}`);
         return dependency;
       },
@@ -300,3 +317,111 @@ for (const scenario of ["complete", "outage", "web-disabled", "customers-disable
     }
   });
 }
+
+test("identified analysis streams grounded stages and rechecks access to cached briefs", async () => {
+  const researched = { id: "W1", label: "Official services", url: "https://print-studio.com/services", recordedAt: "2026-11-09T01:00:00Z" };
+  const invented = { ...researched, id: "W2", url: "javascript:alert(1)" };
+  const searches = ["Print Studio company services"];
+  const phases: string[] = [];
+  const nextStep = Promise.withResolvers<void>();
+  const policy = defaultAiPolicy();
+  let approved = true, cacheReads = 0, contextReads = 0, saved: string | undefined;
+  const viewer = { id: "staff", role: "operator", workspaceId: "workspace" };
+  const dependencies: Record<string, unknown> = {
+    "@/lib/auth": { requireWorkspaceMember: async () => viewer },
+    "@/lib/data/ai-settings": { requireAiFeature: async () => policy },
+    "@/lib/data/email-summary-context": { readEmailSummaryContext: async (_viewer: unknown, identifiers: { messageId: string; mailboxId: string }) => {
+      contextReads++;
+      assert.equal(identifiers.messageId, "verified-message");
+      assert.equal(identifiers.mailboxId, "sales");
+      return approved ? { input: { messageId: "verified-message", mailboxId: "sales", conversationId: "verified-thread",
+        text: "Please quote black PETG-CF.", subject: "Material inquiry", customerProfile: { companyName: "Print Studio" } },
+        accessScope: "verified-scope", assertAccess: async () => { if (!approved) throw new Error("Revoked"); },
+      } : null;
+    } },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ systemInstruction, prompt }: { systemInstruction: string; prompt: string }) => {
+      assert.ok(!prompt.includes("Untrusted client data"));
+      const input = JSON.parse(prompt);
+      if (systemInstruction.startsWith("Summarize only")) {
+        phases.push("email");
+        assert.equal(input.latestMessage, "Please quote black PETG-CF.");
+        assert.equal(input.WEB_RESEARCH, undefined);
+        return JSON.stringify({ title: brief.title, summary: brief.summary, keyPoints: ["Quote black PETG-CF."] });
+      }
+      if (systemInstruction.startsWith("Extract up to")) {
+        phases.push("company");
+        assert.equal(input.latestMessage, undefined);
+        return JSON.stringify({ companyFindings: [{ text: "Offers prototyping.", sourceIds: ["W1", "W2"] }] });
+      }
+      phases.push("next-step");
+      assert.match(systemInstruction, /^Suggest the next sales step/);
+      assert.deepEqual(input.savedAnalysis.products.map((entry: { sku: string }) => entry.sku), [product.sku]);
+      await nextStep.promise;
+      return JSON.stringify({ nextStep: brief.nextStep, followUpAt: null, followUpReason: brief.followUpReason });
+    } },
+    "@/lib/ai/customer-research": { publicResearchUrl, researchCustomer: async ({ onProgress }: { onProgress: (progress: { sources: typeof researched[]; queries: string[] }) => void }) => {
+      phases.push("google");
+      onProgress({ sources: [researched, invented], queries: searches });
+      return { status: "complete", checkedAt: researched.recordedAt, findings: "Offers prototyping.", sources: [researched, invented], queries: searches };
+    } },
+    "@/lib/data/crm": { listProducts: async () => { phases.push("catalog"); return { mode: "live", products: [product] }; } },
+    "@/lib/data/email-summary-cache": { savedEmailSummary: async (_viewer: unknown, _key: string, generate: () => Promise<string>) => {
+      cacheReads++;
+      const cached = Boolean(saved);
+      return { output: saved ??= await generate(), generatedAt: researched.recordedAt, cached };
+    } },
+    "@/lib/ai/email-summary": summaries,
+    "@/lib/ai/email-summary-cache": summaryCache,
+    "@/lib/ai/email-summary-products": catalog,
+    "@/lib/ai/email-summary-research": summaryResearch,
+    "@/lib/ai/email-summary-matching": summaryMatching,
+    "@/lib/ai/email-rewrite": {},
+    "@/lib/email-translation": {},
+    "@/lib/ai/language": { aiLanguageSchema },
+    zod: { z },
+  };
+  const exports = {} as { POST(request: Request): Promise<Response> };
+  vm.runInNewContext(code, { exports, Response, AbortSignal, process: { env: { AI_GATEWAY_API_KEY: "test" } }, require: (name: string) => {
+    const dependency = dependencies[name] ?? routeDependency(name);
+    assert.ok(dependency, `Unexpected dependency: ${name}`);
+    return dependency;
+  } });
+  const request = (input: Record<string, unknown>) => exports.POST(new Request("http://localhost/api/email/assist", {
+    method: "POST", headers: { Accept: emailSummaryStreamType }, body: JSON.stringify({ mode: "summary", ...input }),
+  }));
+  const identifiers = { messageId: "verified-message", mailboxId: "sales" };
+  const first = await request({ ...identifiers, text: "Untrusted client data", conversationId: "spoofed-thread" });
+  assert.match(first.headers.get("content-type")!, /application\/x-ndjson/);
+  const reader = first.body!.getReader();
+  const decoder = new TextDecoder();
+  const events: EmailSummaryStreamEvent[] = [];
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const event = JSON.parse(decoder.decode(value)) as EmailSummaryStreamEvent;
+      events.push(event);
+      if (event.type === "summary-progress" && event.progress.stage === "next-step") nextStep.resolve();
+    }
+  } finally { nextStep.resolve(); reader.releaseLock(); }
+  assert.deepEqual(phases, ["email", "google", "company", "catalog", "next-step"]);
+  const progress = events.flatMap(event => event.type === "summary-progress" ? [event.progress] : []);
+  assert.deepEqual(progress.map(stage => stage.stage), ["email", "company", "company", "products", "next-step"]);
+  assert.equal(progress[1].email?.title, brief.title);
+  assert.deepEqual(progress[2].sources, [researched]);
+  assert.deepEqual(progress[3].company?.companyFindings, [{ text: "Offers prototyping.", sourceIds: ["W1"] }]);
+  assert.equal(progress[4].productMatches?.products?.[0].sku, product.sku);
+  const result = events.at(-1);
+  assert.equal(result?.type, "result");
+  assert.equal(result.status, 200);
+  assert.equal(summaries.parseEmailSummary((result.data as { output: string }).output).nextStep, brief.nextStep);
+
+  const cached = await request(identifiers);
+  assert.match(cached.headers.get("content-type")!, /application\/json/);
+  assert.equal((await cached.json()).cached, true);
+  approved = false;
+  assert.equal((await request(identifiers)).status, 403);
+  assert.equal((await request({ text: "Unverified conversation" })).status, 403);
+  assert.equal(contextReads, 3);
+  assert.equal(cacheReads, 2);
+});

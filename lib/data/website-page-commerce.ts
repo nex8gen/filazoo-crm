@@ -4,6 +4,7 @@ import type { PortalWebsite } from "@/lib/portal-design";
 import { safeWebsiteLink } from "@/lib/portal-website-blocks";
 import { visibleWebsiteRoute, websiteCatalogLanding, websiteCatalogPageNumber, websitePageHasCatalog, websiteQuoteTarget } from "@/lib/portal-website-design";
 import { websiteCatalogSearch, websiteProductSegmentPattern, websiteSectionUsesCatalog } from "@/lib/website-catalog";
+import { resolveWebsitePageLayout } from "@/lib/website-page-templates";
 import { readWebsiteCatalog, readWebsiteCatalogProduct } from "@/lib/data/website-catalog";
 
 export type WebsiteSearchParams = {
@@ -55,7 +56,7 @@ export function websiteCatalogReturnHref(website: PortalWebsite, basePath: strin
 
   const source = origin === "products" ? websiteCatalogLanding(website)
     : website.pages.find(page => (page.id === "home" ? "home" : `pages/${page.id}`) === origin);
-  const section = source?.sections.find(section => section.id === query.section && websiteSectionUsesCatalog(section));
+  const section = source && resolveWebsitePageLayout(website, source).sections.find(section => section.id === query.section && websiteSectionUsesCatalog(section));
   const page = websiteCatalogPageNumber(query.productsPage);
   const search = origin === "products" ? websiteCatalogSearch(query.q) : undefined;
   const params = new URLSearchParams();

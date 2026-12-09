@@ -7,6 +7,7 @@ import {
 import { defaultPortalDesign, type PortalDesign } from "../lib/portal-design.ts";
 import { portalWebsiteDesign } from "../lib/portal-website-design.ts";
 import { websiteSectionBlocks } from "../lib/portal-website-blocks.ts";
+import { resolveWebsiteImageQuestion } from "../lib/ai/website-builder-image.ts";
 
 function apply(design: PortalDesign, patch: unknown, live = false, selection?: WebsiteAiSelection) {
   return applyWebsiteBuilderResult(JSON.stringify({ message: "Draft updated", patch }), design, live, selection).design;
@@ -159,6 +160,27 @@ test("site-level patches combine section placement, new pages, and layout edits"
   ]);
   assert.equal(design.website?.pages[1].sections[0].title, "Our services");
   assert.deepEqual(design.website?.pages.slice(2), original.pages.slice(1));
+});
+
+test("AI page edits retain template assignments and keep shared sections in the theme editor", () => {
+  const initial = defaultPortalDesign("Bay Workshop");
+  const website = portalWebsiteDesign(initial);
+  initial.website = website;
+  const page = website.pages[1];
+  page.contentId = "story-content";
+  page.bodyHtml = "<p>Our story</p>";
+  page.templateId = "page-template-story";
+  website.pageTemplates = [{ id: page.templateId, name: "Story", layout: "wide", sections: [{ ...page.sections[0], title: "Shared heading" }] }];
+
+  const edited = apply(initial, { pages: [{ id: page.id, title: "Our story" }] }, true);
+  assert.deepEqual(edited.website?.pages[1], { ...page, title: "Our story" });
+  assert.deepEqual(edited.website?.pageTemplates, website.pageTemplates);
+
+  const selection = { kind: "section", pageId: page.id, sectionId: page.sections[0].id } as const;
+  assert.equal(websiteAiSelectionExists(initial, selection), false);
+  assert.equal(resolveWebsiteImageQuestion(initial, "background", selection), undefined);
+  assert.throws(() => apply(initial, { title: "Hidden edit" }, true, selection), /selected website item is no longer available/);
+  assert.throws(() => apply(initial, { pages: [{ id: page.id, sections: [{ id: selection.sectionId, title: "Hidden edit" }] }] }, true), /theme editor/);
 });
 
 test("editing an implicit nested component updates only the selected stable ID and preserves dynamic siblings", () => {

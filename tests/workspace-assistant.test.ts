@@ -3,13 +3,20 @@ import assert from "node:assert/strict";
 import { buildWorkspaceAssistantPrompt, extractWorkspaceActions, workspaceAssistantInstruction, workspaceAssistantSchema } from "../lib/ai/workspace-assistant.ts";
 import { answerStyleInstruction } from "../lib/ai/answer-style.ts";
 
-test("Chat and legacy Agent share the same answer-first response contract", () => {
-  for (const mode of ["analyze", "work"] as const) {
-    const instruction = workspaceAssistantInstruction(mode, "2026-11-27T04:00:00Z");
+test("Chat and legacy Agent use localized names and the same answer-first response contract", () => {
+  for (const [language, mode, name] of [
+    ["en", "analyze", "Ein"],
+    ["en", "work", "Rob"],
+    ["zh-CN", "analyze", "爱因"],
+    ["zh-CN", "work", "萝卜"],
+  ] as const) {
+    const instruction = workspaceAssistantInstruction(mode, "2026-11-27T04:00:00Z", language);
+    assert.ok(instruction.startsWith(`You are ${name}, an internal CRM copilot.`));
     assert.ok(instruction.includes(answerStyleInstruction));
     assert.match(instruction, /one short plain-text question.+FILAZOO_QUESTION_JSON/);
     assert.doesNotMatch(instruction, /For prospect comparisons give a ranked table|Small relevant emoji are welcome/);
   }
+  assert.match(workspaceAssistantInstruction("analyze", "2026-11-27T04:00:00Z", "zh-CN"), /direct the user to 萝卜 in Agent mode/);
 });
 
 const request = {

@@ -5,12 +5,12 @@ import { createSupabaseAdmin } from "../supabase/admin";
 import { createSupabaseControl } from "../supabase/control";
 import { withWorkspaceContext } from "../workspace-context";
 import { workspaceIdSchema } from "../workspaces";
-import { portalDesignSchema } from "../portal-design";
+import { portalDesignSchema, type PortalWebsite } from "../portal-design";
 import { portalWebsiteDesign, publicWebsiteDesign, visibleWebsiteRoute, type PublicWebsiteDesign } from "../portal-website-design";
 import { websiteProductRouteSegment } from "../portal-website-routes";
 
 type PublicWebsitePublication =
-  | { status: "published"; design: PublicWebsiteDesign }
+  | { status: "published"; design: PublicWebsiteDesign; productTemplateAssignments?: PortalWebsite["productTemplateAssignments"] }
   | { status: "unpublished" }
   | { status: "unavailable" };
 
@@ -38,7 +38,7 @@ export const readPublicWebsitePublication = cache(async (workspaceId: string): P
     if (data?.published == null) return { status: "unpublished" };
     if (!await workspaceHasFeature(parsedId.data, "website")) return { status: "unavailable" };
     const design = portalDesignSchema.safeParse(data.published);
-    return design.success ? { status: "published", design: publicWebsiteDesign(design.data) } : { status: "unavailable" };
+    return design.success ? { status: "published", design: publicWebsiteDesign(design.data), productTemplateAssignments: design.data.website?.productTemplateAssignments } : { status: "unavailable" };
   });
 });
 

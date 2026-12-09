@@ -319,7 +319,7 @@ export function buildInboxEmailItems({
   });
 }
 
-async function readWorkspaceInboxSources(viewer: WorkspaceViewer, interactive = false, mailboxId?: string) {
+async function readWorkspaceInboxSources(viewer: WorkspaceViewer, { interactive = false, mailboxId, history }: { interactive?: boolean; mailboxId?: string; history?: boolean } = {}) {
   const { listEmailDrafts, listReplies } = await import("./data/crm.ts");
   const { listMetaLeadInquiries } = await import("./data/lead-inquiries.ts");
   let partial = false;
@@ -329,7 +329,7 @@ async function readWorkspaceInboxSources(viewer: WorkspaceViewer, interactive = 
   };
   const [drafts, replies, shopify, assigned, meta] = await Promise.all([
     optional(signal => listEmailDrafts(viewer, { signal, mailboxId }), { emails: [], mode: "live" as const }),
-    optional(signal => listReplies(viewer, { signal, mailboxId }), { replies: [], mode: "live" as const }),
+    optional(signal => listReplies(viewer, { signal, mailboxId, history }), { replies: [], mode: "live" as const }),
     optional(signal => listShopifyFormInboxMessages(signal).catch(() => []), []), getAssignedEmailContacts(viewer),
     optional(() => listMetaLeadInquiries().catch(() => []), []),
   ]);
@@ -345,12 +345,12 @@ type EmailInboxReadContext = {
 };
 
 /** One request's authorized snapshots; never retained between users or requests. */
-export function createEmailInboxReadContext(viewer: WorkspaceViewer, mailboxes: WorkspaceMailboxRecord[], allowedPersonalContacts?: Iterable<string>, senderMailboxes?: WorkspaceMailboxRecord[]): EmailInboxReadContext {
+export function createEmailInboxReadContext(viewer: WorkspaceViewer, mailboxes: WorkspaceMailboxRecord[], allowedPersonalContacts?: Iterable<string>, senderMailboxes?: WorkspaceMailboxRecord[], options: { history?: boolean } = {}): EmailInboxReadContext {
   return {
     viewer, mailboxes, senderMailboxes,
     allowedPersonalContacts: allowedPersonalContacts ? new Set(Array.from(allowedPersonalContacts, normalizedEmail).filter(Boolean)) : undefined,
     states: listEmailInboxStates(viewer.id).catch(() => new Map()),
-    workspace: !mailboxes.length || mailboxes.some(mailbox => mailbox.type === "workspace") ? readWorkspaceInboxSources(viewer) : undefined,
+    workspace: !mailboxes.length || mailboxes.some(mailbox => mailbox.type === "workspace") ? readWorkspaceInboxSources(viewer, options) : undefined,
   };
 }
 
@@ -378,7 +378,7 @@ export async function getEmailInboxBackendData({ syncMailbox = true, history = f
     }
   };
   const [workspace, states, sentMessages, mailboxResult] = await Promise.all([
-    personal ? Promise.resolve(null) : context?.workspace ?? readWorkspaceInboxSources(viewer, interactive, defaultMailbox?.id),
+    personal ? Promise.resolve(null) : context?.workspace ?? readWorkspaceInboxSources(viewer, { interactive, mailboxId: defaultMailbox?.id, history }),
     context?.states ?? optional(signal => listEmailInboxStates(viewer.id, signal), new Map()),
     defaultMailbox ? optional(signal => listSentMailboxMessages(viewer.id, defaultMailbox.id, context?.allowedPersonalContacts, signal), []) : Promise.resolve([]),
     loadInbound(),

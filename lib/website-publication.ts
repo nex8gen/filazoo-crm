@@ -1,6 +1,6 @@
 import "server-only";
 import { MARKETING_APP_ORIGIN } from "./marketing";
-import type { PortalDesign, PortalWebsiteBlock } from "./portal-design";
+import { websiteContentPageTemplates, type PortalDesign, type PortalWebsiteBlock } from "./portal-design";
 import { websiteImagePathPattern } from "./website-image";
 
 const publicationCapabilityPath = "/api/customer/website-publication-capability";
@@ -14,6 +14,8 @@ export const responsiveHeaderWebsitePublicationCapability = { websitePublication
 export const sharedContentWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v8" } as const;
 export const guestChatWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v9" } as const;
 export const faviconWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v10" } as const;
+export const pageTemplatesWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v11" } as const;
+export const productTemplatesWebsitePublicationCapability = { websitePublicationFormat: "workspace-website-design-v12" } as const;
 
 function isBlogLink(link: string) {
   return link === "blog" || link.startsWith("blog/");
@@ -33,6 +35,13 @@ function blockUsesCatalogLink(block: PortalWebsiteBlock): boolean {
 
 function requiredWebsiteCapability({ logoUrl, faviconUrl, website }: PortalDesign) {
   const header = website?.header;
+  if (website?.productTemplates !== undefined || website?.productTemplateAssignments !== undefined) {
+    return productTemplatesWebsitePublicationCapability;
+  }
+  if (website?.pageTemplates !== undefined || website?.pages.some(page => page.templateId !== undefined
+    && !websiteContentPageTemplates.some(template => template.id === page.templateId))) {
+    return pageTemplatesWebsitePublicationCapability;
+  }
   if (faviconUrl) return faviconWebsitePublicationCapability;
   if (header?.showChatSupport !== undefined) return guestChatWebsitePublicationCapability;
   if (website?.pages.some(page => page.contentId)) return sharedContentWebsitePublicationCapability;

@@ -2,15 +2,26 @@ import { portalWebsiteTemplates, type PortalDesign, type PortalDesignView, type 
 import { livePortalThemeId, portalLibraryThemes } from "./portal-theme-model.ts";
 import { portalWebsiteDesign } from "./portal-website-design.ts";
 import { updateWebsitePageDestinations, updateWebsitePostDestinations } from "./website-content.ts";
+import { websiteProductTemplateAssignment } from "./website-product-templates.ts";
 
 export const websiteSharedSections = ["menu", "pages", "blog-posts", "redirects"] as const;
 export type WebsiteSharedSection = (typeof websiteSharedSections)[number];
+type WebsiteContentMergeSection = WebsiteSharedSection | "product-template-assignments";
+const websiteContentMergeSections: readonly WebsiteContentMergeSection[] = [...websiteSharedSections, "product-template-assignments"];
 export type WebsitePageRename = { from: string; to: string };
 
 export function workspaceWebsiteTheme(view: PortalDesignView) {
   const themes = portalLibraryThemes(view);
   const liveId = livePortalThemeId(view);
   return themes.find(theme => theme.id === liveId) ?? themes[0];
+}
+
+export function getWebsiteProductTemplateAssignment(view: PortalDesignView, segment: string) {
+  const website = portalWebsiteDesign(view.published ?? workspaceWebsiteTheme(view).design);
+  return {
+    templates: website.productTemplates?.map(({ id, name }) => ({ id, name })) ?? [],
+    templateId: websiteProductTemplateAssignment(website, segment),
+  };
 }
 
 export function isSharedWebsitePage(page: Pick<PortalWebsitePage, "id">) {
@@ -64,7 +75,7 @@ export function identifyWebsitePages(website: PortalWebsite, previous: PortalWeb
 export function mergeWebsiteContent(
   target: PortalWebsite,
   source: PortalWebsite,
-  sections: readonly WebsiteSharedSection[] = websiteSharedSections,
+  sections: readonly WebsiteContentMergeSection[] = websiteContentMergeSections,
 ): PortalWebsite {
   let next = target;
   if (sections.includes("pages")) {
@@ -94,10 +105,15 @@ export function mergeWebsiteContent(
     }
   }
   if (sections.includes("redirects")) next = { ...next, redirects: source.redirects };
+  if (sections.includes("product-template-assignments") && (next.productTemplateAssignments || source.productTemplateAssignments)) {
+    next = { ...next };
+    if (source.productTemplateAssignments) next.productTemplateAssignments = source.productTemplateAssignments;
+    else delete next.productTemplateAssignments;
+  }
   return next;
 }
 
-export function withWebsiteContent(design: PortalDesign, source: PortalWebsite, sections?: readonly WebsiteSharedSection[]): PortalDesign {
+export function withWebsiteContent(design: PortalDesign, source: PortalWebsite, sections?: readonly WebsiteContentMergeSection[]): PortalDesign {
   const target = portalWebsiteDesign(design);
   const website = mergeWebsiteContent(target, source, sections);
   return JSON.stringify(target) === JSON.stringify(website) ? design : { ...design, website };

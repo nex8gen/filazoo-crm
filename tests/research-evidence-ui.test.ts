@@ -57,6 +57,21 @@ test("answers render numbered publisher-icon citations and a native expandable s
   assert.match(list, /Official/); assert.match(list, /registry.org/);
 });
 
+test("compact sources show one icon per publisher and keep individual page links in the dropdown", () => {
+  const sources = [
+    ...evidence.sources,
+    { id: "W3", label: "Products", url: "https://example.com/products", recordedAt: "now" },
+    { id: "W4", label: "Unsafe", url: "javascript:alert(1)", recordedAt: "now" },
+  ];
+  const html = renderComponent("SourceList", { sources, compact: true });
+  const trigger = html.match(/<summary\b[^>]*>(.*?)<\/summary>/)?.[1];
+  assert.ok(trigger);
+  assert.equal(trigger.match(/<img\b/g)?.length, 2);
+  assert.doesNotMatch(trigger, /<a\b|Official|Products/);
+  for (const source of sources.slice(0, 3)) assert.ok(html.includes(`href="${source.url}"`));
+  assert.doesNotMatch(html, /Unsafe|href="javascript/);
+});
+
 test("live research shows real sources and icons while the no-results state invents none", () => {
   const before = renderComponent("ResearchSearching", {});
   assert.match(before, /Preparing web research/);

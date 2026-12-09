@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emailSummaryCacheKey, EmailSummaryPendingError, reuseEmailSummary, type EmailSummaryStore } from "../lib/ai/email-summary-cache.ts";
 import { requestEmailSummary } from "../lib/email-summary-client.ts";
+import { emailSummaryStreamType, type EmailSummaryProgress } from "../lib/ai/email-summary-progress.ts";
 
 const output = JSON.stringify({ title: "PLA inquiry", summary: "Buyer requests PLA.", nextStep: "Confirm quantity.", followUpAt: null, followUpReason: "No deadline agreed." });
 function memoryStore() {
@@ -119,25 +120,55 @@ test("a cache completed between lookup and lease acquisition is reused", async (
   assert.equal((await reuseEmailSummary(store, "race", async () => { throw Error("Duplicate charge"); })).cached, true);
 });
 
-test("client remounts share in-flight work; later opens still check the API", async () => {
-  let calls = 0;
-  let finish!: (response: Response) => void;
+test("each client mount checks access even when another request is still running", async () => {
+  const finish: Array<(response: Response) => void> = [];
   const fetcher = (async (_url, init) => {
-    calls++;
     assert.equal((init?.signal as AbortSignal).aborted, false);
-    return new Promise<Response>(resolve => { finish = resolve; });
+    return new Promise<Response>(resolve => { finish.push(resolve); });
   }) as typeof fetch;
   const body = JSON.stringify({ mode: "summary", text: "Unique in-flight buyer", language: "en", currentFollowUpAt: null });
   const first = requestEmailSummary(body, false, fetcher);
   const remount = requestEmailSummary(body.replace('"currentFollowUpAt":null', '"currentFollowUpAt":"2026-11-10T01:00:00Z"'), false, fetcher);
-  assert.equal(first, remount);
-  finish(Response.json({ ok: true, output, cached: false }));
+  assert.equal(finish.length, 2);
+  finish[1](Response.json({ ok: false, error: "Customer no longer assigned." }, { status: 403 }));
+  await assert.rejects(remount, { message: "Customer no longer assigned.", status: 403 });
+  finish[0](Response.json({ ok: true, output, cached: false }));
   await first;
-  assert.equal(calls, 1);
   const reopen = requestEmailSummary(body, false, fetcher);
-  finish(Response.json({ ok: true, output, cached: true }));
+  finish[2](Response.json({ ok: true, output, cached: true }));
   assert.equal((await reopen).cached, true);
-  assert.equal(calls, 2);
+});
+
+test("client shows a decoded progress update before the final summary arrives", async () => {
+  const encoder = new TextEncoder();
+  const update: EmailSummaryProgress = { stage: "company", email: { title: "企业询价", summary: "客户需要 PLA。" } };
+  const wire = encoder.encode(JSON.stringify({ type: "summary-progress", progress: update }) + "\n");
+  const split = wire.findIndex(value => value > 127) + 1;
+  let send!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { send = controller; } });
+  const received = Promise.withResolvers<EmailSummaryProgress>();
+  const fetcher = (async (_url, init) => {
+    assert.equal(new Headers(init?.headers).get("accept"), emailSummaryStreamType);
+    return new Response(stream, { headers: { "Content-Type": emailSummaryStreamType } });
+  }) as typeof fetch;
+  const work = requestEmailSummary(JSON.stringify({ mode: "summary", messageId: "mail-1" }), false, fetcher, received.resolve);
+  send.enqueue(wire.slice(0, split));
+  send.enqueue(wire.slice(split));
+  assert.deepEqual(await received.promise, update);
+  send.enqueue(encoder.encode(JSON.stringify({ type: "result", status: 200, data: { ok: true, output } }) + "\n"));
+  send.close();
+  assert.equal((await work).summary.title, "PLA inquiry");
+});
+
+test("client surfaces authorization errors and truncated streams", async () => {
+  const headers = { "Content-Type": emailSummaryStreamType };
+  const body = JSON.stringify({ mode: "summary", messageId: "mail-2" });
+  const partial = JSON.stringify({ type: "summary-progress", progress: { stage: "products" } }) + "\n";
+  const denied = JSON.stringify({ type: "result", status: 403, data: { error: "Customer unavailable." } }) + "\n";
+  await assert.rejects(requestEmailSummary(body, false, async () => new Response(partial + denied, { headers })), {
+    message: "Customer unavailable.", status: 403,
+  });
+  await assert.rejects(requestEmailSummary(body, false, async () => new Response(partial, { headers })), /before the answer was complete/);
 });
 
 test("client errors can be retried and refresh intent is explicit", async () => {

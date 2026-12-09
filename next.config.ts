@@ -10,6 +10,8 @@ const nextConfig: NextConfig = {
   ...(stableLocalRuntime ? { typescript: { tsconfigPath: "tsconfig.crm.json" } } : {}),
   cacheComponents: true,
   partialPrefetching: true,
+  // Keep Next's default crawler list and put canonical links in Google's initial HTML head.
+  htmlLimitedBots: /Googlebot|[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight/i,
   redirects() {
     return [
       { source: "/lead-channel/ai-leads/history", destination: "/lead-channel/ai-leads", permanent: true },

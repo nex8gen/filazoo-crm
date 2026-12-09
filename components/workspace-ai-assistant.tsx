@@ -33,6 +33,7 @@ import type { AgentActionResult, AgentProposal } from "@/lib/ai/agent-actions";
 import { recoverAgentAction } from "@/lib/ai/action-recovery";
 import { actionWorkProgress, pageWorkArea, requestedWorkProgress, type AgentWorkProgress } from "@/lib/ai/agent-progress";
 import { aiPartnerActivity } from "@/lib/ai/partner-state";
+import { aiPartnerNames, getAiPartnerName } from "@/lib/ai/partner-names";
 import { AgentWorkIcon } from "@/components/agent-work-icon";
 import { AgentApprovalMenu } from "@/components/agent-approval-menu";
 import { CustomerResearchSources, ResearchSearching, WebSearchOption, type ResearchResult } from "@/components/ui/customer-research";
@@ -46,6 +47,9 @@ import { useAiConversation } from "@/components/use-ai-conversation";
 import { AiHistoryMenu, AiHistoryThreadTools, HistoryFailure } from "@/components/ai-history-menu";
 import { AiConversationFiles, conversationFiles } from "@/components/ai-conversation-files";
 import { AiProjectPicker } from "@/components/ui/ai-project-picker";
+import { AiProjectRail } from "@/components/ui/ai-project-rail";
+import { AiProjectSettings } from "@/components/ui/ai-project-settings";
+import { useAiProjects } from "@/components/use-ai-projects";
 import type { AiProject } from "@/lib/ai/projects";
 import { HomeAiInput } from "@/components/home-ai-composer";
 import { HomePromptIcon } from "@/components/home-prompt-icon";
@@ -60,6 +64,8 @@ import { notifyAiCreditsChanged } from "@/lib/billing/credit-events";
 import { createAiFailureDiagnostic, readAiFailureDiagnostic, type AiFailureDiagnostic } from "@/lib/ai/failure";
 
 type Mode = "chat" | "agent";
+type ComposerTool = AiAttachmentTool | "projects" | "create-project";
+type ComposerPanel = { chatKey: string } & ({ tool: ComposerTool } | { tool: "project-settings"; project: AiProject });
 type PdfPreviewState = { chatKey: string; scope: string; tabs: ReplyPdfTab[]; activeTabId: string; trigger?: HTMLButtonElement };
 
 function attachedPdfTab(messageId: string, file: ChatFile, index: number): ReplyPdfTab | undefined {
@@ -224,9 +230,10 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const fullPage = presentation === "page";
   const [pagePanel, setPagePanel] = useState<"history" | "files" | null>(null);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  const [projectsExpanded, setProjectsExpanded] = useState(true);
   const hideHistoryButton = useRef<HTMLButtonElement>(null);
   const [pdfPreview, setPdfPreview] = useState<PdfPreviewState | null>(null);
-  const [composerPanel, setComposerPanel] = useState<{ chatKey: string; tool: AiAttachmentTool | "projects" } | null>(null);
+  const [composerPanel, setComposerPanel] = useState<ComposerPanel | null>(null);
   const [imageModeKey, setImageModeKey] = useState<string | null>(null);
   const [selectedProject, setSelectedProject] = useState<AiProject | null>(null);
   const activeProject = fullPage && pathname === "/" ? selectedProject : null;
@@ -397,7 +404,11 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     if (homeComposerTarget) onHomePartnerStateChange?.(partnerState);
   }, [homeComposerTarget, onHomePartnerStateChange, partnerState]);
   const composerBusy = busy || imageGeneration.busy || Boolean(queuedLaunch);
-  const activeComposerPanel = composerPanel?.chatKey === chatKey && !openingHistory && !historyAccessLost ? composerPanel.tool : null;
+  const currentComposerPanel = composerPanel?.chatKey === chatKey && !openingHistory && !historyAccessLost ? composerPanel : null;
+  const activeComposerPanel = currentComposerPanel?.tool ?? null;
+  const settingsProject = currentComposerPanel?.tool === "project-settings" ? currentComposerPanel.project : null;
+  const projectControlsDisabled = composerBusy || openingHistory || historyAccessLost;
+  const projectList = useAiProjects(browseAll && (open || activeComposerPanel === "projects"));
   const hasAttachments = Boolean(attachments.images.length + (attachments.files?.length ?? 0));
   const imagePromptTooLong = imageMode && question.trim().length > MAX_IMAGE_PROMPT_LENGTH;
   const canSendFromComposer = !composerBusy && !loadingHistory && !attachments.processing && (imageMode ? Boolean(question.trim()) && !imagePromptTooLong : Boolean(question.trim()) || hasAttachments);
@@ -689,7 +700,8 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     }
   }
 
-  function openComposerPanel(tool: AiAttachmentTool | "projects") {
+  function openComposerPanel(tool: ComposerTool) {
+    if (tool === "projects" && (!open || projectList.error)) projectList.refresh();
     setComposerPanel({ chatKey, tool });
   }
 
@@ -803,6 +815,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
 
   function selectProject(project: AiProject | null) {
     closeComposerPanel();
+    setPagePanel(null);
     if (project?.id === activeProject?.id) return;
     const nextHistory = { ...historyInput, projectId: project?.id };
     const nextKey = project ? `${recordChatKey}:project:${project.id}` : recordChatKey;
@@ -810,9 +823,29 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     agentHistory.newConversation({ ...nextHistory, mode: "agent" });
     startDraft(`${nextKey}:chat`, `${nextKey}:agent`);
     setSelectedProject(project);
-    setPagePanel(null);
     setQueuedLaunch(null);
     setError(null);
+  }
+
+  function openProjectCreation() {
+    setPagePanel(null);
+    if (activeComposerPanel === "create-project") closeComposerPanel();
+    else {
+      setProjectsExpanded(true);
+      openComposerPanel("create-project");
+    }
+  }
+
+  function openProjectSettings(project: AiProject) {
+    setPagePanel(null);
+    if (settingsProject?.id === project.id) closeComposerPanel();
+    else setComposerPanel({ chatKey, tool: "project-settings", project });
+  }
+
+  function updateProject(project: AiProject) {
+    projectList.remember(project);
+    setSelectedProject(current => current?.id === project.id ? project : current);
+    setComposerPanel(current => current?.tool === "project-settings" && current.project.id === project.id ? { ...current, project } : current);
   }
 
   function changeMode(value: Mode) {
@@ -947,7 +980,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const agentWelcome = pageWelcome && agentMode;
   const canAddAttachments = !composerBusy && !attachments.processing && attachments.images.length + (attachments.files?.length ?? 0) < MAX_CHAT_ATTACHMENTS;
   const welcomeShortcuts = [
-    ...(browseAll ? [{ tool: "projects" as const, label: t("Choose project"), icon: FolderOpen, disabled: composerBusy }] : []),
+    ...(browseAll && !activeProject ? [{ tool: "projects" as const, label: t("Choose project"), icon: FolderOpen, disabled: projectControlsDisabled }] : []),
     { tool: "library" as const, label: t("Files"), icon: Files, disabled: !canAddAttachments },
     { tool: "browser-tab" as const, label: t("Browser tabs"), icon: AppWindow, disabled: !canAddAttachments },
   ];
@@ -970,7 +1003,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
   const partnerActivity = showPartnerActivity && !fullPage ? <div className="mb-2.5 flex min-w-0 items-center gap-3 rounded-2xl border border-border/75 bg-card py-1.5 pl-1.5 pr-3">
     <AiPartner role={activeMode} state={partnerState} animate={animatePartner} animationKey={partnerAnimationKey} className="size-[4.25rem]" />
     <div className="min-w-0 flex-1">
-      <p className="text-xs font-semibold text-foreground">{agentMode ? "Agent" : "Chat"}</p>
+      <p className="text-xs font-semibold text-foreground">{getAiPartnerName(activeMode, language)}</p>
       {agentProgress ?? partnerStatus}
     </div>
   </div> : null;
@@ -994,21 +1027,37 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
       onOpenProjects={browseAll && agentMode ? () => openComposerPanel("projects") : undefined} />;
   }
 
+  function renderModeButtonContent(mode: Mode) {
+    return <>
+      <AiPartner role={mode} compact className="size-5 shrink-0" />
+      <span>{getAiPartnerName(mode, language)}</span>
+      <span className="workspace-ai-mode-action">{t(mode === "chat" ? "Chat" : "Work")}</span>
+    </>;
+  }
+
   function renderModeSwitch(onChange: (mode: Mode) => void, disabled = false) {
     return <div className="workspace-ai-page-modes" role="group" aria-label="AI assistant mode">
       {(["chat", "agent"] as const).map(value => <button key={value} type="button" aria-pressed={activeMode === value} disabled={disabled} onClick={() => onChange(value)}>
-        <AiPartner role={value} compact className="size-5" />
-        {value === "chat" ? "Chat" : "Agent"}
+        {renderModeButtonContent(value)}
       </button>)}
     </div>;
   }
 
   function renderComposerPanel(panelId: string) {
-    if (!activeComposerPanel) return null;
-    return <div id={panelId}>
-      {activeComposerPanel === "projects" ? <div className="workspace-ai-project-panel mx-auto mt-2 max-w-[40rem] rounded-2xl border border-border bg-card p-3"><AiProjectPicker selected={activeProject} onSelect={selectProject} onClose={closeComposerPanel} /></div>
-        : <AiAttachmentToolPanel tool={activeComposerPanel} attachments={attachments} onClose={closeComposerPanel} />}
-    </div>;
+    if (!currentComposerPanel) return null;
+    if (currentComposerPanel.tool === "project-settings") {
+      const { project } = currentComposerPanel;
+      return <div id={panelId} className="workspace-ai-project-panel mx-auto mt-2 max-w-[40rem] rounded-2xl border border-border bg-card p-3">
+        <AiProjectSettings key={project.id} project={project} onUpdate={updateProject} onClose={closeComposerPanel} />
+      </div>;
+    }
+    if (currentComposerPanel.tool === "projects" || currentComposerPanel.tool === "create-project") {
+      return <div id={panelId} className="workspace-ai-project-panel mx-auto mt-2 max-w-[40rem] rounded-2xl border border-border bg-card p-3">
+        <AiProjectPicker key={currentComposerPanel.tool} list={projectList} selected={activeProject} createOnly={currentComposerPanel.tool === "create-project"}
+          onSelect={selectProject} onCreated={project => { projectList.remember(project); selectProject(project); }} onClose={closeComposerPanel} />
+      </div>;
+    }
+    return <div id={panelId}><AiAttachmentToolPanel tool={currentComposerPanel.tool} attachments={attachments} onClose={closeComposerPanel} /></div>;
   }
 
   function renderPageComposer(overview = false) {
@@ -1020,18 +1069,28 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
     const showDockActivity = !overview && showPartnerActivity;
     const showDock = showWelcome || showDockActivity;
     const panel = renderComposerPanel(panelId);
-    return <>
-      {overview && panel ? <div className="workspace-ai-overview-panel">{panel}</div> : null}
-      {activeProject && !welcome ? <Button type="button" variant="secondary" size="sm" className="mb-2 max-w-full gap-2 rounded-full" title={t("Change project")} onClick={() => openComposerPanel("projects")}>
+    const chooseProjectOpen = activeComposerPanel === "projects";
+    const activeProjectSettingsOpen = activeProject !== null && settingsProject?.id === activeProject.id;
+    const projectControls = activeProject ? <>
+      <Button type="button" variant="secondary" size="sm" className="min-w-0 max-w-[15rem] gap-2 rounded-full" disabled={projectControlsDisabled}
+        aria-label={`${t("Change project")} (${activeProject.name})`} title={t("Change project")} aria-expanded={chooseProjectOpen}
+        aria-controls={chooseProjectOpen ? panelId : undefined} onClick={() => chooseProjectOpen ? closeComposerPanel() : openComposerPanel("projects")}>
         <FolderOpen aria-hidden="true" />
         <span className="truncate" data-no-translate>{activeProject.name}</span>
-        <span className="sr-only">{t("Change project")}</span>
-      </Button> : null}
+      </Button>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label={t("Project settings")} title={t("Project settings")} disabled={projectControlsDisabled}
+        aria-expanded={activeProjectSettingsOpen} aria-controls={activeProjectSettingsOpen ? panelId : undefined} onClick={() => openProjectSettings(activeProject)}>
+        <Settings2 aria-hidden="true" />
+      </Button>
+    </> : null;
+    return <>
+      {overview && panel ? <div className="workspace-ai-overview-panel">{panel}</div> : null}
+      {!welcome && projectControls ? <div className="mb-2 flex min-w-0 items-center gap-1">{projectControls}</div> : null}
       {overview && agentProgress ? <div className="mb-3 rounded-xl border border-ai-border bg-ai-soft px-3 py-2">{agentProgress}</div> : null}
       <div className={showDock ? "workspace-ai-partner-dock" : undefined}>
         {showDock ? <div className="workspace-ai-partner-intro" data-partner-activity={showDockActivity || undefined}>
           <AiPartner role={activeMode} state={partnerState} welcome={showWelcome && showRequestStatus} wide animate={animatePartner} animationKey={partnerAnimationKey} className="workspace-ai-dock-partner" />
-          {showWelcome ? <h1 className="workspace-ai-welcome-title">{agentMode ? "What should the agent handle?" : "What are you working on?"}</h1>
+          {showWelcome ? <h1 className="workspace-ai-welcome-title">{t(agentMode ? `What should ${aiPartnerNames.agent} handle?` : "What are you working on?")}</h1>
             : <div className="workspace-ai-dock-status">{agentProgress ?? partnerStatus}</div>}
         </div> : null}
         {!overview ? clarificationPanel : null}
@@ -1044,14 +1103,13 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         </HomeAiInput>
       </div>
       {welcome ? <div role="group" aria-label={t("Composer shortcuts")} className="workspace-ai-welcome-shortcuts">
+        {projectControls}
         {welcomeShortcuts.map(({ tool, label, icon: Icon, disabled }) => {
           const expanded = activeComposerPanel === tool;
-          const project = tool === "projects" ? activeProject : null;
           return <button key={tool} type="button" disabled={disabled} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
-            aria-label={project ? `${t("Change project")} (${project.name})` : undefined}
             onClick={() => expanded ? closeComposerPanel() : openComposerPanel(tool)}>
             <Icon aria-hidden="true" className="size-4" />
-            {project ? <span className="truncate" data-no-translate>{project.name}</span> : label}
+            {label}
           </button>;
         })}
       </div> : null}
@@ -1084,6 +1142,9 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
         {fullPage ? <aside id={`${composerId}-history`} aria-label="Conversation history" className="workspace-ai-history min-h-0 min-w-0 overflow-hidden">
           <AiHistoryMenu key={history.scope} cache={historyCache.current} history={history} disabled={false} presentation="rail" onNew={newChat} onRetry={() => setError(null)} onSelect={() => { setPagePanel(null); setComposerPanel(null); pageToolbar.current?.focus(); }}
             onClose={closePage} closeLabel="Back to overview" onSettings={() => router.push("/settings/ai")}
+            railAction={browseAll ? <AiProjectRail list={projectList} selected={activeProject} expanded={projectsExpanded} disabled={projectControlsDisabled}
+              createOpen={activeComposerPanel === "create-project"} settingsProjectId={settingsProject?.id} panelId={`${composerId}-tools`}
+              onToggle={() => setProjectsExpanded(current => !current)} onSelect={selectProject} onAdd={openProjectCreation} onSettings={openProjectSettings} /> : undefined}
             railHeader={{
               brand: <>
                 <Button type="button" variant="ghost" size="icon-sm" className="-ms-2 text-muted-foreground hover:bg-foreground/5" aria-label="Back to overview" title="Back to overview" onClick={closePage}><ArrowLeft aria-hidden="true" /></Button>
@@ -1111,9 +1172,9 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           {history.errorStatus !== 401 ? <Button type="button" variant="outline" size="sm" onClick={newChat}>Start a new conversation</Button> : null}
         </div> : null}
         {!pageWelcome ? <div className="relative isolate min-h-0 flex-1">
-          {presentation === "sidebar" ? <div className="workspace-ai-mode-tabs absolute top-2 left-1/2 z-10 inline-flex -translate-x-1/2 gap-0.5 rounded-lg bg-muted/85 p-0.5" role="tablist" aria-label="AI mode">
-            {(["chat", "agent"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={activeMode === value} onClick={() => changeMode(value)} className={`flex min-h-8 items-center gap-2 rounded-md px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${activeMode === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}>
-              <AiPartner role={value} compact className="size-5" />{value === "chat" ? "Chat" : "Agent"}
+          {presentation === "sidebar" ? <div className="workspace-ai-mode-tabs absolute top-2 left-1/2 z-10 inline-flex w-max -translate-x-1/2 gap-0.5 rounded-lg bg-muted/85 p-0.5" role="tablist" aria-label="AI mode">
+            {(["chat", "agent"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={activeMode === value} onClick={() => changeMode(value)} className={`flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${activeMode === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}>
+              {renderModeButtonContent(value)}
             </button>)}
           </div> : null}
         <div ref={log} role="log" aria-live="polite" aria-busy={busy || openingHistory} className={`relative h-full min-h-0 overflow-y-auto overscroll-y-contain px-5 pb-6 ${fullPage ? "workspace-ai-page-log pt-6" : "pt-16"}`}>
@@ -1196,11 +1257,11 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
           {clarificationPanel}
           {agentMode ? <AiMascotInput key={`${chatKey}:${open}`} id={composerId} value={question} onChange={setQuestion} onSend={() => void submitComposer()} onCancel={stopFromComposer}
             inputRef={input} attachments={attachments} busy={composerBusy} canSend={canSendFromComposer} canStop={canStopFromComposer} active={open} language={language}
-            label={imageMode ? "Image description" : "Instructions for the NewAI agent"} placeholder={imagePlaceholder ?? "Tell the agent what to do…"}
+            label={t(imageMode ? "Image description" : `Message ${aiPartnerNames.agent}`)} placeholder={imagePlaceholder ?? t(`Tell ${aiPartnerNames.agent} what to do…`)}
             maxLength={composerMaxLength} sendLabel={imageSendLabel} beforeInput={imageChip} optionalActions={<>{renderAttachmentPicker()}{searchShortcut}</>}>
             {approvalMenu}
           </AiMascotInput> : <form onSubmit={(event) => { event.preventDefault(); void submitComposer(); }} className="ai-composer min-w-0 rounded-2xl border border-border/80 bg-card p-3 shadow-[0_2px_8px_rgba(15,23,42,.03)] transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/10 motion-reduce:transition-none">
-            <label htmlFor={composerId} className="sr-only">{imageMode ? "Image description" : "Message NewAI"}</label>
+            <label htmlFor={composerId} className="sr-only">{t(imageMode ? "Image description" : `Message ${aiPartnerNames.chat}`)}</label>
             {imageChip}
             {attachmentPreviews}
             <textarea ref={input} id={composerId} aria-describedby={`${composerId}-context ${composerId}-hint`} value={question} onPaste={composerBusy ? undefined : attachments.onPaste} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submitComposer(); } }} placeholder={imagePlaceholder ?? `Ask about ${pageLabel}…`} disabled={composerBusy} rows={2} maxLength={composerMaxLength} className="block max-h-40 min-h-20 w-full resize-none overflow-y-auto bg-transparent px-1 pt-1 pb-3 text-base leading-6 outline-none [field-sizing:content] placeholder:text-muted-foreground/80 disabled:opacity-60 sm:text-sm" />
@@ -1208,7 +1269,7 @@ export function WorkspaceAiAssistant({ open, onOpenChange, launchRequest, presen
               <div className="ai-composer-optional-actions [&>button]:min-h-9 [&>button]:rounded-lg [&>button]:px-2 [&>button:not([aria-pressed=true])]:border-transparent [&>button:not([aria-pressed=true])]:bg-transparent [&>button:not([aria-pressed=true]):hover]:bg-muted [&>button]:focus-visible:outline-2 [&>button]:focus-visible:outline-offset-2 [&>button]:focus-visible:outline-ring">
                 {renderAttachmentPicker()}{searchShortcut}
               </div>
-              {canStopFromComposer ? <Button type="button" size="icon" variant="destructive" className="size-9 shrink-0 rounded-xl" onClick={stopFromComposer} aria-label="Stop response" title="Stop response"><Square aria-hidden="true" className="size-4 fill-current" /></Button> : <Button type="submit" size="icon" className="size-9 shrink-0 rounded-xl bg-foreground text-background shadow-none hover:bg-foreground/85 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60" disabled={!canSendFromComposer} aria-label={imageSendLabel ?? "Send to NewAI"} title={imageSendLabel ?? "Send message (Enter)"}><ArrowUp aria-hidden="true" className="size-4" /></Button>}
+              {canStopFromComposer ? <Button type="button" size="icon" variant="destructive" className="size-9 shrink-0 rounded-xl" onClick={stopFromComposer} aria-label="Stop response" title="Stop response"><Square aria-hidden="true" className="size-4 fill-current" /></Button> : <Button type="submit" size="icon" className="size-9 shrink-0 rounded-xl bg-foreground text-background shadow-none hover:bg-foreground/85 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60" disabled={!canSendFromComposer} aria-label={imageSendLabel ?? t(`Send to ${aiPartnerNames.chat}`)} title={imageSendLabel ?? "Send message (Enter)"}><ArrowUp aria-hidden="true" className="size-4" /></Button>}
             </div>
           </form>}
           {renderComposerPanel(`${composerId}-tools`)}

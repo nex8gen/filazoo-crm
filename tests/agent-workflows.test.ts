@@ -12,6 +12,7 @@ import ts from "typescript";
 import * as actions from "../lib/ai/agent-actions.ts";
 import * as invoices from "../lib/invoices.ts";
 import * as threading from "../lib/email-threading.ts";
+import { splitQuotedEmail } from "../lib/email-content.ts";
 import * as customerConversations from "../lib/ai/customer-conversations.ts";
 import * as commerce from "../lib/company-commerce.ts";
 import * as permissions from "../lib/invoice-permissions.ts";
@@ -339,6 +340,8 @@ test("email lookup loads full accessible inbound bodies, matches secondary conta
   });
   const records = moduleUnderTest<typeof import("../lib/ai/agent-records.ts")>("../lib/ai/agent-records.ts", {
     "./customer-email-history": customerHistory,
+    "./customer-email-search-content.ts": { loadCustomerEmailSearchContent: async (_viewer: unknown, emails: unknown[]) => emails },
+    "../email-content.ts": { splitQuotedEmail },
     "../supabase/admin": { createSupabaseAdmin: () => database(tables) }, "../company-commerce": commerce,
     "../email-inbox": { getEmailInboxBackendData: async (options: { syncMailbox: boolean; history: boolean }) => { assert.equal(options.syncMailbox, false); assert.equal(options.history, true); return { emails: messages, inboxError: "Some mailbox history unavailable" }; } },
     "../data/mailboxes": { getViewerMailboxes: async () => [{ id: "mailbox" }], getEffectiveMailbox: async () => ({ id: "mailbox" }) },

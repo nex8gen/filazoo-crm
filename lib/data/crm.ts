@@ -539,7 +539,7 @@ export async function listCatalogs(): Promise<{ mode: DataMode; catalogs: Catalo
   };
 }
 
-export async function listReplies(authorizedViewer?: WorkspaceViewer, options: { signal?: AbortSignal; mailboxId?: string } = {}): Promise<{ mode: DataMode; replies: Reply[] }> {
+export async function listReplies(authorizedViewer?: WorkspaceViewer, options: { signal?: AbortSignal; mailboxId?: string; history?: boolean } = {}): Promise<{ mode: DataMode; replies: Reply[] }> {
   const mode = getCrmDataMode();
   if (mode === "demo") return { mode, replies: [] };
   if (!authorizedViewer) await authorizeLiveRead();
@@ -548,16 +548,22 @@ export async function listReplies(authorizedViewer?: WorkspaceViewer, options: {
     .from("emails")
     .select("id,mailbox_id,subject,body,sent_at,created_at,message_id,thread_id,contacts(name,email,companies(name))")
     .eq("direction", "received")
-    .order("created_at", { ascending: false })
-    .limit(200);
+    .order("created_at", { ascending: false });
   if (options.mailboxId) query = query.eq("mailbox_id", options.mailboxId);
   if (options.signal) query = query.abortSignal(options.signal);
-  const { data, error } = await query;
-  if (error) throw new Error(`Unable to load replies: ${error.message}`);
+  let rows: ReplyRow[];
+  if (options.history) {
+    const ordered = query.order("id");
+    rows = await readActivityHistory((from, to) => ordered.range(from, to)) as unknown as ReplyRow[];
+  } else {
+    const { data, error } = await query.limit(200);
+    if (error) throw new Error(`Unable to load replies: ${error.message}`);
+    rows = (data ?? []) as unknown as ReplyRow[];
+  }
 
   return {
     mode,
-    replies: ((data ?? []) as unknown as ReplyRow[]).filter((row) => !isSampleEmailSubject(row.subject)).map((row) => {
+    replies: rows.filter((row) => !isSampleEmailSubject(row.subject)).map((row) => {
       const contact = first(row.contacts);
       return {
         id: row.id,

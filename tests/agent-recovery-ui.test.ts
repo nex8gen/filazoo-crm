@@ -6,6 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { homePrompts } from "../lib/home-prompts.ts";
 import { recoverAgentAction } from "../lib/ai/action-recovery.ts";
+import * as partnerNames from "../lib/ai/partner-names.ts";
 import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import * as history from "../lib/ai/chat-history.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
@@ -61,6 +62,7 @@ for (const interruption of ["disconnect", "html-response"]) test(`approval recov
     "@/components/agent-action-card": { AgentActionCard: Card },
     "@/lib/ai/chat-history": history,
     "@/lib/ai/research-request": { webSearchForRequest: () => false },
+    "@/lib/ai/partner-names": partnerNames,
     "@/lib/ai/partner-state": { aiPartnerActivity },
     "@/lib/ai/agent-progress": { actionWorkProgress: () => ({ area: "email", label: "Preparing draft…" }), pageWorkArea: () => "email" },
     "@/lib/ai/action-recovery": { recoverAgentAction: (id: string) => recoverAgentAction(id, { fetcher, pause: async () => {} }) },

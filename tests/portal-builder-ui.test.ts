@@ -22,6 +22,8 @@ import * as websiteImageTools from "../lib/website-image.ts";
 import * as websiteMenus from "../lib/website-menus.ts";
 import * as websiteContentTools from "../lib/website-content.ts";
 import * as websitePageContent from "../lib/website-page-content.ts";
+import * as websitePageTemplates from "../lib/website-page-templates.ts";
+import * as websiteProductTemplates from "../lib/website-product-templates.ts";
 import * as websiteBuilderImageTools from "../lib/ai/website-builder-image.ts";
 import * as creditEvents from "../lib/billing/credit-events.ts";
 import { MAX_IMAGE_PROMPT_LENGTH } from "../lib/ai/image-generation.ts";
@@ -65,16 +67,22 @@ const controls = {
   "@/components/ui/label": { Label: native("label") },
   "@/components/ui/notification-toast": { NotificationToast: () => null },
   "@/components/portal-editor-select": { PortalEditorSelect: ({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) => React.createElement("select", { "aria-label": label, value, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => onChange(event.target.value) }, options.map(option => React.createElement("option", { key: option.value, value: option.value }, option.label))) },
-  "@/components/portal-page-picker": { PortalPagePicker: ({ label, value, sections, onChange }: {
+  "@/components/portal-page-picker": { PortalPagePicker: ({ label, value, sections, onChange, onCreateTemplate, onCreateProductTemplate }: {
     label: string;
     value: string;
     sections: (PickerPage | { label: string; pages: PickerPage[] })[];
     onChange: (value: string) => void;
+    onCreateTemplate?: () => void;
+    onCreateProductTemplate?: () => void;
   }) => {
     const option = (page: PickerPage) => React.createElement("option", { key: page.id, value: page.id }, page.label);
-    return React.createElement("select", { "aria-label": label, value, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => onChange(event.target.value) }, sections.map(section => "pages" in section
-      ? React.createElement("optgroup", { key: section.label, label: section.label }, section.pages.map(option))
-      : option(section)));
+    return React.createElement(React.Fragment, null,
+      React.createElement("select", { "aria-label": label, value, onChange: (event: React.ChangeEvent<HTMLSelectElement>) => onChange(event.target.value) }, sections.map(section => "pages" in section
+        ? React.createElement("optgroup", { key: section.label, label: section.label }, section.pages.map(option))
+        : option(section))),
+      onCreateTemplate && React.createElement("button", { type: "button", onClick: onCreateTemplate }, "Open template creation"),
+      onCreateProductTemplate && React.createElement("button", { type: "button", onClick: onCreateProductTemplate }, "Open product template creation"),
+    );
   } },
   "@/components/ui/button": { Button: native("button") },
   "@/components/ui/input": { Input: native("input") },
@@ -154,6 +162,8 @@ const { PortalWebsite } = load("components/portal-website.tsx", {
   "@/components/portal-website-elements": websiteElements,
   "@/components/website-chat": { WebsiteChat: () => React.createElement("h1", null, "Chat support") },
   "@/lib/website-page-content": websitePageContent,
+  "@/lib/website-page-templates": websitePageTemplates,
+  "@/lib/website-product-templates": websiteProductTemplates,
   "@/components/portal-website-quote-cart": load("components/portal-website-quote-cart.tsx", { "@/lib/website-catalog": catalogTools }),
 });
 const portalAccountEntryPreview = load("components/portal-account-entry-preview.tsx", {
@@ -251,6 +261,8 @@ async function mount(canWrite = true, options: { saveError?: string; aiRequest?:
     "@/lib/ai/failure": failures,
     "@/lib/website-image": websiteImageTools,
     "@/lib/website-content": websiteContentTools,
+    "@/lib/website-page-templates": websitePageTemplates,
+    "@/lib/website-product-templates": websiteProductTemplates,
     "@/lib/website-menus": websiteMenus,
     "@/lib/ai/website-builder-image": websiteBuilderImageTools,
     "@/lib/billing/credit-events": creditEvents,
@@ -834,8 +846,8 @@ test("the synced website product showcase renders current catalog cards in place
     assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, second.name);
     assert.equal(document.activeElement, ui.host.querySelector(".pws-product-detail h1"));
     assert.equal(ui.host.querySelector(".pws-catalog-grid"), null);
-    assert.equal(picker.value, `website/products/${second.segment}`);
-    assert.equal(picker.querySelector(`optgroup[label="Products"] option[value="${picker.value}"]`)?.textContent, second.name);
+    assert.equal(picker.value, "website/pages/product");
+    assert.deepEqual([...picker.querySelectorAll('optgroup[label="Products"] option')].map(option => option.textContent), ["Default product"]);
     assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, second.name);
     assert.doesNotMatch(sidebar.textContent ?? "", /Home page|Product showcase/);
     assert.match(sidebar.textContent ?? "", /Product template.*Add section/);
@@ -852,7 +864,7 @@ test("the synced website product showcase renders current catalog cards in place
     assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, second.name);
     assert.equal(ui.host.querySelector(".pws-text h2")?.textContent, "Bulk shipment options");
     await selectEditor(ui.host, "Select portal page", "website/pages/product");
-    assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, "Product template");
+    assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, "Default product");
     assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, product.name);
     assert.equal(ui.host.querySelector(".pws-text h2")?.textContent, "Bulk shipment options");
     await selectEditor(ui.host, "Select portal page", "website/home");
@@ -880,7 +892,7 @@ test("the synced website product showcase renders current catalog cards in place
     const categoryCard = ui.host.querySelector<HTMLButtonElement>(".pws-catalog-product-link");
     assert.ok(categoryCard);
     await React.act(async () => categoryCard.click());
-    assert.equal(picker.value, `website/products/${product.segment}`);
+    assert.equal(picker.value, "website/pages/product");
     await ui.click("Back to products");
     assert.equal(picker.value, "website/pages/category");
     assert.equal(sidebar.querySelector(".pb-structure-heading h2")?.textContent, "Category page");
@@ -1091,6 +1103,9 @@ test("header search opens the filtered product catalog without replacing a showc
 test("the theme preview dialog searches shared CRM products without leaving the preview", async () => {
   const design = themeTools.createPortalTemplate("studio", "Filazoo");
   const product: WebsiteCatalogProduct = { sku: "PETG-1", segment: "~UEVURy0x", name: "PETG spool", material: "PETG", diameter: "", weight: "", imageUrl: "", colors: [] };
+  const templateId = "product-template-technical";
+  design.website = websiteTools.portalWebsiteDesign(design);
+  design.website.productTemplates = [{ id: templateId, name: "Technical product", sections: [websiteTools.createWebsiteSection("faq", "technical-faq")] }];
   const attempts: [number, string | undefined][] = [];
   const { PortalThemePreview } = load("components/portal-theme-preview.tsx", {
     "next/dynamic": { default: () => PortalExperience },
@@ -1100,6 +1115,7 @@ test("the theme preview dialog searches shared CRM products without leaving the 
       return { catalog: { products: [product], page, hasNextPage: false } };
     }),
     "@/lib/portal-preview": { portalPreviewData }, "@/lib/portal-website-design": websiteTools, "@/lib/portal-editor-pages": pageTools,
+    "@/lib/website-product-templates": websiteProductTemplates,
     "@/lib/portal-website-presentation": websitePresentation,
   });
   const host = document.createElement("div"); document.body.append(host);
@@ -1113,6 +1129,12 @@ test("the theme preview dialog searches shared CRM products without leaving the 
     assert.equal(host.querySelector<HTMLSelectElement>('select[aria-label="Preview page"]')?.value, "website/products");
     assert.equal(host.querySelector(".ptl-preview-frame .pws-catalog-product-link")?.textContent, product.name);
     assert.deepEqual(attempts, [[1, "PETG-1"]]);
+    await selectEditor(host, "Preview page", "website/templates/wide");
+    assert.equal(host.querySelector(".ptl-preview-frame .pws-page-article")?.getAttribute("data-layout"), "wide");
+    assert.match(host.querySelector(".ptl-preview-frame .pws-page-article")?.textContent ?? "", /Page content appears here\./);
+    await selectEditor(host, "Preview page", pageTools.portalEditorProductTemplate(templateId));
+    assert.equal(host.querySelector(".ptl-preview-frame .pws-product-detail h1")?.textContent, "Sample product");
+    assert.ok(host.querySelector(".ptl-preview-frame #section-technical-faq"));
   } finally { await React.act(async () => root.unmount()); host.remove(); }
 });
 
@@ -1329,17 +1351,27 @@ test("page dropdown, visibility, custom pages and messaging permissions update t
   } finally { await ui.close(); }
 });
 
-test("page picker opens working Pages and Account submenus", async () => {
+test("page picker opens Pages, product templates, and Account submenus", async () => {
   const { PortalPagePicker } = load("components/portal-page-picker.tsx", {
     "@/components/ui/dropdown-menu": load("components/ui/dropdown-menu.tsx", {}),
+    "@/components/language-provider": { useLanguage: () => ({ t: (value: string) => value }) },
   });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const design = designTools.defaultPortalDesign();
+  const templateId = "page-template-24684c9d-4e32-4b36-afc5-2682657a3880";
+  const website = websiteTools.portalWebsiteDesign(design);
+  website.pageTemplates = [{ id: templateId, name: "Campaign layout", layout: "default", sections: [] }];
+  website.productTemplates = [{ id: "product-template-industrial", name: "Industrial product", sections: [] }];
+  website.pages.find(page => page.id === "about")!.templateId = templateId;
+  design.website = website;
   const sections = pageTools.portalEditorPageSections(design, websiteTools.portalWebsiteEditorDesign(design), true);
+  let creationOpened = false;
+  let productCreationOpened = false;
   function Picker() {
     const [value, setValue] = React.useState("website/home");
-    return React.createElement(PortalPagePicker, { label: "Select portal page", value, sections, onChange: setValue });
+    return React.createElement(PortalPagePicker, { label: "Select portal page", value, sections, onChange: setValue,
+      onCreateTemplate: () => { creationOpened = true; }, onCreateProductTemplate: () => { productCreationOpened = true; } });
   }
   const trigger = () => host.querySelector<HTMLButtonElement>('[aria-label="Select portal page"]')!;
   const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label);
@@ -1360,9 +1392,102 @@ test("page picker opens working Pages and Account submenus", async () => {
       pages.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
     assert.ok(menuItem("About us"));
+    assert.ok(menuItem("Campaign layoutAssigned to 1 page"));
     await React.act(async () => menuItem("About us")!.click());
     assert.equal(trigger().textContent, "Pages·About us");
+    await React.act(async () => trigger().click());
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Search website pages"]')!;
+    await editField(document.body, search, "campaign");
+    assert.equal(menuItem("Account"), undefined);
+    await React.act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    assert.equal(trigger().textContent, "Pages·Campaign layout");
+    await React.act(async () => trigger().click());
+    await React.act(async () => menuItem("Pages")!.click());
+    await React.act(async () => menuItem("Create template")!.click());
+    assert.equal(creationOpened, true);
+    await React.act(async () => trigger().click());
+    assert.ok(menuItem("Products")?.getAttribute("aria-haspopup"));
+    await React.act(async () => menuItem("Products")!.click());
+    assert.ok(menuItem("Default product"));
+    assert.ok(menuItem("Industrial product"));
+    await React.act(async () => menuItem("Create template")!.click());
+    assert.equal(productCreationOpened, true);
   } finally { await React.act(async () => root.unmount()); host.remove(); }
+});
+
+test("theme editor creates a reusable layout and edits shared sections from an assigned page", async () => {
+  const ui = await mount();
+  try {
+    await ui.click("Open template creation");
+    assert.equal(ui.button("Create template").disabled, true);
+    const name = ui.host.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    await editField(ui.host, name, "default page");
+    assert.equal(ui.button("Create template").disabled, true);
+    await editField(ui.host, name, "Campaign layout");
+    await selectEditor(ui.host, "Based on", "wide");
+    await ui.click("Create template");
+    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, "Campaign layout");
+    assert.ok(ui.host.querySelector(".pws-page-article")?.textContent?.includes("Page content appears here."));
+    await addPreset(ui, "text");
+    await ui.click("Page template settings");
+    await selectEditor(ui.host, "Editor settings", "pages");
+    const templateId = ui.host.querySelector<HTMLSelectElement>('select[aria-label="Select portal page"]')!.value.slice("website/templates/".length);
+    const pageTitle = [...ui.host.querySelectorAll<HTMLLabelElement>("label")].find(label => label.textContent === "New page title")!.querySelector("input")!;
+    await editField(ui.host, pageTitle, "Campaign");
+    await selectEditor(ui.host, "Page template", templateId);
+    await ui.click("Add website page");
+    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, "Campaign");
+    assert.ok(ui.host.textContent?.includes("Section edits apply to every page using this template."));
+    await addPreset(ui, "faq");
+    await ui.click("Save");
+    const website = ui.calls[0].design.website!;
+    const template = website.pageTemplates?.find(item => item.id === templateId);
+    const assigned = website.pages.find(item => item.id === "campaign");
+    assert.equal(template?.layout, "wide");
+    assert.deepEqual(template?.sections.map(section => section.type), ["text", "faq"]);
+    assert.equal(assigned?.templateId, templateId);
+    assert.deepEqual(assigned?.sections, []);
+  } finally { await ui.close(); }
+});
+
+test("theme editor creates reusable product layouts and previews the layout assigned to a catalog product", async () => {
+  const draft = themeTools.createPortalTemplate("studio", "Filazoo");
+  const website = websiteTools.portalWebsiteDesign(draft);
+  draft.website = website;
+  const defaultProduct: WebsiteCatalogProduct = { sku: "PLA", name: "PLA spool", segment: "~UExB", material: "PLA", diameter: "", weight: "", colors: [], imageUrl: "" };
+  const assignedProduct = { ...defaultProduct, sku: "PETG", name: "PETG spool", segment: "~UEVURw", material: "PETG" };
+  const templateId = "product-template-industrial";
+  website.productTemplates = [{ id: templateId, name: "Industrial product", sections: [{ ...websiteTools.createWebsiteSection("text", "industrial"), title: "Industrial orders" }] }];
+  website.productTemplateAssignments = { [assignedProduct.segment]: templateId };
+  const ui = await mount(true, { draft, catalog: { products: [defaultProduct, assignedProduct], page: 1, hasNextPage: false } });
+  const picker = ui.host.querySelector<HTMLSelectElement>('select[aria-label="Select portal page"]')!;
+  try {
+    assert.deepEqual([...picker.querySelectorAll('optgroup[label="Products"] option')].map(option => option.textContent), ["Default product", "Industrial product"]);
+    await selectEditor(ui.host, "Select portal page", "website/products");
+    await ui.click(assignedProduct.name);
+    assert.equal(picker.value, pageTools.portalEditorProductTemplate(templateId));
+    assert.equal(ui.host.querySelector(".pws-product-detail h1")?.textContent, assignedProduct.name);
+    assert.equal(ui.host.querySelector(".pws-text h2")?.textContent, "Industrial orders");
+    await addPreset(ui, "faq");
+    await ui.click("Open product template creation");
+    assert.ok(ui.host.querySelector('[role="dialog"]')?.textContent?.includes("Create a product template"));
+    const name = ui.host.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    await editField(ui.host, name, "default product");
+    assert.equal(ui.button("Create template").disabled, true);
+    await editField(ui.host, name, "Technical product");
+    await selectEditor(ui.host, "Based on", templateId);
+    await ui.click("Create template");
+    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, "Technical product");
+    assert.equal(ui.host.querySelector(".pws-text h2")?.textContent, "Industrial orders");
+    await addPreset(ui, "image");
+    await ui.click("Save");
+    const saved = ui.calls[0].design.website!;
+    assert.deepEqual(saved.productTemplateAssignments, { [assignedProduct.segment]: templateId });
+    assert.deepEqual(saved.productTemplates?.map(template => [template.name, template.sections.map(section => section.type)]), [
+      ["Industrial product", ["text", "faq"]], ["Technical product", ["text", "faq", "image"]],
+    ]);
+    assert.equal(saved.pages.some(page => page.id.startsWith("product-template-")), false);
+  } finally { await ui.close(); }
 });
 
 test("read-only workspace members can inspect the preview without editing or publishing", async () => {
@@ -1395,8 +1520,10 @@ test("website is the starting page and its sections, account pages and saved con
     assert.equal(ui.host.querySelector(".cpa-sidebar"), null);
     const picker = ui.host.querySelector<HTMLSelectElement>('select[aria-label="Select portal page"]')!;
     assert.equal(picker.value, "website/home");
-    assert.deepEqual([...picker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Product template", "Category page", "Pages", "Account", "Sign in / Sign up"]);
-    assert.deepEqual([...picker.querySelectorAll<HTMLOptionElement>('optgroup[label="Pages"] option')].map(option => option.value), ["website/pages/about", "website/pages/contact"]);
+    assert.deepEqual([...picker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Category page", "Pages", "Products", "Account", "Sign in / Sign up"]);
+    assert.deepEqual([...picker.querySelectorAll<HTMLOptionElement>('optgroup[label="Pages"] option')].map(option => option.value), [
+      "website/templates/default", "website/templates/wide", "website/pages/about", "website/pages/contact",
+    ]);
     assert.deepEqual([...picker.querySelectorAll<HTMLOptionElement>('optgroup[label="Account"] option')].map(option => option.value), ["home", "orders", "billing", "messages"]);
     const initialPageCount = picker.options.length;
     assert.ok(ui.host.querySelector('[aria-label="Portal structure"]')?.textContent?.includes("Template"));
@@ -1445,7 +1572,7 @@ test("catalog templates can be previewed and edited independently", async () => 
 
     await selectEditor(ui.host, "Select portal page", "website/pages/product");
     assert.ok(ui.host.querySelector(".pb-preview .portal-website"));
-    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, "Product template");
+    assert.equal(ui.host.querySelector(".pb-structure-heading h2")?.textContent, "Default product");
     assert.match(ui.host.querySelector(".pb-editor")?.textContent ?? "", /Add an active product in the CRM to preview product details/);
     assert.doesNotMatch(ui.host.querySelector(".pws-content")?.textContent ?? "", /Explore the features/);
     const title = [...ui.host.querySelectorAll<HTMLLabelElement>(".pb-panel label")].find(label => label.textContent === "Template name")?.querySelector("input");
@@ -1784,6 +1911,7 @@ test("theme library separates the live theme, saved drafts and templates and per
     "@/components/portal-website": { PortalWebsite }, "@/components/portal-account-entry-preview": portalAccountEntryPreview,
     "@/components/use-website-catalog-preview": catalogPreviewHook(),
     "@/lib/portal-preview": { portalPreviewData }, "@/lib/portal-themes": themeTools, "@/lib/portal-website-design": websiteTools, "@/lib/portal-editor-pages": pageTools,
+    "@/lib/website-product-templates": websiteProductTemplates,
     "@/lib/portal-website-presentation": websitePresentation,
   });
   const { PortalLibraryDialog } = load("components/portal-library-dialog.tsx", { "@/components/ui/dialog": dialogParts });
@@ -1871,7 +1999,7 @@ test("theme library separates the live theme, saved drafts and templates and per
     await click("Preview Studio", row);
     assert.equal(host.querySelector(".ptl-preview-heading h2")?.textContent, "Studio");
     const previewPicker = host.querySelector<HTMLSelectElement>('select[aria-label="Preview page"]')!;
-    assert.deepEqual([...previewPicker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Product template", "Category page", "Product catalog", "Chat support", "Pages", "Account", "Sign in / Sign up"]);
+    assert.deepEqual([...previewPicker.children].map(item => item instanceof dom.window.HTMLOptGroupElement ? item.label : item.textContent), ["Home page", "Category page", "Product catalog", "Chat support", "Pages", "Products", "Account", "Sign in / Sign up"]);
     await selectEditor(host, "Preview page", "website/products");
     assert.ok(host.querySelector(".ptl-preview-frame .pws-catalog-toolbar"));
     await selectEditor(host, "Preview page", "website/chat");

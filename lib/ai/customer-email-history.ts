@@ -13,6 +13,8 @@ export type CustomerEmailHistoryContext = {
   accessViewer?: string;
   companyEmails?: Map<string, Promise<EmailInboxBackendData>>;
   companyEmailBodies?: Map<string, Promise<InboxEmailItem>>;
+  searchSignal?: AbortSignal;
+  searchBodies?: Map<string, Promise<(InboxEmailItem & { companyId: string })[]>>;
 };
 
 /** Request-local only. Both AI tools use the same source as the company Email tab. */
@@ -22,6 +24,7 @@ export async function loadCustomerEmailHistories(viewer: WorkspaceViewer, compan
   if (context.accessViewer !== accessViewer) {
     context.companyEmails = undefined;
     context.companyEmailBodies = undefined;
+    context.searchBodies = undefined;
     context.accessViewer = accessViewer;
   }
   const db = viewer.role === "admin" ? null : (await import("../supabase/admin.ts")).createSupabaseAdmin();

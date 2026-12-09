@@ -10,6 +10,8 @@ import { portalWebsiteDesign } from "../lib/portal-website-design.ts";
 import { createWebsiteBlock, websiteSectionBlocks } from "../lib/portal-website-blocks.ts";
 import { websiteFaviconImageIdSuffix, websiteImagePath } from "../lib/website-image.ts";
 import * as sharedContent from "../lib/website-shared-content.ts";
+import * as pageTemplates from "../lib/website-page-templates.ts";
+import * as productTemplates from "../lib/website-product-templates.ts";
 
 test("every library template is valid and older saved portals retain their draft and live theme", () => {
   assert.equal(themeTools.portalTemplates.length, 6);
@@ -178,13 +180,72 @@ function dataModule(requireProductionWebsiteSupport: (design: designTools.Portal
   const deps: Record<string, unknown> = { "server-only": {}, "../supabase/admin": { createSupabaseAdmin: () => db },
     "../supabase/control": { createSupabaseControl: () => { throw new Error("Unexpected external redirect lookup"); } },
     "../portal-domains": {}, "../portal-design": designTools, "../portal-themes": themeTools, "../website-publication": { requireProductionWebsiteSupport },
-    "../portal-website-design": { portalWebsiteDesign }, "../website-shared-content": sharedContent };
+    "../portal-website-design": { portalWebsiteDesign }, "../website-shared-content": sharedContent, "../website-page-templates": pageTemplates,
+    "../website-product-templates": productTemplates };
   const require = createRequire(import.meta.url);
   const exports = {} as typeof import("../lib/data/portal-design.ts");
   const code = ts.transpileModule(readFileSync("lib/data/portal-design.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(code, { exports, crypto, console, require: (name: string) => deps[name] ?? require(name) });
   return { api: exports, row: () => row };
 }
+
+test("product layout assignments are independent of theme drafts and stored across theme changes", async () => {
+  const { api } = dataModule();
+  const view = await api.getPortalDesign("Test website");
+  const website = portalWebsiteDesign(view.draft);
+  const template = { id: "product-template-detail", name: "Technical product", sections: [] };
+  const segment = "~UExB";
+  website.productTemplates = [template];
+  const draft = await api.savePortalDesign({ ...view.draft, website }, view.revision, false, "admin");
+  const assignment = await api.saveWorkspaceWebsiteProductTemplate(segment, template.id, draft.revision, "admin");
+  assert.equal(assignment.published, null);
+  assert.deepEqual(sharedContent.getWebsiteProductTemplateAssignment(assignment, segment), { templateId: template.id, templates: [{ id: template.id, name: template.name }] });
+  const live = await api.savePortalDesign(draft.draft, assignment.revision, true, "admin");
+  assert.equal(live.published?.website?.productTemplateAssignments?.[segment], template.id);
+  await assert.rejects(api.saveWorkspaceWebsiteProductTemplate(segment, template.id, draft.revision, "admin"), /Reload/);
+
+  const pending = structuredClone(live.draft);
+  pending.website!.productTemplates!.push({ id: "product-template-unpublished", name: "Unpublished layout", sections: [] });
+  pending.website!.productTemplateAssignments = { [segment]: "product-template-unpublished" };
+  const edited = await api.savePortalDesign(pending, live.revision, false, "admin");
+  assert.equal(edited.draft.website?.productTemplateAssignments?.[segment], template.id);
+  await assert.rejects(api.saveWorkspaceWebsiteProductTemplate(segment, "product-template-unpublished", edited.revision, "admin"), /available product template/);
+  const other = await api.addPortalTheme(edited.revision, "admin", { templateId: "studio" });
+  const alternate = other.saved.themes!.find(theme => theme.id === other.themeId)!;
+  assert.equal(alternate.design.website?.productTemplateAssignments?.[segment], template.id);
+  assert.equal(alternate.design.website?.productTemplates, undefined);
+  const cleared = await api.saveWorkspaceWebsiteProductTemplate(segment, null, other.saved.revision, "admin");
+  assert.equal(cleared.published?.website?.productTemplateAssignments, undefined);
+  assert.equal(cleared.themes?.every(theme => !theme.design.website?.productTemplateAssignments), true);
+  assert.equal(cleared.draft.website?.productTemplates?.length, 2);
+});
+
+test("page assignments use saved theme templates and Pages publication retains the live layout", async () => {
+  const { api, row } = dataModule();
+  const initial = await api.getPortalDesign("Test website");
+  const live = await api.savePortalDesign(initial.draft, initial.revision, true, "admin");
+  const website = portalWebsiteDesign(live.draft);
+  const template = { id: "page-template-guide", name: "Guide", layout: "wide" as const, sections: [] };
+  const editorDraft = await api.savePortalDesign({ ...live.draft, website: { ...website, pageTemplates: [template] } }, live.revision, false, "admin");
+  const selection = { ...portalWebsiteDesign(editorDraft.draft), pages: website.pages.map(page => page.id === "about" ? { ...page, templateId: template.id } : page) };
+  await assert.rejects(api.saveWorkspaceWebsiteContent(selection, editorDraft.revision, true, "admin", "pages"), /Publish the theme/);
+  assert.equal(row()?.revision, editorDraft.revision);
+  const assigned = await api.saveWorkspaceWebsiteContent(selection, editorDraft.revision, false, "admin", "pages");
+  assert.equal(assigned.draft.website?.pages.find(page => page.id === "about")?.templateId, template.id);
+  const templatePublished = await api.savePortalDesign(assigned.draft, assigned.revision, true, "admin");
+  const edited = structuredClone(templatePublished.draft);
+  edited.website!.pageTemplates![0].layout = "default";
+  const newLayoutDraft = await api.savePortalDesign(edited, templatePublished.revision, false, "admin");
+  const content = structuredClone(newLayoutDraft.draft.website!);
+  content.pages.find(page => page.id === "about")!.bodyHtml = "<p>New content</p>";
+  const pagePublished = await api.saveWorkspaceWebsiteContent(content, newLayoutDraft.revision, true, "admin", "pages");
+  assert.equal(pagePublished.published?.website?.pageTemplates?.[0].layout, "wide");
+  assert.equal(pagePublished.published?.website?.pages.find(page => page.id === "about")?.bodyHtml, "<p>New content</p>");
+
+  content.pages.find(page => page.id === "about")!.templateId = "page-template-unknown";
+  await assert.rejects(api.saveWorkspaceWebsiteContent(content, pagePublished.revision, false, "admin", "pages"), /from the active theme/);
+  assert.equal(row()?.revision, pagePublished.revision);
+});
 
 test("website content saves across themes without publishing layout or other content drafts", async () => {
   const { api } = dataModule();

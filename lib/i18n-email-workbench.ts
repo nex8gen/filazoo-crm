@@ -125,6 +125,8 @@ export const zhCNEmailWorkbench: Record<string, string> = {
   "Stops automatically when the customer replies. A newer message from your team also stops this follow-up.": "客户回复后自动停止。团队发送新邮件后也会停止本次跟进。",
   "Your saved email footer will be added when this message sends.": "发送时将自动添加你保存的邮件签名。",
   "AI generated · Choose a follow-up action below": "AI 生成 · 在下方选择跟进方式",
+  "Email analysis progress": "邮件分析进度",
+  "Email summary": "邮件摘要",
   "Key buying signals, company research and products to offer.": "关键采购信号、公司调研与推荐产品。",
   "Researching company and checking product fit…": "正在调研公司并核对产品匹配度…",
   "Refresh unavailable": "暂时无法刷新", "Mailbox sign-in required": "邮箱需要登录", "Sync delayed": "同步延迟",

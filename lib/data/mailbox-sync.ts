@@ -203,5 +203,6 @@ export async function loadMailboxWorkspace(mailbox: WorkspaceMailboxRecord, opti
     }
   }
   const inbox = cached?.find((row) => row.mailbox_key === mailboxSyncKey(mailbox));
-  return { messages: [...messages.values()], folders, error: inbox?.last_error || null, syncedAt: inbox?.synced_at || null, partial: false };
+  const partial = Boolean(options.history && (!inbox?.synced_at || snapshots.some(snapshot => snapshot.error)));
+  return { messages: [...messages.values()], folders, error: inbox?.last_error || null, syncedAt: inbox?.synced_at || null, partial };
 }

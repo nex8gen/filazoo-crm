@@ -1,4 +1,4 @@
-import type { PortalWebsite, PortalWebsiteBlock, WebsiteMenuItem } from "./portal-design.ts";
+import type { PortalWebsite, PortalWebsiteBlock, PortalWebsiteSection, WebsiteMenuItem } from "./portal-design.ts";
 import { websiteMenuRoute } from "./website-menu-links.ts";
 
 export const websiteContentSections = [
@@ -32,6 +32,15 @@ export function updateWebsitePageDestination(website: PortalWebsite, previousId:
   return updateWebsitePageDestinations(website, new Map([[previousId, nextId]]));
 }
 
+function updateWebsiteSections(website: PortalWebsite, update: (section: PortalWebsiteSection) => PortalWebsiteSection): PortalWebsite {
+  return {
+    ...website,
+    pages: website.pages.map(page => ({ ...page, sections: page.sections.map(update) })),
+    ...(website.pageTemplates && { pageTemplates: website.pageTemplates.map(template => ({ ...template, sections: template.sections.map(update) })) }),
+    ...(website.productTemplates && { productTemplates: website.productTemplates.map(template => ({ ...template, sections: template.sections.map(update) })) }),
+  };
+}
+
 export function updateWebsitePageDestinations(website: PortalWebsite, ids: ReadonlyMap<string, string | undefined>): PortalWebsite {
   if (!ids.size) return website;
   const destinations = new Map([...ids].map(([previous, next]) => [`pages/${previous}`, next ? `pages/${next}` : undefined]));
@@ -49,22 +58,21 @@ export function updateWebsitePageDestinations(website: PortalWebsite, ids: Reado
     return next ? `${link.startsWith("/") ? "/" : ""}${next}${link.match(/[?#].*$/u)?.[0] ?? ""}` : undefined;
   };
   const updated = updateWebsiteMenuDestinations(website, destinations);
-  return {
+  return updateWebsiteSections({
     ...updated,
     ...(updated.header && { header: {
       ...updated.header,
       helpLink: updateHeaderDestination(updated.header.helpLink),
       registrationLink: updateHeaderDestination(updated.header.registrationLink),
     } }),
-    pages: updated.pages.map(page => ({ ...page, sections: page.sections.map(section => {
-      const next = destinations.get(section.buttonPage);
-      return {
-        ...section,
-        ...(destinations.has(section.buttonPage) && (next ? { buttonPage: next } : { buttonPage: "home", buttonLabel: "" })),
-        ...(section.blocks && { blocks: updateBlocks(section.blocks) }),
-      };
-    }) })),
-  };
+  }, section => {
+    const next = destinations.get(section.buttonPage);
+    return {
+      ...section,
+      ...(destinations.has(section.buttonPage) && (next ? { buttonPage: next } : { buttonPage: "home", buttonLabel: "" })),
+      ...(section.blocks && { blocks: updateBlocks(section.blocks) }),
+    };
+  });
 }
 
 export function updateWebsitePostDestinations(website: PortalWebsite, original: PortalWebsite): PortalWebsite {
@@ -80,14 +88,11 @@ export function updateWebsitePostDestinations(website: PortalWebsite, original: 
     link: destinations.get(block.link) ?? block.link,
     ...(block.children && { children: updateBlocks(block.children) }),
   }));
-  return {
-    ...updateWebsiteMenuDestinations(website, destinations),
-    pages: website.pages.map(page => ({ ...page, sections: page.sections.map(section => ({
-      ...section,
-      buttonPage: destinations.get(section.buttonPage) ?? section.buttonPage,
-      ...(section.blocks && { blocks: updateBlocks(section.blocks) }),
-    })) })),
-  };
+  return updateWebsiteSections(updateWebsiteMenuDestinations(website, destinations), section => ({
+    ...section,
+    buttonPage: destinations.get(section.buttonPage) ?? section.buttonPage,
+    ...(section.blocks && { blocks: updateBlocks(section.blocks) }),
+  }));
 }
 
 function updateWebsiteMenuDestinations(website: PortalWebsite, destinations: ReadonlyMap<string, string | undefined>): PortalWebsite {

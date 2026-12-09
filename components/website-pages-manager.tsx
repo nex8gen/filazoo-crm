@@ -9,7 +9,7 @@ import { WebsitePageEditor } from "@/components/website-page-editor";
 import { WebsitePagesList } from "@/components/website-pages-list";
 import { updateWebsiteContent } from "@/app/customer-portal/actions";
 import { portalWebsiteSchema, portalWebsiteRegularPageLimit, portalWebsiteTemplates, websiteContentPageTemplates, type PortalDesignView, type PortalWebsite, type PortalWebsitePage } from "@/lib/portal-design";
-import { portalWebsiteDesign, visibleWebsiteRoute } from "@/lib/portal-website-design";
+import { portalWebsiteDesign, publicWebsiteHeaderBranding, visibleWebsiteRoute } from "@/lib/portal-website-design";
 import { newWebsitePageId } from "@/lib/website-content";
 import { isSharedWebsitePage, websiteContentChanged, workspaceWebsiteTheme } from "@/lib/website-shared-content";
 import { websiteBlogSlugPattern } from "@/lib/portal-website-routes";
@@ -41,12 +41,23 @@ export function WebsitePagesManager({ initial, canWrite, publicWebsitePath, webs
   const website = portalWebsiteDesign(theme.design);
   const pages = website.pages.filter(isSharedWebsitePage);
   const publishedWebsite = view.published ? portalWebsiteDesign(view.published) : null;
+  const listingDesign = view.published ?? theme.design;
   const unpublished = websiteContentChanged(website, publishedWebsite, "pages");
   const canAdd = pages.length < portalWebsiteRegularPageLimit;
   const priorPage = pages.find(page => page.id === pageId);
   const original = create ? emptyPage : priorPage;
   const definitions = website.pageMetafieldDefinitions ?? noDefinitions;
   const editor = draft ?? (original && { page: original, handle: original.id, definitions, base: view });
+  const liveTemplateIds = new Set(publishedWebsite?.pageTemplates?.map(template => template.id));
+  const customTemplates = editor && editor.page.id !== "home" ? (website.pageTemplates ?? []).map(template => ({
+    id: template.id,
+    title: template.name,
+    published: liveTemplateIds.has(template.id),
+  })) : [];
+  const selectedTemplateIsDraft = Boolean(publishedWebsite && customTemplates.some(template => template.id === editor?.page.templateId && !template.published));
+  const title = editor?.page.title.trim() ?? "";
+  const suggestedHandle = create && title && !editor?.handle.trim() ? newWebsitePageId(website.pages, title) : "";
+  const pageHandle = editor?.handle.trim() || suggestedHandle;
   const dirty = Boolean(draft && (draft.handle !== original?.id || JSON.stringify(draft.page) !== JSON.stringify(original)
     || JSON.stringify(draft.definitions) !== JSON.stringify(definitions)));
 
@@ -98,11 +109,9 @@ export function WebsitePagesManager({ initial, canWrite, publicWebsitePath, webs
 
   function save(publish: boolean) {
     if (!editor || (!dirty && !create)) { persist(website, publish); return; }
-    const title = editor.page.title.trim();
     if (!title) { setFeedback({ text: "Enter a page title.", error: true }); return; }
     if (create && !canAdd) return;
-    const handle = editor.handle.trim();
-    const id = !handle && create ? newWebsitePageId(website.pages, title) : handle;
+    const id = pageHandle;
     if (id !== priorPage?.id && (!websiteBlogSlugPattern.test(id) || lockedHandles.has(id) || website.pages.some(page => page.id.toLowerCase() === id))) {
       setFeedback({ text: "Choose an unused URL handle with lowercase letters, numbers, and hyphens.", error: true });
       return;
@@ -150,6 +159,8 @@ export function WebsitePagesManager({ initial, canWrite, publicWebsitePath, webs
   const previous = position > 0 ? neighboringPages[position - 1] : undefined;
   const next = position >= 0 ? neighboringPages[position + 1] : undefined;
   const layoutHref = priorPage ? `/customer-portal/themes/${encodeURIComponent(theme.id)}?page=${encodeURIComponent(priorPage.id)}` : undefined;
+  const previewHref = priorPage ? `${pageHref(priorPage.id)}&mode=preview` : undefined;
+  const savedTemplateIsSelected = (priorPage?.templateId ?? "default") === (editor?.page.templateId ?? "default");
 
   return <div className="mx-auto grid w-full max-w-[100rem] gap-4" aria-busy={busy || undefined}>
     {canWrite && <PageActions>
@@ -158,14 +169,17 @@ export function WebsitePagesManager({ initial, canWrite, publicWebsitePath, webs
     </PageActions>}
     {feedback && <p className={feedback.error ? "text-sm text-destructive" : "text-sm text-muted-foreground"} role={feedback.error ? "alert" : "status"}>{t(feedback.text)}</p>}
     {editor ? <WebsitePageEditor
-      page={editor.page} handle={editor.handle || (create && editor.page.title.trim() ? newWebsitePageId(website.pages, editor.page.title) : "")}
+      page={editor.page} handle={editor.handle || suggestedHandle} previewHandle={pageHandle}
       onHandleChange={handle => { if (!priorPage || !lockedHandles.has(priorPage.id)) change({ handle }); }}
       onChange={page => change({ page })} definitions={editor.definitions} onDefinitionsChange={definitions => change({ definitions })}
       canWrite={canWrite} busy={busy} isNew={Boolean(create)} listHref={listHref}
       previousHref={previous ? pageHref(previous.id) : undefined} nextHref={next ? pageHref(next.id) : undefined}
       liveHref={priorPage ? publicHref(priorPage.id) : undefined} layoutHref={layoutHref}
-      previewHref={priorPage ? `${pageHref(priorPage.id)}&mode=preview` : undefined}
-      siteName={website.header?.brandName || theme.design.brandName} urlPrefix={websiteUrl ?? ""} onNavigate={navigate} templates={websiteContentPageTemplates}
+      previewHref={previewHref} templatePreviewHref={savedTemplateIsSelected ? previewHref : undefined}
+      siteName={publicWebsiteHeaderBranding(listingDesign).brandName || listingDesign.brandName}
+      fallbackDescription={(listingDesign.website?.announcement ?? listingDesign.announcement).trim()}
+      urlPrefix={websiteUrl ?? ""} onNavigate={navigate} templates={websiteContentPageTemplates}
+      customTemplates={customTemplates} selectedTemplateIsDraft={selectedTemplateIsDraft}
       onDuplicate={priorPage && canAdd && canWrite ? duplicate : undefined}
       onDelete={priorPage && !lockedHandles.has(priorPage.id) && canWrite ? () => bulkChange([priorPage.id], "delete") : undefined}
     /> : <WebsitePagesList pages={pages} canWrite={canWrite} canAdd={canAdd} addHref={`${listHref}?mode=create`}

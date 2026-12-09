@@ -35,23 +35,41 @@ export function SourceCitedText({ text, sources }: { text: string; sources: Cita
   })}</>;
 }
 
-export function SourceList({ sources, live = false }: { sources: CitationSource[]; live?: boolean }) {
+export function SourceList({ sources, live = false, compact = false }: { sources: CitationSource[]; live?: boolean; compact?: boolean }) {
   const { t } = useLanguage();
   const safeSources = sources.filter(source => !source.url || citationUrl(source.url));
   if (!safeSources.length) return null;
   const icons = [...new Map(safeSources.map(source => [sourceDomain(source) || source.id, source])).values()].slice(0, 3);
+  const triggerLayout = compact
+    ? "min-h-7 gap-1.5 rounded-full border border-border/70 bg-muted/30 px-2 hover:bg-muted/60"
+    : "min-h-8 gap-2 rounded-md";
+  const rowLayout = compact ? "min-h-7 gap-1.5 px-1.5" : "min-h-9 gap-2 px-2 py-1";
   return <details className="group/source-list min-w-0 text-xs" data-research-sources>
-    <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-2 rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-      <BookOpen aria-hidden="true" className="size-3.5" />
-      <span className="flex -space-x-1">{icons.map(source => <span key={source.id} className="rounded-full ring-2 ring-background"><SourceIcon source={source} /></span>)}</span>
-      <span>{t("Sources")}</span><span className="rounded-full bg-muted px-1.5 py-0.5 text-xs tabular-nums">{safeSources.length}</span>
+    <summary className={`flex w-fit cursor-pointer list-none items-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden ${triggerLayout}`}>
+      {compact ? null : <BookOpen aria-hidden="true" className="size-3.5" />}
+      <span className={compact ? "flex items-center gap-1" : "flex -space-x-1"}>
+        {icons.map(source => <span key={source.id} className={compact ? undefined : "rounded-full ring-2 ring-background"}><SourceIcon source={source} /></span>)}
+      </span>
+      <span>{t("Sources")}</span>
+      {compact ? null : <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs tabular-nums">{safeSources.length}</span>}
       <ChevronDown aria-hidden="true" className="size-3 transition-transform motion-reduce:transition-none group-open/source-list:rotate-180" />
     </summary>
-    <ul aria-label={t(live ? "Sources found so far" : "Sources")} className="mt-1 space-y-1">
+    <ul aria-label={t(live ? "Sources found so far" : "Sources")} className={compact ? "mt-1 max-h-52 overflow-y-auto overscroll-contain rounded-md border border-border/70 p-0.5" : "mt-1 space-y-1"}>
       {safeSources.map(source => {
         const domain = sourceDomain(source), url = citationUrl(source.url);
-        const content = <><SourceIcon source={source} /><span className="min-w-0 flex-1"><span className="break-words font-medium text-foreground" data-no-translate>{source.label}</span>{domain ? <span className="ml-2 inline-block text-xs text-muted-foreground" data-no-translate>{domain}</span> : null}</span><span className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{source.id.replace(/^W/, "")}</span>{url ? <ExternalLink aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/60" /> : null}</>;
-        return <li key={source.id} className="min-w-0">{url ? <a href={url} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">{content}</a> : <div className="flex min-h-9 items-center gap-2 px-2 py-1">{content}</div>}</li>;
+        const content = <>
+          <SourceIcon source={source} />
+          <span className="min-w-0 flex-1">
+            <span className={compact ? "block truncate text-foreground" : "break-words font-medium text-foreground"} data-no-translate>{source.label}</span>
+            {!compact && domain ? <span className="ml-2 inline-block text-xs text-muted-foreground" data-no-translate>{domain}</span> : null}
+          </span>
+          {compact ? null : <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{source.id.replace(/^W/, "")}</span>}
+          {url ? <ExternalLink aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/60" /> : null}
+        </>;
+        return <li key={source.id} className="min-w-0">{url
+          ? <a href={url} target="_blank" rel="noopener noreferrer" title={compact ? source.label : undefined} className={`flex items-center rounded-md transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring ${rowLayout}`}>{content}</a>
+          : <div className={`flex items-center ${rowLayout}`}>{content}</div>}
+        </li>;
       })}
     </ul>
   </details>;

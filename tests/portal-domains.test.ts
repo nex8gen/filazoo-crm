@@ -8,9 +8,12 @@ import * as marketing from "../lib/marketing.ts";
 import ts from "typescript";
 import { NextRequest } from "next/server.js";
 import * as domains from "../lib/portal-domains.ts";
+import { defaultPortalDesign } from "../lib/portal-design.ts";
+import { portalWebsiteDesign, publicWebsiteDesign } from "../lib/portal-website-design.ts";
 import { isWebsiteAccountRoute, isWebsiteRoute, websiteAccountPageId, websiteRouteFromSegments } from "../lib/portal-website-routes.ts";
 import { isAiPartnerVideoPath } from "../lib/ai/chat-partner-media.ts";
 import { websiteRedirectSource } from "../lib/website-redirects.ts";
+import { websiteSitemapXml } from "../lib/website-sitemap.ts";
 
 const require = createRequire(import.meta.url);
 function load<T>(file: string, deps: Record<string, unknown>, env: Record<string, string> = {}, globals: Record<string, unknown> = {}): T {
@@ -163,18 +166,21 @@ test("website account routes resolve the same pages on hosted websites and custo
 test("custom hosts serve customer routes and the welcome page, while staff, legacy and unknown hosts are blocked", async () => {
   let status = "connected";
   const api = load<typeof import("../proxy.ts")>("proxy.ts", {
-    "@/lib/marketing": marketing, "@/lib/portal-domains": domains, "@/lib/portal-website-routes": { isWebsiteRoute },
+    "@/lib/marketing": marketing, "@/lib/portal-domains": domains, "@/lib/portal-website-routes": { isWebsiteAccountRoute, isWebsiteRoute },
     "@/lib/ai/chat-partner-media": { isAiPartnerVideoPath }, "@/lib/website-redirects": { websiteRedirectSource },
     "@/lib/data/public-website": { readPublishedWebsiteRedirect: async (workspace: string, path: string) =>
       workspace === "tenant-a" && path === "/old-about" ? "/pages/about?via=old#details" : undefined },
     "@/lib/data/portal-domain-routing": { findPortalDomain: async (hostname: string) => hostname === "portal.example.com" ? { workspace_id: "tenant-a", status } : null },
     "@/lib/supabase/proxy": { updateSession: async () => new Response("customer") },
   });
-  assert.equal((await api.proxy(new NextRequest("https://portal.example.com/"))).headers.get("x-middleware-rewrite"), "https://portal.example.com/customer/domain");
+  const home = await api.proxy(new NextRequest("https://portal.example.com/"));
+  assert.equal(home.headers.get("x-middleware-rewrite"), "https://portal.example.com/customer/domain");
+  assert.equal(home.headers.get("x-robots-tag"), null);
   for (const origin of ["https://portal.example.com", "https://crm.filazoosupply.com/website/tenant-a"]) {
     const response = await api.proxy(new NextRequest(`${origin}/old-about`));
     assert.equal(response.status, 308);
     assert.equal(response.headers.get("location"), `${origin}/pages/about?via=old#details`);
+    assert.equal(response.headers.get("x-robots-tag"), origin.includes("/website/") ? "noindex, nofollow" : null);
   }
   for (const path of ["/account", "/account/sign-in", "/account/sign-up", "/account/orders", "/account/billing", "/account/messages",
     "/account/pages/return_policy-A", "/chat", "/pages/about", "/pages/contact?quote=~UExBLTE", "/blog", "/blog/company-news",
@@ -182,11 +188,56 @@ test("custom hosts serve customer routes and the welcome page, while staff, lega
     const response = await api.proxy(new NextRequest(`https://portal.example.com${path}`));
     assert.equal(response.headers.get("x-middleware-rewrite"), `https://portal.example.com/customer/domain${path}`);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(response.headers.get("x-robots-tag"), path.startsWith("/account") || path === "/chat" ? "noindex, nofollow" : null);
   }
   assert.equal((await api.proxy(new NextRequest("https://portal.example.com/customer/invoices/id"))).status, 200);
   for (const path of ["/login", "/companies", "/api/invoices", "/customer/legacy/id", "/blog/Company-news", "/blog/company/news", "/products/PLA-1", "/products/~UExBLTE/other"]) assert.equal((await api.proxy(new NextRequest(`https://portal.example.com${path}`))).status, 404);
   status = "pending_ssl"; assert.equal((await api.proxy(new NextRequest("https://portal.example.com/"))).status, 404);
   assert.equal((await api.proxy(new NextRequest("https://unrelated.example.com/"))).status, 404);
+});
+
+test("custom domain crawler files use only the connected workspace's published site", async () => {
+  const design = defaultPortalDesign();
+  design.website = portalWebsiteDesign(design);
+  design.website.pages.find(page => page.id === "contact")!.enabled = false;
+  let publication: ReturnType<typeof publicWebsiteDesign> | null = publicWebsiteDesign(design);
+  let unavailable = false;
+  const reads: string[] = [];
+  const { proxy } = load<typeof import("../proxy.ts")>("proxy.ts", {
+    "@/lib/marketing": marketing, "@/lib/portal-domains": domains, "@/lib/portal-website-routes": { isWebsiteAccountRoute, isWebsiteRoute },
+    "@/lib/ai/chat-partner-media": { isAiPartnerVideoPath }, "@/lib/website-redirects": { websiteRedirectSource },
+    "@/lib/website-sitemap": { websiteSitemapXml },
+    "@/lib/data/public-website": { getPublicWebsite: async (workspaceId: string) => {
+      reads.push(workspaceId);
+      if (unavailable) throw new Error("Unavailable");
+      return publication;
+    } },
+    "@/lib/data/portal-domain-routing": { findPortalDomain: async (hostname: string) => hostname === "portal.example.com" ? { workspace_id: "tenant-a", status: "connected" } : null },
+    "@/lib/supabase/proxy": { updateSession: () => { throw new Error("Unexpected session read"); } },
+  });
+
+  const origin = "https://portal.example.com";
+  const robots = await proxy(new NextRequest(`${origin}/robots.txt`));
+  assert.equal(robots.status, 200);
+  assert.match(await robots.text(), /Allow: \/\nSitemap: https:\/\/portal\.example\.com\/sitemap\.xml/);
+  const sitemap = await proxy(new NextRequest(`${origin}/sitemap.xml?workspaceId=tenant-b`));
+  assert.equal(sitemap.status, 200);
+  assert.equal(sitemap.headers.get("content-type"), "application/xml; charset=utf-8");
+  const xml = await sitemap.text();
+  assert.ok(xml.includes(`<loc>${origin}/pages/about</loc>`));
+  assert.ok(!xml.includes("/pages/contact"));
+  assert.equal((await proxy(new NextRequest("https://other.example.com/sitemap.xml"))).status, 404);
+  const head = await proxy(new NextRequest(`${origin}/sitemap.xml`, { method: "HEAD" }));
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  assert.equal((await proxy(new NextRequest(`${origin}/robots.txt`, { method: "POST" }))).status, 405);
+  assert.deepEqual(reads, ["tenant-a", "tenant-a"]);
+
+  publication = null;
+  assert.equal((await proxy(new NextRequest(`${origin}/sitemap.xml`))).status, 404);
+  unavailable = true;
+  assert.equal((await proxy(new NextRequest(`${origin}/sitemap.xml`))).status, 503);
 });
 
 test("domain mutations require an admin on a plan with Website access before touching domain settings", async () => {

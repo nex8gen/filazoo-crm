@@ -11,6 +11,8 @@ import { portalWebsitePresentation, portalWebsiteText } from "@/lib/portal-websi
 import { variantSwatch } from "@/lib/product-variants";
 import { websiteCatalogSearch, websiteCatalogSearchLimit, websiteSectionUsesCatalog, type WebsiteCatalogPage, type WebsiteCatalogProduct } from "@/lib/website-catalog";
 import { websiteProductRouteSegment, websiteRoutePattern } from "@/lib/portal-website-routes";
+import { resolveWebsitePageLayout, websitePageArticleLayout } from "@/lib/website-page-templates";
+import { websiteProductTemplateAssignment } from "@/lib/website-product-templates";
 import { PortalWebsiteElements, PortalWebsiteSlideshow } from "@/components/portal-website-elements";
 import { WebsiteChat } from "@/components/website-chat";
 import { WebsiteQuoteCart, useWebsiteQuoteCart } from "@/components/portal-website-quote-cart";
@@ -192,12 +194,13 @@ function CatalogSearch({ action, query, skuOnly, header = false, disabled, loadi
   </form>;
 }
 
-export function PortalWebsite({ design, page = "home", preview = false, previewDevice, thumbnail = false, basePath = "", workspaceKey = basePath, accountSignedIn = false, starterPage, catalog, catalogSearch, catalogSkuOnly, catalogUnavailable, catalogLoading, onCatalogPageChange, onCatalogSearch, catalogReturn, product, quoteProduct, onPageChange, selectedSection, selectedSectionArea, onSectionSelect, selectedElement, onElementSelect }: {
+export function PortalWebsite({ design, page = "home", preview = false, previewDevice, thumbnail = false, basePath = "", workspaceKey = basePath, accountSignedIn = false, starterPage, catalog, catalogSearch, catalogSkuOnly, catalogUnavailable, catalogLoading, onCatalogPageChange, onCatalogSearch, catalogReturn, product, productTemplateId, quoteProduct, onPageChange, selectedSection, selectedSectionArea, onSectionSelect, selectedElement, onElementSelect }: {
   design: PublicWebsiteDesign; page?: string; preview?: boolean; thumbnail?: boolean; basePath?: string; starterPage?: PortalWebsitePage; catalog?: WebsiteCatalogPage; product?: WebsiteCatalogProduct; onPageChange?: (page: string) => void;
   previewDevice?: "desktop" | "mobile";
   workspaceKey?: string; accountSignedIn?: boolean; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogLoading?: boolean;
   onCatalogPageChange?: (page: number) => void; onCatalogSearch?: (query: string, skuOnly?: boolean) => void;
   catalogReturn?: string; quoteProduct?: WebsiteCatalogProduct;
+  productTemplateId?: string;
   selectedSection?: string; selectedSectionArea?: PortalWebsiteSectionArea; onSectionSelect?: (id: string, area: PortalWebsiteSectionArea) => void;
   selectedElement?: { sectionId: string; path: number[] }; onElementSelect?: (sectionId: string, path: number[]) => void;
 }) {
@@ -224,9 +227,10 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
   const catalogPage = catalogLanding && (["category", "products"].includes(catalogLanding.id) ? catalogLanding : {
     ...catalogLanding, title: t("Products"), sections: catalogLanding.sections.filter(websiteSectionUsesCatalog),
   });
-  const current = detailProduct ? websiteProductTemplate(website, preview)
+  const selectedPage = detailProduct ? websiteProductTemplate(website, preview, productTemplateId ?? websiteProductTemplateAssignment(website, detailProduct.segment))
     : catalogIndex ? catalogPage
       : (preview && starterPage?.id === pageId ? starterPage : website.pages.find(item => item.id === pageId && (preview || websitePageIsVisible(item))));
+  const current = selectedPage && (!detailProduct && !catalogIndex ? resolveWebsitePageLayout(website, selectedPage) : selectedPage);
   const pageBody = current?.bodyHtml && !detailProduct && !catalogIndex ? sanitizeWebsitePageContent(current.bodyHtml) : "";
   const hasPageSections = current?.sections.some(section => section.enabled);
   const showPageContent = current && !detailProduct && !catalogIndex && (pageBody || (!preview && !hasPageSections));
@@ -531,7 +535,7 @@ export function PortalWebsite({ design, page = "home", preview = false, previewD
           <p className="pws-body pws-blog-body">{blogPost.body}</p>
         </div>
       </article>}
-      {showPageContent && <article className="pws-section pws-page-article" data-layout={current.templateId ?? "default"}>
+      {showPageContent && <article className="pws-section pws-page-article" data-layout={websitePageArticleLayout(website, current.templateId) ?? "default"}>
         <div className="pws-section-copy pws-page-copy">
           <h1 className="pws-page-title">{current.title}</h1>
           {pageBody && <div className="pws-page-body" dangerouslySetInnerHTML={{ __html: pageBody }} />}

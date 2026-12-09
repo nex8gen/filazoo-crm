@@ -13,13 +13,16 @@ import * as sessionRecovery from "../lib/ai/session-recovery-fetch.ts";
 import * as sessionResponse from "../lib/workspace-session-response.ts";
 import * as failures from "../lib/ai/failure.ts";
 import type { AgentProposal } from "../lib/ai/agent-actions.ts";
+import type { AiProject } from "../lib/ai/projects.ts";
 import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
+import * as partnerNames from "../lib/ai/partner-names.ts";
 import { MAX_CHAT_ATTACHMENTS, type ChatFile } from "../lib/ai/image-input.ts";
 import { MAX_IMAGE_PROMPT_LENGTH } from "../lib/ai/image-generation.ts";
+import { translateUiText, type AppLanguage } from "../lib/i18n.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
 
 const require = createRequire(import.meta.url);
-type Element = { type?: unknown; props?: Record<string, unknown> & { children?: unknown } };
+type Element = { type?: unknown; key?: string | null; props?: Record<string, unknown> & { children?: unknown } };
 function findMatching(value: unknown, match: (element: Element) => boolean): Element | undefined {
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) return value.map(child => findMatching(child, match)).find(Boolean);
@@ -29,6 +32,14 @@ function findMatching(value: unknown, match: (element: Element) => boolean): Ele
 const find = (value: unknown, type: unknown) => findMatching(value, element => element.type === type);
 const partnerDock = (tree: Element) => findMatching(tree, element => element.props?.className === "workspace-ai-partner-dock");
 const activityDock = (tree: Element) => findMatching(partnerDock(tree), element => element.props?.["data-partner-activity"] === true);
+function modeButton(tree: unknown, name: string) {
+  const controls = findMatching(tree, element => element.props?.["aria-label"] === "AI assistant mode" || element.props?.["aria-label"] === "AI mode");
+  return findMatching(controls, element => element.type === "button" &&
+    Boolean(findMatching(element, child => child.type === "span" && child.props?.children === name)));
+}
+function modeAction(button: Element | undefined) {
+  return findMatching(button, element => element.props?.className === "workspace-ai-mode-action")?.props?.children;
+}
 
 for (const surface of ["home", "analytics"] as const) for (const mode of ["chat", "agent"] as const) for (const outcome of ["success", "failure", "reconnect", "parallel", "clarification", "agent-action", "image", "dashboard-expand", "dashboard-send", "dashboard-image"] as const) {
   const parallel = outcome === "parallel";
@@ -44,7 +55,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     parallel: "two saved chats finish independently across history switches and a closed NewAI view",
     clarification: `${mode === "chat" ? "Chat" : "Agent"} shows clarification choices above the composer and completes a new reply after a choice`,
     "agent-action": "the full-page Agent dock moves from review to execution to confirmed completion",
-    image: "Home keeps shortcuts in Agent and sends image descriptions from Chat",
+    image: "Home manages Projects from the rail and composer, and sends image descriptions from Chat",
     "dashboard-expand": "Home and full-page composers share Chat and Agent controls and keep the Agent draft when expanding",
     "dashboard-send": "Home sends an attachment-only draft once through the full-page Chat composer",
     "dashboard-image": "Home opens the full page and sends an image description through image generation",
@@ -53,6 +64,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
   test(title, async () => {
     const originalPathname = surface === "home" ? "/" : "/workflow/analytics";
     let pathname = originalPathname;
+    let language: AppLanguage = "en";
     const slots: unknown[] = [];
     let cursor = 0, ready = false;
     let effects: (() => unknown)[] = [];
@@ -78,6 +90,8 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     function ImagePreviews() {}
     function AttachmentPanel() {}
     function ProjectPicker() {}
+    function ProjectRail() {}
+    function ProjectSettings() {}
     function ApprovalMenu() {}
     function ActionCard() {}
     function SearchOption() {}
@@ -107,6 +121,12 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
     let sessionInterruptions = 0;
     let selected: history.Conversation | null = null;
     const saved = new Map<string, history.HistoryDetail>();
+    const historyProjectIds = new Map<history.ConversationInput["mode"], string | undefined>();
+    const projectList = {
+      projects: [] as AiProject[],
+      remember(project: AiProject) { this.projects = [...this.projects.filter(item => item.id !== project.id), project]; },
+      refresh() {},
+    };
     let restore: (detail: history.HistoryDetail) => void = () => {};
     const controller = {
       scope: history.conversationScope({ pathname: originalPathname, mode }),
@@ -132,11 +152,12 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       "@/lib/home-prompts": { homePrompts },
       react, "next/navigation": { usePathname: () => pathname, useRouter: () => ({ refresh() {} }) }, "motion/react": { motion: ui },
       "react-dom": { createPortal: (children: unknown, target: unknown) => { portalTarget = target; return children; } },
-      "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
+      "@/components/language-provider": { useLanguage: () => ({ language, t: (value: string) => translateUiText(value, language) }) },
       "@/components/use-ai-conversation": { useAiConversation: (input: history.ConversationInput, onRestore: typeof restore, _enabled: boolean, all: boolean, resume: boolean, page: boolean) => {
         assert.equal(all, pathname === "/" && currentPresentation === "page", "only Home's full-page AI combines all history");
         assert.equal(page, true);
         assert.equal(resume, false);
+        historyProjectIds.set(input.mode, input.projectId);
         if (input.mode === "chat") restore = onRestore;
         return controller;
       } },
@@ -155,6 +176,9 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
           clear() { attachedFiles = []; }, setImages() {} }),
       },
       "@/components/ui/ai-project-picker": { AiProjectPicker: ProjectPicker },
+      "@/components/ui/ai-project-rail": { AiProjectRail: ProjectRail },
+      "@/components/ui/ai-project-settings": { AiProjectSettings: ProjectSettings },
+      "@/components/use-ai-projects": { useAiProjects: () => projectList },
       "@/components/agent-approval-menu": { AgentApprovalMenu: ApprovalMenu },
       "@/components/agent-action-card": { AgentActionCard: ActionCard },
       "@/components/ai-partner": { AiPartner: Partner },
@@ -163,6 +187,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       "@/lib/ai/response-presentation": responsePresentation,
       "@/lib/ai/failure": failures,
       "@/lib/ai/partner-state": { aiPartnerActivity },
+      "@/lib/ai/partner-names": partnerNames,
       "@/lib/ai/session-recovery-fetch": { ...sessionRecovery, fetchWithSessionRecovery: (url: string, init: RequestInit, options: Parameters<typeof sessionRecovery.fetchWithSessionRecovery>[2]) => sessionRecovery.fetchWithSessionRecovery(url, init, { ...options, wait: async () => {} }) }, "@/lib/workspace-session-response": sessionResponse,
       "@/lib/ai/page-context": { readAssistantPageContext: () => ({}), assistantRecordScope: () => "" },
       "@/lib/ai/image-input": { MAX_CHAT_ATTACHMENTS, chatImageLimitError: () => null },
@@ -249,10 +274,8 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       const form = () => composerExports.HomeAiInput(props());
       const typePrompt = (value: string) => (find(form(), "textarea")!.props?.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
       ready = true;
-      const switchMode = (label: "Agent" | "Chat") => {
-        const group = (element: Element) => element.props?.["aria-label"] === "AI assistant mode";
-        const controls = findMatching(render(), group) ?? findMatching(form(), group);
-        const button = findMatching(controls, element => element.type === "button" && Array.isArray(element.props?.children) && element.props.children.at(-1) === label);
+      const switchMode = (label: "Rob" | "Ein" | "萝卜") => {
+        const button = modeButton(render(), label);
         assert.ok(button);
         (button.props?.onClick as () => void)();
       };
@@ -288,7 +311,14 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
         }
 
         if (outcome === "dashboard-expand") {
-          switchMode("Agent");
+          assert.equal(modeAction(modeButton(render(), "Ein")), "Chat");
+          assert.equal(modeAction(modeButton(render(), "Rob")), "Work");
+          language = "zh-CN";
+          assert.equal(modeAction(modeButton(render(), "爱因")), "对话");
+          assert.equal(modeAction(modeButton(render(), "萝卜")), "工作");
+          switchMode("萝卜");
+          assert.equal(find(form(), "textarea")?.props?.placeholder, "告诉萝卜您希望完成的任务……");
+          language = "en";
           assert.equal(props().mode, "agent");
           assert.equal(homeModes.at(-1), "agent");
           assert.equal(props().welcome, true);
@@ -313,7 +343,13 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
           const expand = findMatching(form(), openConversation) ?? findMatching(render(), openConversation);
           assert.ok(expand);
           (expand.props?.onClick as () => void)();
-          assert.ok(page());
+          language = "zh-CN";
+          const localizedPage = page();
+          assert.ok(localizedPage);
+          assert.equal(find(partnerDock(localizedPage), "h1")?.props?.children, "您想让萝卜处理什么？");
+          assert.equal(modeButton(localizedPage, "萝卜")?.props?.["aria-pressed"], true);
+          assert.equal(modeAction(modeButton(localizedPage, "萝卜")), "工作");
+          language = "en";
           assert.equal(portalTarget, undefined);
           assert.equal(props().mode, "agent");
           assert.equal(find(form(), "textarea")?.props?.value, "Review the attached sample");
@@ -338,8 +374,52 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       const shortcut = (label: string) => findMatching(render(), element => element.type === "button" && Array.isArray(element.props?.children) && element.props.children.includes(label));
       assert.equal(shortcut("Choose project"), undefined);
       assert.equal(props().welcome, false);
-      switchMode("Agent");
+      const project = { id: "a0943685-2b93-4e1d-9544-5c4b91699810", name: "Spring launch" };
+      const railProjects = () => find(find(render(), HistoryMenu)!.props?.railAction, ProjectRail)!.props!;
+      const pagePanel = () => findMatching(render(), element => element.props?.className === "workspace-ai-page-layout")!.props?.["data-ai-page-panel"];
+      const mobileHistory = findMatching(render(), element => element.props?.["aria-label"] === "Conversation history" && typeof element.props.onClick === "function");
+      (mobileHistory!.props!.onClick as () => void)();
+      assert.equal(pagePanel(), "history");
+      assert.equal(railProjects().expanded, true);
+      (railProjects().onToggle as () => void)();
+      assert.equal(railProjects().expanded, false);
+      (railProjects().onAdd as () => void)();
+      assert.equal(pagePanel(), undefined, "the mobile rail closes to reveal the picker");
+      assert.equal(railProjects().expanded, true);
+      assert.equal(railProjects().createOpen, true);
+      assert.equal(railProjects().panelId, "home-conversation-tools");
+      const projectPicker = () => find(render(), ProjectPicker)!.props!;
+      assert.equal(projectPicker().createOnly, true);
+      assert.equal(projectPicker().list, railProjects().list);
+      (projectPicker().onCreated as (project: AiProject) => void)(project);
+      assert.equal(railProjects().selected, project);
+      assert.equal(railProjects().createOpen, false);
+      assert.deepEqual(projectList.projects, [project]);
+      assert.equal(historyProjectIds.get("chat"), project.id);
+      assert.equal(historyProjectIds.get("agent"), project.id);
+      const otherProject = { id: "16efbe36-ffb0-4e46-b7c0-9aa12245911b", name: "Other launch" };
+      (mobileHistory!.props!.onClick as () => void)();
+      (railProjects().onSettings as (project: AiProject) => void)(otherProject);
+      assert.equal(pagePanel(), undefined, "settings also closes the mobile rail");
+      const projectSettings = () => find(render(), ProjectSettings)!;
+      assert.equal(projectSettings().key, otherProject.id);
+      assert.equal(projectSettings().props?.project, otherProject);
+      assert.equal(historyProjectIds.get("chat"), project.id, "settings for a different project preserves chat scope");
+      (projectSettings().props?.onClose as () => void)();
+      switchMode("Rob");
       assert.equal(props().welcome, true);
+      const settingsButton = findMatching(render(), element => element.props?.["aria-label"] === "Project settings");
+      (settingsButton!.props!.onClick as () => void)();
+      assert.equal(projectSettings().props?.project, project);
+      const renamed = { ...project, name: "Renamed launch" };
+      (projectSettings().props?.onUpdate as (project: AiProject) => void)(renamed);
+      assert.equal(railProjects().selected, renamed);
+      assert.deepEqual(projectList.projects, [renamed]);
+      assert.ok(findMatching(render(), element => element.props?.["aria-label"] === "Change project (Renamed launch)"));
+      (railProjects().onSelect as (project: AiProject | null) => void)(null);
+      assert.equal(railProjects().selected, null);
+      assert.equal(historyProjectIds.get("chat"), undefined);
+      assert.equal(historyProjectIds.get("agent"), undefined);
       for (const [label, tool] of [["Choose project", "projects"], ["Files", "library"], ["Browser tabs", "browser-tab"]]) {
         const trigger = shortcut(label)!;
         assert.equal(trigger.props?.disabled, false);
@@ -351,7 +431,7 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
         (shortcut(label)?.props?.onClick as () => void)();
         assert.equal(shortcut(label)?.props?.["aria-expanded"], false);
       }
-      switchMode("Chat");
+      switchMode("Ein");
       assert.equal(shortcut("Files"), undefined);
       assert.equal(props().welcome, false);
       const picker = find(props().leadingTools, ImagePicker)!;
@@ -388,13 +468,13 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       const rail = findMatching(page, element => element.type === "aside" && element.props?.["aria-label"] === "Conversation history");
       assert.equal(find(rail, HistoryMenu)?.props?.presentation, "rail");
       const toolbar = findMatching(page, element => element.type === "header" && element.props?.["aria-label"] === "AI conversation controls");
-      const modeGroup = findMatching(toolbar, element => element.props?.["aria-label"] === "AI assistant mode");
-      const activeControl = findMatching(modeGroup, element => element.type === "button" && element.props?.["aria-pressed"] === true);
-      assert.equal((activeControl?.props?.children as unknown[] | undefined)?.at(-1), mode === "chat" ? "Chat" : "Agent");
+      const activeControl = modeButton(toolbar, mode === "chat" ? "Ein" : "Rob");
+      assert.equal(activeControl?.props?.["aria-pressed"], true);
+      assert.equal(modeAction(activeControl), mode === "chat" ? "Chat" : "Work");
       const welcome = findMatching(page, element => element.props?.["data-ai-empty"] === true);
       assert.ok(welcome, "a new conversation groups the welcome heading and composer");
       const dock = partnerDock(welcome);
-      assert.equal(find(dock, "h1")?.props?.children, mode === "chat" ? "What are you working on?" : "What should the agent handle?");
+      assert.equal(find(dock, "h1")?.props?.children, mode === "chat" ? "What are you working on?" : "What should Rob handle?");
       const portrait = find(dock, Partner);
       assert.equal(portrait?.props?.role, mode);
       assert.equal(portrait?.props?.welcome, true);
@@ -404,6 +484,20 @@ for (const surface of ["home", "analytics"] as const) for (const mode of ["chat"
       assert.ok(findMatching(welcome, element => element.props?.["aria-label"] === "Suggested prompts"));
       assert.equal(findMatching(welcome, element => element.props?.role === "log"), undefined);
       assert.equal(findMatching(page, element => element.props?.["aria-label"] === "Conversation files"), undefined);
+    } else if (outcome === "success") {
+      const chatTab = modeButton(page, "Ein");
+      const workTab = modeButton(page, "Rob");
+      assert.equal(chatTab?.props?.role, "tab");
+      assert.equal(workTab?.props?.role, "tab");
+      assert.equal(chatTab?.props?.["aria-selected"], mode === "chat");
+      assert.equal(workTab?.props?.["aria-selected"], mode === "agent");
+      assert.equal(modeAction(chatTab), "Chat");
+      assert.equal(modeAction(workTab), "Work");
+      language = "zh-CN";
+      const localizedSidebar = render();
+      assert.equal(modeAction(modeButton(localizedSidebar, "爱因")), "对话");
+      assert.equal(modeAction(modeButton(localizedSidebar, "萝卜")), "工作");
+      language = "en";
     }
     if (clarification) {
       const composer = find(page, Composer)!;

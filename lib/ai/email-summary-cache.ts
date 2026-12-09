@@ -22,11 +22,11 @@ function canonical(value: unknown): unknown {
 }
 
 /** Scheduling writes and the clock must never invalidate an unchanged brief. */
-export function emailSummaryCacheKey(input: Record<string, unknown>, policy: unknown, role: string, model?: string) {
+export function emailSummaryCacheKey(input: Record<string, unknown>, policy: unknown, role: string, model?: string, accessScope?: string) {
   if (input.conversationId) {
     // The assessment belongs to the thread, not its latest message or mutable CRM profile.
-    return createHash("sha256").update(JSON.stringify(canonical({ version: 2,
-      conversationId: input.conversationId, mailboxId: input.mailboxId, policy, role,
+    return createHash("sha256").update(JSON.stringify(canonical({ version: accessScope ? 3 : 2,
+      conversationId: input.conversationId, mailboxId: input.mailboxId, policy, role, accessScope,
     }))).digest("hex");
   }
   const content = { ...input };

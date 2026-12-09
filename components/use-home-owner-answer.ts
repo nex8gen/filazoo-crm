@@ -82,7 +82,7 @@ export function useHomeOwnerAnswer(assignedCustomerSnapshotAt?: string) {
           pathname: "/",
           pageLabel: "Home",
           pageText: "",
-          messages: [{ role: "user", content: prompt.prompt }],
+          messages: [{ role: "user", content: "group" in prompt && language === "zh-CN" ? prompt.labelZh : prompt.prompt }],
         }),
       }, { onRetry: () => progress("Reconnecting to your workspace… Your request will continue automatically.") });
       if (pending.current !== request) return;

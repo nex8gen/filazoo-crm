@@ -33,7 +33,8 @@ export async function PortalDomainPage({ page = "home", searchParams }: { page?:
   if (productSegment ? !product : !visibleWebsiteRoute(website, page)) notFound();
   const account = publication.status === "published" && website.header?.enabled !== false
     ? readWebsiteCustomerAccount(domain.workspace_id).catch(() => null) : null;
-  const commerce = product ? { product, catalogReturn: websiteCatalogReturnHref(website, "", await searchParams) }
+  const commerce = product && productSegment && publication.status === "published"
+    ? { product, productTemplateId: publication.productTemplateAssignments?.[productSegment], catalogReturn: websiteCatalogReturnHref(website, "", await searchParams) }
     : publication.status === "published" ? await readWebsitePageCommerce(domain.workspace_id, website, page, searchParams) : {};
   const token = publication.status === "published" && hostname ? mintWebsitePerformanceToken(domain.workspace_id, hostname) : null;
   return <>

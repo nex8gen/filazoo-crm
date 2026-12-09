@@ -20,9 +20,10 @@ test("published website titles and descriptions come from the site's public desi
   design.website = websiteTools.portalWebsiteDesign(design);
   design.website.header = { brandName: "Print Shop", accountLabel: "Member access" };
   design.website.announcement = "Shop our filament range.";
-  design.website.pages.find(page => page.id === "about")!.enabled = false;
+  Object.assign(design.website.pages.find(page => page.id === "about")!, { enabled: false, seoDescription: "Hidden SEO description." });
   design.website.pages.find(page => page.id === "home")!.sections.push(websiteTools.createWebsiteSection("products", "home-products"));
   design.website.pages.push({ id: "bulk-order", title: "Bulk order", enabled: true, sections: [], bodyHtml: "<p>Shop bulk orders.</p>", seoTitle: "Order in bulk | Print Shop", seoDescription: "Bulk order discounts." });
+  design.website.pages.push({ id: "coming-soon", title: "Coming soon", enabled: true, sections: [], publishAt: "2099-01-01T00:00:00.000Z" });
   design.website.blogPosts = [{ id: "intro", slug: "a-new-filament", title: "A new filament", excerpt: "Notes from our workshop.", body: "Try our new product.", enabled: true }];
   const faviconUrl = "/api/customer/website-image/ae8e8849-3b64-4192-9f13-7fb5b7c48f22/b0d772ec-e268-41d9-a24c-e627573eadf4-favicon";
   design.faviconUrl = faviconUrl;
@@ -55,21 +56,35 @@ test("published website titles and descriptions come from the site's public desi
     "@/lib/portal-website-routes": routeTools,
     "@/lib/website-page-content": contentTools,
   };
-  vm.runInNewContext(code, { exports, require: (name: string) => dependencies[name] ?? require(name) });
+  vm.runInNewContext(code, { exports, require: (name: string) => dependencies[name] ?? require(name), URL });
 
   const home = await exports.publicWebsiteMetadata("tenant-a", "home");
   assert.equal(absoluteTitle(home), "Print Shop");
   assert.equal(home.description, "Shop our filament range.");
   assert.equal((home.icons as { icon?: string })?.icon, faviconUrl);
   assert.equal(typeof home.robots === "object" && home.robots?.index, false);
+  assert.equal(home.alternates?.canonical, undefined);
   assert.equal(home.referrer, "no-referrer");
   assert.equal(absoluteTitle(await exports.portalDomainMetadata("pages/contact")), "Contact · Print Shop");
   const page = await exports.portalDomainMetadata("pages/bulk-order");
   assert.equal(absoluteTitle(page), "Order in bulk | Print Shop");
   assert.equal(page.description, "Bulk order discounts.");
+  assert.equal(page.alternates?.canonical, "https://shop.example.com/pages/bulk-order");
+  assert.equal(page.robots, undefined);
   assert.equal((page.icons as { icon?: string })?.icon, faviconUrl);
   assert.equal(absoluteTitle(await exports.publicWebsiteMetadata("tenant-a", "account")), "Member access · Print Shop");
-  assert.equal(absoluteTitle(await exports.portalDomainMetadata("pages/about")), "Website");
+  for (const path of ["pages/about", "pages/coming-soon", "pages/missing"]) {
+    const hidden = await exports.portalDomainMetadata(path);
+    assert.equal(absoluteTitle(hidden), "Website");
+    assert.equal(hidden.description, null);
+    assert.equal(hidden.alternates?.canonical, undefined);
+    assert.equal(typeof hidden.robots === "object" && hidden.robots?.index, false);
+  }
+  for (const path of ["home", "pages/home"]) {
+    const publicHome = await exports.portalDomainMetadata(path);
+    assert.equal(absoluteTitle(publicHome), "Print Shop");
+    assert.equal(publicHome.alternates?.canonical, "https://shop.example.com/");
+  }
   const article = await exports.portalDomainMetadata("blog/a-new-filament");
   assert.equal(absoluteTitle(article), "A new filament · Print Shop");
   assert.equal(article.description, "Notes from our workshop.");
@@ -81,6 +96,7 @@ test("published website titles and descriptions come from the site's public desi
   assert.equal(absoluteTitle(chat), "Chat support · Print Shop");
   assert.equal((chat.icons as { icon?: string })?.icon, faviconUrl);
   assert.equal(typeof chat.robots === "object" && chat.robots?.index, false);
+  assert.equal(chat.alternates?.canonical, undefined);
   assert.equal(absoluteTitle(await exports.publicWebsiteMetadata("tenant-b", "products")), "Website");
   assert.deepEqual(productReads, [["tenant-a", product.segment], ["tenant-a", "~bWlzc2luZw"]]);
 

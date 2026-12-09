@@ -19,7 +19,7 @@ const metered = (fetcher: typeof fetch) => createBudgetedAiFetch(id, {
   reserve: async () => ({ allowed: true, reservationId: "synthetic" }), settle: async () => {},
 }, async () => ({ input: .0000002, output: .00000075, context: 1000000, webSearch: .01 }), fetcher);
 const result = (...calls: Array<[string, unknown]>): LanguageModelV4GenerateResult => ({ content: calls.map(([toolName, input], index) => ({ type: "tool-call", toolName, toolCallId: `call-${index}`, input: JSON.stringify(input) })), finishReason: { unified: "tool-calls", raw: "tool_calls" }, usage: { inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 10, text: 10, reasoning: 0 } }, warnings: [] });
-const options = (model: MockLanguageModelV4, text = "create a quotation for this customer") => ({ model, prompt: text, messages: [{ role: "user", content: text }], pathname: "/companies", language: "en", read: async () => ({ records: [{ id, name: "Synthetic Company" }] }), searchEmails: async () => ({ records: [] }), validateAction: () => {} });
+const options = (model: MockLanguageModelV4, text = "create a quotation for this customer") => ({ model, prompt: text, messages: [{ role: "user", content: text }], pathname: "/companies", language: "en" as const, read: async () => ({ records: [{ id, name: "Synthetic Company" }] }), searchEmails: async () => ({ records: [] }), validateAction: () => {} });
 
 test("portable function schemas keep blank fields usable across providers without weakening CRM validation", () => {
   const capability = agentCapabilities().find(value => value.name === "update_company")!;
@@ -93,8 +93,19 @@ test("native SDK reads real records then stages a quotation without a business w
   assert.equal(model.doGenerateCalls[0].providerOptions?.openai?.store, false);
   assert.match(JSON.stringify(model.doGenerateCalls[0].prompt), /REQUEST CONTEXT PRIORITY/);
   assert.match(JSON.stringify(model.doGenerateCalls[0].prompt), /The page is context, not a restriction/);
+  assert.ok(model.doGenerateCalls[0].prompt.some(message => message.role === "system" && message.content.startsWith("You are Rob, FILAZOO's CRM agent.")));
   assert.ok(model.doGenerateCalls[0].prompt.some(message => message.role === "system" && message.content.includes(answerStyleInstruction)), "Native Agent receives the shared answer style through prepareStep");
   assert.deepEqual(activity, ["Checking proposed action"]);
+});
+
+test("native Agent uses its Chinese name in the Chinese workspace", async () => {
+  const model = new MockLanguageModelV4({ doGenerate: {
+    ...result(),
+    content: [{ type: "text", text: "我是萝卜。" }],
+    finishReason: { unified: "stop", raw: "stop" },
+  } });
+  await generateCrmPlan({ ...options(model, "你叫什么名字？"), language: "zh-CN" });
+  assert.ok(model.doGenerateCalls[0].prompt.some(message => message.role === "system" && message.content.startsWith("You are 萝卜, FILAZOO's CRM agent.")));
 });
 
 test("native Agent proposes a new company and contact after both permitted lookups have no match", async () => {

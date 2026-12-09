@@ -5,9 +5,9 @@ import { revalidatePath } from "next/cache";
 import { requireWorkspaceMember } from "@/lib/auth";
 import { requireWorkspaceFeature } from "@/lib/billing/feature-access";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
-import { portalDesignSchema, portalWebsiteBlogSlugSchema, portalWebsiteSchema } from "@/lib/portal-design";
-import { addPortalTheme, getPortalDesign, managePortalTheme, savePortalDesign, saveWorkspaceWebsiteContent } from "@/lib/data/portal-design";
-import { readWebsiteCatalog } from "@/lib/data/website-catalog";
+import { portalDesignSchema, portalWebsiteBlogSlugSchema, portalWebsiteSchema, websiteProductTemplateIdSchema } from "@/lib/portal-design";
+import { addPortalTheme, getPortalDesign, managePortalTheme, savePortalDesign, saveWorkspaceWebsiteContent, saveWorkspaceWebsiteProductTemplate } from "@/lib/data/portal-design";
+import { hasWebsiteCatalogProduct, readWebsiteCatalog, websiteProductSegment } from "@/lib/data/website-catalog";
 import { portalLibraryThemes, portalThemeIdSchema, portalThemeNameSchema } from "@/lib/portal-themes";
 import { websiteCatalogSearchLimit } from "@/lib/website-catalog";
 import { websiteSharedSections } from "@/lib/website-shared-content";
@@ -59,6 +59,24 @@ export async function updateWebsiteContent(input: unknown) {
     revalidatePath("/customer-portal", "layout");
     return { saved };
   } catch (error) { return { error: error instanceof Error ? error.message : "Unable to save your website content." }; }
+}
+
+export async function updateWebsiteProductTemplate(input: unknown) {
+  const viewer = await requireWebsiteAdmin();
+  const request = z.object({ sku: z.string().min(1).max(200), templateId: websiteProductTemplateIdSchema.nullable(), revision: z.number().int().min(0) }).strict().safeParse(input);
+  if (!request.success) return { error: "Choose a valid product and template." };
+  const { sku, templateId, revision } = request.data;
+  const segment = websiteProductSegment(sku);
+  if (!segment) return { error: "Choose a valid product and template." };
+  try {
+    const saved = await withWorkspaceViewer(viewer, async () => {
+      if (!await hasWebsiteCatalogProduct(viewer.workspaceId, sku)) throw new Error("This product is unavailable on the website.");
+      return saveWorkspaceWebsiteProductTemplate(segment, templateId, revision, viewer.id, viewer.workspaceName);
+    });
+    revalidatePath("/products/[sku]", "page");
+    revalidatePath("/customer-portal", "layout");
+    return { saved };
+  } catch (error) { return { error: error instanceof Error ? error.message : "Unable to save the product template." }; }
 }
 
 export async function createPortalTheme(input: unknown) {

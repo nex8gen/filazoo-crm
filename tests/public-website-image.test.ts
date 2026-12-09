@@ -9,7 +9,7 @@ import { detectEmailFileType } from "../lib/email-files.ts";
 import * as portalDesign from "../lib/portal-design.ts";
 import * as portalThemes from "../lib/portal-themes.ts";
 import * as portalWebsiteBlocks from "../lib/portal-website-blocks.ts";
-import { portalWebsiteDesign, publicWebsiteDesign } from "../lib/portal-website-design.ts";
+import { createWebsiteSection, portalWebsiteDesign, publicWebsiteDesign } from "../lib/portal-website-design.ts";
 import * as websiteImage from "../lib/website-image.ts";
 import * as workspaceContext from "../lib/workspace-context.ts";
 
@@ -132,4 +132,37 @@ test("draft media stays in its workspace and only appears anonymously after publ
   assert.equal(downloads.at(-1), faviconPath);
   delete draft.faviconUrl;
   assert.equal((await getFavicon("https://shop.example")).status, 404, "Removing the published favicon revokes public access.");
+
+  draft.logoUrl = "";
+  draft.website.pageTemplates = [{ id: "page-template-story", name: "Story", layout: "default", sections: [
+    { ...draft.website.pages[0].sections[0], enabled: true, imageUrl },
+  ] }];
+  assert.equal((await get("https://shop.example")).status, 404, "Images in unused templates stay private.");
+  signedIn = true;
+  memberWorkspace = workspaceId;
+  assert.equal((await get()).status, 200, "A workspace viewer can see a saved template image before assignment.");
+  memberWorkspace = otherWorkspace;
+  assert.equal((await get()).status, 404);
+  signedIn = false;
+  draft.website.pages[1].templateId = "page-template-story";
+  assert.equal((await get("https://shop.example")).status, 200, "An assigned template image is available on the published site.");
+
+  delete draft.website.pages[1].templateId;
+  const catalog = createWebsiteSection("products", "catalog");
+  draft.website.pages[0].sections.push(catalog);
+  draft.website.productTemplates = [{ id: "product-template-spools", name: "Spools", sections: [
+    { ...createWebsiteSection("image", "spool-image"), imageUrl },
+  ] }];
+  assert.equal((await get("https://shop.example")).status, 404, "Images in unassigned product templates stay private.");
+  signedIn = true;
+  memberWorkspace = workspaceId;
+  assert.equal((await get()).status, 200, "A workspace viewer can see an image in a saved product template.");
+  signedIn = false;
+  draft.website.productTemplateAssignments = { "~UExBLTE": "product-template-spools" };
+  assert.equal((await get("https://shop.example")).status, 200, "An assigned product template image is publicly available.");
+  draft.website.productTemplates[0].sections[0].enabled = false;
+  assert.equal((await get("https://shop.example")).status, 404, "A hidden product template image stays private.");
+  draft.website.productTemplates[0].sections[0].enabled = true;
+  catalog.enabled = false;
+  assert.equal((await get("https://shop.example")).status, 404, "Disabling the published catalog revokes product template images.");
 });

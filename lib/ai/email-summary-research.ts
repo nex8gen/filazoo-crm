@@ -6,6 +6,19 @@ export type SummaryResearch = Omit<CustomerResearch, "status"> & {
   status: NonNullable<EmailSummary["research"]>["status"];
 };
 
+export function summaryResearchEvidence(research: SummaryResearch, companyFindings: EmailSummary["companyFindings"]): Pick<EmailSummary, "research" | "companyFindings"> {
+  const sources = research.status === "complete" ? research.sources : [];
+  const ids = new Set(sources.map(source => source.id));
+  const findings = (companyFindings ?? []).flatMap(finding => {
+    const sourceIds = [...new Set(finding.sourceIds.filter(id => ids.has(id)))];
+    return sourceIds.length ? [{ ...finding, sourceIds }] : [];
+  });
+  return {
+    companyFindings: findings,
+    research: { status: research.status, checkedAt: research.checkedAt, sources: sources.map(({ id, label, url }) => ({ id, label, url })), warning: research.warning, diagnostic: research.diagnostic },
+  };
+}
+
 /** Send public identity only, never the conversation or private CRM notes. */
 export async function loadSummaryResearch({ allowed, identity, research }: {
   allowed: boolean;
@@ -28,15 +41,15 @@ export async function loadSummaryResearch({ allowed, identity, research }: {
 }
 
 /** Source links and research status come from the server, never model output. */
-export function attachSummaryResearch(output: string, research: SummaryResearch): string {
+export function attachSummaryResearch(output: string, research: SummaryResearch, requireGroundedProducts = false): string {
   const summary = parseEmailSummary(output);
-  const sources = research.status === "complete" ? research.sources : [];
-  const ids = new Set(sources.map(source => source.id));
+  const evidence = summaryResearchEvidence(research, summary.companyFindings);
+  return JSON.stringify({ ...summary, ...evidence, ...groundSummaryProducts(summary, evidence.research, requireGroundedProducts) });
+}
+
+export function groundSummaryProducts(summary: Pick<EmailSummary, "productRecommendations" | "productSkus" | "products" | "productMatchStatus">, research: EmailSummary["research"], requireGroundedProducts: boolean) {
+  const ids = new Set(research?.sources.map(source => source.id));
   const verifiedIds = (values: string[]) => [...new Set(values.filter(id => ids.has(id)))];
-  const companyFindings = (summary.companyFindings ?? []).flatMap(finding => {
-    const sourceIds = verifiedIds(finding.sourceIds);
-    return sourceIds.length ? [{ ...finding, sourceIds }] : [];
-  });
   const selected = new Set(summary.productSkus ?? []);
   const productRecommendations = (summary.productRecommendations ?? []).flatMap(recommendation => {
     const sourceIds = verifiedIds(recommendation.sourceIds);
@@ -44,13 +57,12 @@ export function attachSummaryResearch(output: string, research: SummaryResearch)
     return [{ ...recommendation, sourceIds }];
   });
   // A rejected inferred recommendation cannot survive as a context-free product card.
-  const rejected = new Set((summary.productRecommendations ?? [])
-    .filter(item => item.basis === "opportunity" && !productRecommendations.some(valid => valid.sku === item.sku))
-    .map(item => item.sku));
-  return JSON.stringify({ ...summary, companyFindings, productRecommendations,
+  const valid = new Set(productRecommendations.map(item => item.sku));
+  const rejected = new Set((requireGroundedProducts ? summary.productSkus ?? [] : (summary.productRecommendations ?? [])
+    .filter(item => item.basis === "opportunity").map(item => item.sku)).filter(sku => !valid.has(sku)));
+  return { productRecommendations,
     productSkus: summary.productSkus?.filter(sku => !rejected.has(sku)),
     products: summary.products?.filter(product => !rejected.has(product.sku)),
     productMatchStatus: summary.productMatchStatus === "matched" && !summary.products?.some(product => !rejected.has(product.sku)) ? "no_match" : summary.productMatchStatus,
-    research: { status: research.status, checkedAt: research.checkedAt, sources: sources.map(({ id, label, url }) => ({ id, label, url })), warning: research.warning, diagnostic: research.diagnostic },
-  });
+  };
 }

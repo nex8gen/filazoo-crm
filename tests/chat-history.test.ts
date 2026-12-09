@@ -34,6 +34,8 @@ function load(file: string, dependencies: Record<string, unknown>, env = {}) {
     "@/lib/ai/customer-opportunities": customerOpportunities,
     "@/lib/data/ai-projects": { findAiProject: () => { throw new Error("Ordinary history must not read project storage"); } },
     "./conversation-title": conversationTitle,
+    "./gateway": {},
+    "./provider-credentials": { resolveGatewayToken: () => undefined },
     ...dependencies,
   };
   const exports: Record<string, unknown> = {};
@@ -586,6 +588,10 @@ test("the first saved turn sends the concise title to storage and preserves exis
     assert.equal(writes.at(-1)?.p_response.history.title, expected);
     assert.equal(writes.at(-1)?.p_user_message.content, "Hi!");
   }
+  const saved = await finish(reference, viewer, { row: { title: "New conversation", version: 0, pathname: "/", summary: "" }, messages: [] },
+    { content: "What did our suppliers change this quarter?" }, { output: "Supplier changes" }, "en", "Quarterly supplier changes");
+  assert.equal(saved.history.title, "Quarterly supplier changes");
+  assert.equal(writes.at(-1)?.p_response.history.title, saved.history.title);
 });
 
 test("an idempotent replay returns the verified current title with the original reply", async () => {
@@ -711,6 +717,50 @@ test("a completion persistence failure keeps the request locked and flushes usag
   assert.equal(finishes, 1); assert.equal(released, 0); assert.equal(flushed, 1);
   const failed = (await start(reference, scopeInput, viewer, { role: "user", content: "hello" }))!;
   await failed.fail(); assert.equal(released, 1);
+});
+
+test("new chat titles summarize only the opening request and fall back when the provider fails", async () => {
+  const prompt = "What changed in the way we plan next quarter's shipments? Reach out details: sam@example.com.";
+  const calls: Array<{ prompt: string; usageUserId: string; maxOutputTokens: number; fetcher: typeof fetch }> = [];
+  let savedTitle: unknown;
+  let version = 0;
+  let fail = false;
+  const sessionModule = load("../lib/ai/chat-session.ts", {
+    "./chat-history-server": {
+      beginSavedTurn: async () => ({ row: { version, title: "New conversation", pathname: "/", summary: "" }, messages: [], completedActionIds: [] }),
+      finishSavedTurn: async (...args: unknown[]) => { savedTitle = args[6]; },
+    },
+    "./chat-history": history,
+    "./chat-usage": { trackAiUsage: () => ({ fetcher: fetch, usage: [] }) },
+    "./provider-credentials": { resolveGatewayToken: () => "synthetic" },
+    "./gateway": { async generateGatewayText(options: typeof calls[number]) {
+      calls.push(options);
+      if (fail) throw new Error("Provider unavailable");
+      return "Quarterly shipment planning";
+    } },
+  });
+  const start = sessionModule.startChatSession as (...args: unknown[]) => Promise<{ complete: (payload: unknown) => Promise<unknown> }>;
+  const complete = async (content: string) => (await start(reference, scopeInput, viewer, { role: "user", content }))
+    .complete({ output: "Private customer records used to answer the question" });
+
+  await complete(prompt);
+  assert.equal(savedTitle, "Quarterly shipment planning");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].prompt, /next quarter/);
+  assert.doesNotMatch(calls[0].prompt, /sam@example\.com|Private customer records/);
+  assert.equal(calls[0].usageUserId, viewer.id);
+  assert.equal(calls[0].fetcher, fetch);
+  assert.equal(calls[0].maxOutputTokens, 60);
+
+  fail = true;
+  await complete(prompt);
+  assert.equal(savedTitle, conversationTitle.conversationTitle(prompt));
+  await complete("hi");
+  assert.equal(savedTitle, "Greeting");
+  version = 1;
+  await complete(prompt);
+  assert.equal(savedTitle, undefined);
+  assert.equal(calls.length, 2);
 });
 
 test("saved invoice review details survive the next turn without becoming completed work or losing the user's answer", async () => {

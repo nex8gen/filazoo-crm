@@ -3,7 +3,7 @@ import type { AppLanguage } from "../app-language.ts";
 import { type PortalDesign, websiteImageUrlSchema } from "../portal-design.ts";
 import { createWebsiteBlock, websiteBinding, websiteBlockAt, websiteBlockPath, websiteSectionBlocks } from "../portal-website-blocks.ts";
 import { portalWebsiteDesign } from "../portal-website-design.ts";
-import { applySelectedWebsitePatch, websiteAiSelectionSchema, type WebsiteAiSelection } from "./website-builder-selection.ts";
+import { applySelectedWebsitePatch, websiteAiEditablePage, websiteAiSelectionSchema, type WebsiteAiSelection } from "./website-builder-selection.ts";
 
 export const websiteAiImagePlacementSchema = z.enum(["background", "image"]);
 export type WebsiteAiImagePlacement = z.infer<typeof websiteAiImagePlacementSchema>;
@@ -34,7 +34,7 @@ export function explicitWebsiteImageRequest(prompt: string): WebsiteAiImagePlace
 function sectionForImage(design: PortalDesign, selection: WebsiteAiSelection) {
   if (selection.kind === "global") return;
   const website = portalWebsiteDesign(design);
-  const page = website.pages.find(item => item.id === selection.pageId);
+  const page = websiteAiEditablePage(website, selection.pageId);
   const section = page?.sections.find(item => item.id === selection.sectionId);
   if (!section || !page) return;
   const blocks = websiteSectionBlocks(section, {
@@ -48,7 +48,7 @@ export function resolveWebsiteImageQuestion(
   design: PortalDesign, placement: WebsiteAiImagePlacement, selection?: WebsiteAiSelection, pageId = "home",
 ): WebsiteAiImageQuestion | undefined {
   if (!selection && placement === "background") {
-    const candidates = portalWebsiteDesign(design).pages.find(page => page.id === pageId)?.sections
+    const candidates = websiteAiEditablePage(portalWebsiteDesign(design), pageId)?.sections
       .filter(section => section.enabled && backgroundSections.has(section.type));
     if (candidates?.length === 1) selection = { kind: "section", pageId, sectionId: candidates[0].id };
   }

@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { getPublicWebsite } from "@/lib/data/public-website";
+import { readPublicWebsitePublication } from "@/lib/data/public-website";
 import { readWebsiteCatalogProduct } from "@/lib/data/website-catalog";
 import { readWebsiteCustomerAccount } from "@/lib/data/website-customer-account";
 import { readWebsitePageCommerce, websiteCatalogReturnHref, type WebsiteSearchParams } from "@/lib/data/website-page-commerce";
@@ -18,8 +18,9 @@ export async function PublicWebsitePage({ params, searchParams }: { params: Prom
   const { workspaceId, page: segments } = await params;
   const page = websiteRouteFromSegments(segments);
   if (!page) notFound();
-  const design = await getPublicWebsite(workspaceId);
-  if (!design) notFound();
+  const publication = await readPublicWebsitePublication(workspaceId);
+  if (publication.status !== "published") notFound();
+  const { design } = publication;
   const basePath = `/website/${workspaceId}`;
   if (isWebsiteAccountRoute(page)) return <WebsiteAccountPage design={design} workspaceId={workspaceId} basePath={basePath} page={page} />;
   const website = portalWebsiteDesign(design);
@@ -27,7 +28,7 @@ export async function PublicWebsitePage({ params, searchParams }: { params: Prom
   const product = productSegment ? await readWebsiteCatalogProduct(workspaceId, productSegment) : undefined;
   if (productSegment ? !product : !visibleWebsiteRoute(website, page)) notFound();
   const account = website.header?.enabled !== false ? readWebsiteCustomerAccount(workspaceId).catch(() => null) : null;
-  const commerce = product ? { product, catalogReturn: websiteCatalogReturnHref(website, basePath, await searchParams) }
+  const commerce = product && productSegment ? { product, productTemplateId: publication.productTemplateAssignments?.[productSegment], catalogReturn: websiteCatalogReturnHref(website, basePath, await searchParams) }
     : await readWebsitePageCommerce(workspaceId, website, page, searchParams);
   const hostname = portalRequestHost((await headers()).get("host") || "");
   const token = hostname ? mintWebsitePerformanceToken(workspaceId, hostname) : null;

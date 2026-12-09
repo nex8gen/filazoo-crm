@@ -8,6 +8,7 @@ import {
 import { portalThemeIdSchema } from "../portal-themes.ts";
 import { updateWebsiteSectionContent } from "../portal-website-blocks.ts";
 import { createWebsiteSection, portalWebsiteDesign } from "../portal-website-design.ts";
+import { websitePageTemplate } from "../website-page-templates.ts";
 import {
   applySelectedWebsitePatch, selectedWebsitePatchGuide, websiteAiSelectionContext, type WebsiteAiSelection,
 } from "./website-builder-selection.ts";
@@ -90,6 +91,7 @@ The patch must follow this JSON Schema: ${selectedWebsitePatchGuide(selection)}`
 In create mode, build a complete website with a visible home page, a specific headline and call to action, an intentional color palette with good contrast, and other pages or sections as the brief requires. In draft mode, build a complete website when asked to create one, replacing generic template content throughout the editable draft. For a specific revision to that draft or a live theme, preserve unrelated pages, sections, navigation, layout and brand settings.
 Use editable section styles and blocks where they help the design. Every new section needs a type and stable, descriptive ID. New pages need a title. The home page ID must be home. Use home for the home page, pages/<id> for custom pages, blog for the blog, and account for the customer account. Use products to link to the searchable CRM catalog when a visible page has a visible products section. For a new catalog layout, add a products section to the category page or home page. Avoid stock placeholder sections and leave unavailable media blank.
 Use the selected page to resolve relative references. For existing records, use current IDs and only include changed fields. New records go at the end unless an order array is provided. An order array lists IDs to move to the front in order, and unlisted IDs stay in their relative order. Explicitly remove an item with remove:true and update any links affected by a removal.
+Pages assigned to a reusable page template have shared section layouts. Keep their sections and section order unchanged, and direct the user to the theme editor for shared layout changes.
 Use section title, body, imageUrl, buttonLabel, and buttonPage for simple sections. Style objects merge with existing style. The optional blocks array replaces the section's entire element tree. For customized block sections, section field edits also update corresponding bound elements. For independent blocks, copy the whole existing block tree and edit only the relevant blocks. For new custom blocks, include id, type, enabled, title, text, imageUrl, alt, and link. New multi-column, FAQ, gallery, and slideshow sections need their own blocks to avoid showing generic template content. A products section renders shared CRM products automatically. Use its blocks for supplementary copy or links. Omit the patch when a question or explanation is the only appropriate response.
 For "make the home hero taller and move Contact directly after it" with current hero height 480 px and section IDs hero, explore, and contact, return {"message":"I increased the hero height to 560 px and moved Contact below it.","patch":{"pages":[{"id":"home","sections":[{"id":"hero","height":560}],"sectionOrder":["hero","contact","explore"]}]}}. To add a page, supply a new page ID and a title. To add a section, give it a new section ID and a type on the target page. Include the new IDs in the order arrays when placement matters. A navigation array replaces the existing menu, so carry forward unrelated entries.
 The patch must follow this JSON Schema: ${websitePatchGuide}`;
@@ -162,6 +164,9 @@ export function applyWebsiteBuilderResult(output: string, design: PortalDesign, 
   const website = draftWebsite(design, isLive);
   const pages = applyItems(website.pages, patch.pages, patch.pageOrder, ({ sections, sectionOrder, ...page }, currentPage) => {
     if (!currentPage && !page.title) throw new Error("New website pages need a title.");
+    if (currentPage && (sections?.length || sectionOrder?.length) && websitePageTemplate(website, currentPage.templateId)) {
+      throw new Error("Edit this page's shared sections in the theme editor.");
+    }
     const nextSections = applyItems(currentPage?.sections ?? [], sections, sectionOrder, (section, currentSection) => {
       if (!currentSection && !section.type) throw new Error("New website sections need a type.");
       const base = currentSection ?? { ...createWebsiteSection(section.type!, section.id), title: "" };
@@ -170,7 +175,7 @@ export function applyWebsiteBuilderResult(output: string, design: PortalDesign, 
         ...(section.style && { style: { ...base.style, ...section.style } }),
       });
     });
-    return { id: page.id, title: page.title ?? currentPage!.title, enabled: page.enabled ?? currentPage?.enabled ?? true, sections: nextSections };
+    return { ...currentPage, id: page.id, title: page.title ?? currentPage!.title, enabled: page.enabled ?? currentPage?.enabled ?? true, sections: nextSections };
   });
   const next = portalDesignSchema.parse({
     ...design,

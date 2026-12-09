@@ -34,9 +34,10 @@ type AiHistoryMenuProps = {
   closeLabel?: string;
   presentation?: "menu" | "rail";
   railHeader?: { brand: ReactNode; trailingAction: ReactNode };
+  railAction?: ReactNode;
 };
 
-export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSettings, onSelect, cache, closeLabel = "Close AI workspace", presentation = "menu", railHeader }: AiHistoryMenuProps) {
+export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSettings, onSelect, cache, closeLabel = "Close AI workspace", presentation = "menu", railHeader, railAction }: AiHistoryMenuProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [archived, setArchived] = useState(false);
@@ -97,10 +98,13 @@ export function AiHistoryMenu({ history, disabled, onNew, onRetry, onClose, onSe
         </Button>
         {railHeader?.trailingAction}
       </header>
-      <Button type="button" variant="ghost" size="sm" disabled={mutationBlocked} className="mb-2 h-9 justify-start gap-2 px-2 text-[13px] hover:bg-foreground/5" onClick={onNew}>
-        <SquarePen className="text-ai-foreground" aria-hidden="true" />
-        New chat
-      </Button>
+      <div className="mb-2 grid shrink-0">
+        <Button type="button" variant="ghost" size="sm" disabled={mutationBlocked} className="h-9 justify-start gap-2 px-2 text-[13px] hover:bg-foreground/5" onClick={onNew}>
+          <SquarePen className="text-ai-foreground" aria-hidden="true" />
+          New chat
+        </Button>
+        {railAction}
+      </div>
     </> : <header className="flex min-h-8 min-w-0 items-center gap-1">
       {onClose ? <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={open ? "Back to conversation" : closeLabel} title={open ? "Back to conversation" : closeLabel} onClick={() => { if (open) setOpen(false); else onClose(); }}><ArrowLeft aria-hidden="true" /></Button> : null}
       <h2 className="min-w-0 flex-1 truncate px-1 text-xs font-medium" title={history.conversation?.title || "New conversation"}>{history.loading ? "Loading history…" : history.conversation ? <span data-no-translate>{history.conversation.title}</span> : "New conversation"}</h2>

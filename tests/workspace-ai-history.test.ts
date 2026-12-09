@@ -9,13 +9,19 @@ import * as history from "../lib/ai/chat-history.ts";
 import * as intent from "../lib/ai/assistant-intent.ts";
 import * as researchRequest from "../lib/ai/research-request.ts";
 import * as researchProgress from "../lib/ai/research-progress.ts";
+import * as partnerNames from "../lib/ai/partner-names.ts";
 import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import * as sessionRecovery from "../lib/ai/session-recovery-fetch.ts";
 import * as sessionResponse from "../lib/workspace-session-response.ts";
 import { notificationToastModule } from "./helpers/notification-toast.ts";
 
 const require = createRequire(import.meta.url);
-const sharedAiDependencies = { "@/lib/ai/session-recovery-fetch": sessionRecovery, "@/lib/workspace-session-response": sessionResponse, "@/lib/ai/partner-state": { aiPartnerActivity } };
+const sharedAiDependencies = {
+  "@/lib/ai/session-recovery-fetch": sessionRecovery,
+  "@/lib/workspace-session-response": sessionResponse,
+  "@/lib/ai/partner-names": partnerNames,
+  "@/lib/ai/partner-state": { aiPartnerActivity },
+};
 const fileComponents = {} as typeof import("../components/ai-conversation-files");
 const fileComponentSource = readFileSync(new URL("../components/ai-conversation-files.tsx", import.meta.url), "utf8");
 vm.runInNewContext(ts.transpileModule(fileComponentSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, { exports: fileComponents, require });

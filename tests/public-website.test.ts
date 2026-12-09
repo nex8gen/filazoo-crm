@@ -12,6 +12,8 @@ import * as websiteBlocks from "../lib/portal-website-blocks.ts";
 import * as websitePresentation from "../lib/portal-website-presentation.ts";
 import * as websiteRoutes from "../lib/portal-website-routes.ts";
 import * as websitePageContent from "../lib/website-page-content.ts";
+import * as websitePageTemplates from "../lib/website-page-templates.ts";
+import * as websiteProductTemplates from "../lib/website-product-templates.ts";
 import { isStandaloneRoute } from "../lib/standalone-routes.ts";
 import * as catalogTools from "../lib/website-catalog.ts";
 import type { WebsiteCatalogPage, WebsiteCatalogProduct } from "../lib/website-catalog.ts";
@@ -108,13 +110,16 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   design.website.pages[1].sections.push(websiteTools.createWebsiteSection("products", "hidden-products"));
   design.website.blogPosts = [publicPost, hiddenPost];
   const product = { sku: "PLA-UNI", segment: "~UExBLVVOSQ", name: "Technical PLA", material: "PLA", diameter: "1.75 mm", weight: "1 kg", colors: [], imageUrl: "" };
+  const templateId = "product-template-technical";
+  design.website.productTemplates = [{ id: templateId, name: "Technical layout", sections: [websiteTools.createWebsiteSection("text", "technical")] }];
+  design.website.productTemplateAssignments = { [product.segment]: templateId };
   const catalog: WebsiteCatalogPage = { products: [product], page: 2, hasNextPage: false };
   const catalogReads: [string, number, string | undefined][] = [];
   const productReads: [string, string][] = [];
   let published = true;
   let signedIn = false;
   let reads = 0;
-  type Element = { type: unknown; props: { basePath?: string; page?: string; workspaceId?: string; accountSignedIn?: boolean; catalog?: WebsiteCatalogPage; catalogReturn?: string; catalogSearch?: string; product?: WebsiteCatalogProduct; quoteProduct?: WebsiteCatalogProduct; token?: string; children?: [Element, Element] } };
+  type Element = { type: unknown; props: { basePath?: string; page?: string; workspaceId?: string; accountSignedIn?: boolean; catalog?: WebsiteCatalogPage; catalogReturn?: string; catalogSearch?: string; product?: WebsiteCatalogProduct; productTemplateId?: string; quoteProduct?: WebsiteCatalogProduct; token?: string; children?: [Element, Element] } };
   const mints: [string, string][] = [];
   const catalogReader = {
     readWebsiteCatalog: async (id: string, options: { page: number; query?: string }) => { catalogReads.push([id, options.page, options.query]); return catalog; },
@@ -122,13 +127,16 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   };
   const commerce = load<typeof import("../lib/data/website-page-commerce.ts")>("lib/data/website-page-commerce.ts", {
     "server-only": {}, "@/lib/portal-website-design": websiteTools, "@/lib/portal-website-blocks": websiteBlocks,
-    "@/lib/website-catalog": catalogTools, "@/lib/data/website-catalog": catalogReader,
+    "@/lib/website-catalog": catalogTools, "@/lib/data/website-catalog": catalogReader, "@/lib/website-page-templates": websitePageTemplates,
   });
   type SearchParams = import("../lib/data/website-page-commerce.ts").WebsiteSearchParams;
   const { PublicWebsitePage } = load<{ PublicWebsitePage: (props: { params: Promise<{ workspaceId: string; page?: string[] }>; searchParams?: Promise<SearchParams> }) => Promise<Element> }>("components/public-website-page.tsx", {
     "next/server": { connection: async () => {} }, "next/navigation": { notFound: () => { throw new Error("not-found"); } },
     "next/headers": { headers: async () => new Headers({ host: "crm.test:443" }) },
-    "@/lib/data/public-website": { getPublicWebsite: async (id: string) => { assert.equal(id, tenantA); reads++; return published ? websiteTools.publicWebsiteDesign(design) : null; } },
+    "@/lib/data/public-website": { readPublicWebsitePublication: async (id: string) => {
+      assert.equal(id, tenantA); reads++;
+      return published ? { status: "published", design: websiteTools.publicWebsiteDesign(design), productTemplateAssignments: design.website?.productTemplateAssignments } : { status: "unpublished" };
+    } },
     "@/lib/data/website-catalog": catalogReader,
     "@/lib/data/website-customer-account": { readWebsiteCustomerAccount: async (id: string) => { assert.equal(id, tenantA); return signedIn ? { id: "customer", email: "customer@example.test" } : null; } },
     "@/lib/data/website-page-commerce": commerce,
@@ -161,6 +169,8 @@ test("public website pages reject unpublished, hidden and invalid pages while ac
   const [detail, productReporter] = (await visit(["products", product.segment], { from: "products", section: "products", productsPage: "2", q: "PLA" })).props.children!;
   assert.equal(detail.props.basePath, `/website/${tenantA}`);
   assert.equal(detail.props.product, product);
+  assert.equal(detail.props.productTemplateId, templateId);
+  assert.doesNotMatch(JSON.stringify(home.props), /productTemplateAssignments|Technical layout/);
   assert.equal(detail.props.catalog, undefined);
   assert.equal(detail.props.catalogReturn, `/website/${tenantA}/products?q=PLA&productsPage=2#section-products`);
   assert.equal(productReporter.type, "website-performance");
@@ -271,11 +281,71 @@ function createWebsiteRenderer() {
     "@/components/portal-website-elements": { PortalWebsiteElements: () => null },
     "@/components/website-chat": { WebsiteChat: ({ workspaceId }: { workspaceId: string }) => createElement("section", { "data-guest-chat": workspaceId }) },
     "@/lib/website-page-content": websitePageContent,
+    "@/lib/website-page-templates": websitePageTemplates,
+    "@/lib/website-product-templates": websiteProductTemplates,
     "@/components/portal-website-quote-cart": load("components/portal-website-quote-cart.tsx", { "@/lib/website-catalog": catalogTools }),
     "./portal-website.css": {},
   });
   return (props: React.ComponentProps<typeof PortalWebsite>) => renderToStaticMarkup(createElement(PortalWebsite, props));
 }
+
+test("product templates change only assigned detail layouts and preserve live product data", () => {
+  const renderWebsite = createWebsiteRenderer();
+  const draft = designTools.defaultPortalDesign();
+  draft.website = websiteTools.portalWebsiteDesign(draft);
+  draft.website.pages[0].sections.push(websiteTools.createWebsiteSection("products", "catalog"));
+  draft.website.pages.push({ id: "product", title: "Product page", enabled: true, sections: [websiteTools.createWebsiteSection("text", "default-info")] });
+  const templateId = "product-template-technical";
+  const product = { sku: "PLA", segment: "~UExB", name: "Technical PLA", material: "PLA", diameter: "1.75 mm", weight: "1 kg", colors: [], imageUrl: "" };
+  draft.website.productTemplateAssignments = { [product.segment]: templateId };
+  draft.website.productTemplates = [
+    { id: templateId, name: "Technical layout", sections: [websiteTools.createWebsiteSection("text", "technical-info")] },
+    { id: "product-template-private", name: "Unassigned", sections: [websiteTools.createWebsiteSection("text", "private-info")] },
+  ];
+  const design = websiteTools.publicWebsiteDesign(designTools.portalDesignSchema.parse(draft));
+  assert.doesNotMatch(JSON.stringify(design), /private-info|Technical layout|productTemplateAssignments/);
+  const page = `products/${product.segment}`;
+  const selected = renderWebsite({ design, page, product, productTemplateId: templateId });
+  assert.match(selected, /Technical PLA/);
+  assert.match(selected, /id="section-technical-info"/);
+  assert.doesNotMatch(selected, /id="section-default-info"/);
+  const fallback = renderWebsite({ design, page, product, productTemplateId: "product-template-missing" });
+  assert.match(fallback, /Technical PLA/);
+  assert.match(fallback, /id="section-default-info"/);
+  assert.doesNotMatch(fallback, /id="section-technical-info"/);
+  assert.match(renderWebsite({ design: draft, page, product, preview: true }), /id="section-technical-info"/);
+});
+
+test("assigned page templates render shared sections around each page's own content and stay private when unused", () => {
+  const renderWebsite = createWebsiteRenderer();
+  const draft = designTools.defaultPortalDesign("Test website");
+  const website = websiteTools.portalWebsiteDesign(draft);
+  draft.website = website;
+  const templateId = "page-template-resource";
+  website.pageTemplates = [
+    { id: templateId, name: "Resource", layout: "wide", sections: [websiteTools.createWebsiteSection("products", "shared-products")] },
+    { id: "page-template-staging", name: "Draft layout", layout: "default", sections: [websiteTools.createWebsiteSection("text", "staging-only")] },
+  ];
+  for (const page of website.pages.filter(page => page.id !== "home")) {
+    page.templateId = templateId;
+    page.bodyHtml = `<p>Page text for ${page.id}</p>`;
+  }
+  assert.equal(websiteTools.websitePageHasCatalog(website, "pages/about"), true);
+  const published = websiteTools.publicWebsiteDesign(designTools.portalDesignSchema.parse(draft));
+  assert.equal(published.website?.pageTemplates, undefined);
+  assert.equal(published.website?.pages[1].sections, published.website?.pages[2].sections);
+  assert.doesNotMatch(JSON.stringify(published), /staging-only|Draft layout|page-template-resource/);
+  for (const [design, preview] of [[draft, true], [published, false]] as const) {
+    const about = renderWebsite({ design, preview, page: "pages/about" });
+    const contact = renderWebsite({ design, preview, page: "pages/contact" });
+    assert.match(about, /data-layout="wide"/);
+    assert.match(about, /id="section-shared-products"/);
+    assert.match(contact, /id="section-shared-products"/);
+    assert.match(about, /Page text for about/);
+    assert.match(contact, /Page text for contact/);
+    assert.doesNotMatch(about, /id="section-about"|Page text for contact/);
+  }
+});
 
 test("the website blog renders linked posts and escapes article text on platform and custom domains", () => {
   const renderWebsite = createWebsiteRenderer();

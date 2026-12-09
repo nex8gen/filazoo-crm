@@ -44,7 +44,7 @@ function isLibraryRasterImage(source: string) {
   return Boolean(library && libraryImageExtension.test(library[2]));
 }
 
-function productSkuSegment(sku: string) {
+export function websiteProductSegment(sku: string) {
   if (!sku.trim() || sku.length > 200 || /[\u0000-\u001f\u007f]/u.test(sku)) return undefined;
   return `~${Buffer.from(sku, "utf8").toString("base64url")}`;
 }
@@ -52,11 +52,11 @@ function productSkuSegment(sku: string) {
 function productSkuFromSegment(segment: string) {
   if (!websiteProductSegmentPattern.test(segment)) return undefined;
   const sku = Buffer.from(segment.slice(1), "base64url").toString("utf8");
-  return productSkuSegment(sku) === segment ? sku : undefined;
+  return websiteProductSegment(sku) === segment ? sku : undefined;
 }
 
 function imageSkuSegment(sku: string) {
-  return productImageSkuPattern.test(sku) ? sku : productSkuSegment(sku);
+  return productImageSkuPattern.test(sku) ? sku : websiteProductSegment(sku);
 }
 
 function imageSkuFromSegment(segment: string) {
@@ -92,10 +92,20 @@ function publicSpec(value: string | null, max: number) {
 function projectProduct(row: CatalogRow, workspaceId: string, previewUserId?: string): WebsiteCatalogProduct {
   const colors = (row.color || "").split(",").map(color => publicSpec(color, 80)).filter(Boolean);
   return {
-    sku: row.sku, segment: productSkuSegment(row.sku), name: row.name.trim().slice(0, 160),
+    sku: row.sku, segment: websiteProductSegment(row.sku), name: row.name.trim().slice(0, 160),
     material: publicSpec(row.material, 100), diameter: publicSpec(row.diameter, 50), weight: publicSpec(row.weight, 50),
     colors: [...new Set(colors)].slice(0, 100), imageUrl: catalogImageUrl(row.image_url || "", workspaceId, row.sku, previewUserId),
   };
+}
+
+export async function hasWebsiteCatalogProduct(workspaceId: string, sku: string) {
+  const scope = await catalogScope(workspaceId, true);
+  if (!scope || !websiteProductSegment(sku)) return false;
+  return withWorkspaceContext(scope.workspaceId, async () => {
+    const { data, error } = await websiteProducts(scope.workspaceId, "sku").eq("sku", sku).maybeSingle();
+    if (error) throw new Error("Unable to verify this website product.", { cause: error });
+    return Boolean(data);
+  }, scope.userId);
 }
 
 export async function readWebsiteCatalog(workspaceId: string, options: { preview?: true; page?: number; query?: string; skuOnly?: boolean } = {}): Promise<WebsiteCatalogPage> {

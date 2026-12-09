@@ -43,12 +43,14 @@ export function websiteUsesImage(design: PublicWebsiteDesign, imageUrl: string) 
     return (rendersImage && block.imageUrl === imageUrl) || Boolean(block.children?.some(blockUsesImage));
   }
 
-  return Boolean(design.website?.pages.some(page => page.sections.some(section => {
+  if (!design.website) return false;
+  const layouts = [...design.website.pages, ...(design.website.pageTemplates ?? []), ...(design.website.productTemplates ?? [])];
+  return layouts.some(layout => layout.sections.some(section => {
     const legacyBackground = ["hero", "banner"].includes(section.type) && section.imageUrl;
     if ((legacyBackground || section.style?.backgroundImageUrl) === imageUrl) return true;
     if (!section.blocks && section.type === "image" && section.imageUrl === imageUrl) return true;
     return section.blocks?.some(blockUsesImage);
-  })));
+  }));
 }
 
 async function normalizeWebsiteImage(bytes: Uint8Array, favicon: boolean) {

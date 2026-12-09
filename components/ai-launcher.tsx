@@ -4,11 +4,14 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AiPartner } from "@/components/ai-partner";
 import { HomePromptIcon } from "@/components/home-prompt-icon";
 import { useLanguage } from "@/components/language-provider";
+import { aiPartnerNames } from "@/lib/ai/partner-names";
 import { getPageAiPrompts } from "@/lib/page-ai-prompts";
 import "./ai-launcher.css";
 
 export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect: (mode: "chat" | "agent", prompt?: string) => void }) {
   const { t } = useLanguage();
+  const chatLabel = t(`Open ${aiPartnerNames.chat} (Chat)`);
+  const agentLabel = t(`Open ${aiPartnerNames.agent} (Agent)`);
   const suggestions = getPageAiPrompts(pathname);
   const [expanded, setExpanded] = useState(false);
   const [suggestionMode, setSuggestionMode] = useState<"chat" | "agent">("chat");
@@ -66,7 +69,8 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
         <button
           ref={chatTrigger}
           type="button"
-          aria-label="Open NewAI Chat"
+          aria-label={chatLabel}
+          title={chatLabel}
           aria-expanded={expanded && suggestionMode === "chat"}
           aria-controls={expanded && suggestionMode === "chat" ? promptsId : undefined}
           className="workspace-ai-launcher-option"
@@ -80,7 +84,8 @@ export function AiLauncher({ pathname, onSelect }: { pathname: string; onSelect:
         <button
           id={agentId}
           type="button"
-          aria-label="Open NewAI Agent"
+          aria-label={agentLabel}
+          title={agentLabel}
           aria-hidden={!expanded}
           disabled={!expanded}
           aria-expanded={expanded && suggestionMode === "agent"}

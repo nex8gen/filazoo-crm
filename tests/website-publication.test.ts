@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as marketing from "../lib/marketing.ts";
 import { createWebsiteBlock } from "../lib/portal-website-blocks.ts";
-import { defaultPortalDesign } from "../lib/portal-design.ts";
+import * as portalDesign from "../lib/portal-design.ts";
 import { createPortalTemplate } from "../lib/portal-themes.ts";
 import { portalWebsiteDesign } from "../lib/portal-website-design.ts";
 import * as websiteImages from "../lib/website-image.ts";
@@ -15,7 +15,7 @@ function publicationModule(fetcher: typeof fetch, env: Record<string, string> = 
   const { outputText } = ts.transpileModule(readFileSync(new URL("../lib/website-publication.ts", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
-  const deps: Record<string, unknown> = { "server-only": {}, "./marketing": marketing, "./website-image": websiteImages };
+  const deps: Record<string, unknown> = { "server-only": {}, "./marketing": marketing, "./portal-design": portalDesign, "./website-image": websiteImages };
   vm.runInNewContext(outputText, { exports, require: (name: string) => deps[name], process: { env }, URL, AbortSignal, fetch: fetcher });
   return exports;
 }
@@ -23,7 +23,7 @@ function publicationModule(fetcher: typeof fetch, env: Record<string, string> = 
 const imageUrl = websiteImages.websiteImagePath("29ff5b92-60b9-46c6-918c-8d05daa4299f", "843265ed-1c73-4be0-9f87-a47554e087ef");
 
 function legacyDesign() {
-  const design = defaultPortalDesign();
+  const design = portalDesign.defaultPortalDesign();
   return { ...design, website: portalWebsiteDesign(design) };
 }
 
@@ -31,6 +31,7 @@ test("legacy website content publishes without a network dependency", async () =
   const { requireProductionWebsiteSupport } = publicationModule(async () => assert.fail("Ordinary designs do not need to check production."));
   const design = legacyDesign();
   design.website!.pages[0].sections[0].imageUrl = "https://example.com/hero.jpg";
+  design.website.pages[1].templateId = "wide";
   await requireProductionWebsiteSupport(design);
 });
 
@@ -264,5 +265,58 @@ test("publishing a favicon requires v10 and earlier readers keep their capabilit
   design.website.header = { showChatSupport: true };
   await assert.rejects(capability.requireProductionWebsiteSupport(design), /live website does not support these changes/);
   supportsFavicon = true;
+  await capability.requireProductionWebsiteSupport(design);
+});
+
+test("reusable page templates require a v11 reader and preserve the v10 response", async () => {
+  const baseUrl = "https://filazoo-crm.vercel.app/api/customer/website-publication-capability";
+  const previousUrl = `${baseUrl}?format=workspace-website-design-v10`;
+  let supportsTemplates = false;
+  const capability = publicationModule(async input => {
+    const url = new URL(String(input));
+    assert.equal(url.searchParams.get("format"), "workspace-website-design-v11");
+    return handler.GET(new Request(supportsTemplates ? url : previousUrl));
+  }, { VERCEL_PROJECT_PRODUCTION_URL: new URL(baseUrl).host });
+  const handler = {} as typeof import("../app/api/customer/website-publication-capability/route.ts");
+  const route = readFileSync(new URL("../app/api/customer/website-publication-capability/route.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(route, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  vm.runInNewContext(outputText, { exports: handler, require: () => capability, Response, URL });
+
+  assert.deepEqual(await handler.GET(new Request(previousUrl)).json(), { websitePublicationFormat: "workspace-website-design-v10" });
+  const design = { ...legacyDesign(), faviconUrl: `${imageUrl}${websiteImages.websiteFaviconImageIdSuffix}` };
+  design.website.pageTemplates = [{ id: "page-template-support", name: "Support", layout: "default", sections: [] }];
+  await assert.rejects(capability.requireProductionWebsiteSupport(design), /live website does not support these changes/);
+  supportsTemplates = true;
+  await capability.requireProductionWebsiteSupport(design);
+
+  delete design.website.pageTemplates;
+  design.website.pages[1].templateId = "page-template-support";
+  await capability.requireProductionWebsiteSupport(design);
+});
+
+test("reusable product templates require a v12 reader and preserve the v11 response", async () => {
+  const baseUrl = "https://filazoo-crm.vercel.app/api/customer/website-publication-capability";
+  const previousUrl = `${baseUrl}?format=workspace-website-design-v11`;
+  let supportsTemplates = false;
+  const capability = publicationModule(async input => {
+    const url = new URL(String(input));
+    assert.equal(url.searchParams.get("format"), "workspace-website-design-v12");
+    return handler.GET(new Request(supportsTemplates ? url : previousUrl));
+  }, { VERCEL_PROJECT_PRODUCTION_URL: new URL(baseUrl).host });
+  const handler = {} as typeof import("../app/api/customer/website-publication-capability/route.ts");
+  const route = readFileSync(new URL("../app/api/customer/website-publication-capability/route.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(route, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  vm.runInNewContext(outputText, { exports: handler, require: () => capability, Response, URL });
+
+  assert.deepEqual(await handler.GET(new Request(previousUrl)).json(), { websitePublicationFormat: "workspace-website-design-v11" });
+  const design = legacyDesign();
+  const templateId = "product-template-spools";
+  design.website.productTemplates = [{ id: templateId, name: "Spools", sections: [] }];
+  await assert.rejects(capability.requireProductionWebsiteSupport(design), /live website does not support these changes/);
+  supportsTemplates = true;
+  await capability.requireProductionWebsiteSupport(design);
+
+  delete design.website.productTemplates;
+  design.website.productTemplateAssignments = { "~UExBLTE": templateId };
   await capability.requireProductionWebsiteSupport(design);
 });

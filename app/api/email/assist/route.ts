@@ -3,7 +3,7 @@ import { requireAiFeature } from "@/lib/data/ai-settings";
 import { aiBehaviorInstruction, restrictedAiContext, AiPolicyError } from "@/lib/ai-policy";
 import { requireWorkspaceMember } from "@/lib/auth";
 import { generateGatewayText } from "@/lib/ai/gateway";
-import { aiFailure } from "@/lib/ai/failure-server";
+import { aiFailure, classifyAiFailure } from "@/lib/ai/failure-server";
 import type { AiFailureCode } from "@/lib/ai/failure";
 import {
   applyEmailSignature,
@@ -16,13 +16,19 @@ import {
 import { getEmailTranslationProvider, looksLikeEnglish, translateEmailSegments, translateEnglishEmail } from "@/lib/email-translation";
 import { z } from "zod";
 import { aiLanguageSchema } from "@/lib/ai/language";
-import { buildEmailSummaryInstruction, generateEmailSummary, buildEmailNextStepInstruction, updateEmailSummaryNextStep, parseEmailSummary } from "@/lib/ai/email-summary";
-import { attachSummaryProducts, loadSummaryCatalog, summaryProductContext } from "@/lib/ai/email-summary-products";
-import { researchCustomer } from "@/lib/ai/customer-research";
-import { attachSummaryResearch, loadSummaryResearch } from "@/lib/ai/email-summary-research";
+import {
+  buildEmailCompanyFindingsInstruction, buildEmailNextStepInstruction, buildEmailOverviewInstruction, buildEmailProductFitInstruction, buildEmailSummaryInstruction,
+  generateEmailSummary, generateEmailSummaryNextStep, parseEmailCompanyFindings, parseEmailOverview, parseEmailProductFit, parseEmailSummary, updateEmailSummaryNextStep,
+  type EmailSummaryAssessment,
+} from "@/lib/ai/email-summary";
+import { attachSummaryProducts, loadSummaryCatalog, summaryProductContext, summaryProductMatches } from "@/lib/ai/email-summary-products";
+import { publicResearchUrl, researchCustomer } from "@/lib/ai/customer-research";
+import { attachSummaryResearch, groundSummaryProducts, loadSummaryResearch, summaryResearchEvidence } from "@/lib/ai/email-summary-research";
 import { emailSummaryCacheKey, EmailSummaryPendingError } from "@/lib/ai/email-summary-cache";
 import { savedEmailSummary } from "@/lib/data/email-summary-cache";
-import { matchSummaryProducts } from "@/lib/ai/email-summary-matching";
+import { hasExplicitSummaryProductRequest, matchSummaryProducts } from "@/lib/ai/email-summary-matching";
+import { AiCustomerAccessError } from "@/lib/ai/customer-access";
+import type { EmailSummaryProgress } from "@/lib/ai/email-summary-progress";
 
 export const maxDuration = 120;
 
@@ -34,7 +40,8 @@ const requestSchema = z.object({
   conversationId: z.string().trim().min(1).max(1000).optional(),
   messageTimestamp: z.string().datetime({ offset: true }).optional(),
   mailboxId: z.string().max(500).nullable().optional(),
-  text: z.string().trim().min(1).max(20_000),
+  providerFolder: z.string().max(500).optional(),
+  text: z.string().trim().min(1).max(20_000).optional(),
   subject: z.string().max(500).optional(),
   messageSource: z.enum(["mailbox", "shopify", "crm"]).optional(),
   messageDirection: z.enum(["inbound", "outbound"]).optional(),
@@ -71,6 +78,21 @@ function assistanceFailure(mode: keyof typeof featureNames, cause: unknown, code
   return Response.json({ ok: false, ...failure }, { status, headers: { "Cache-Control": "private, no-store" } });
 }
 
+function emailSummaryAccessDenied() {
+  return Response.json({ ok: false, error: "This email is unavailable for AI analysis. Verify the customer assignment and mailbox access." }, {
+    status: 403, headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+async function optionalSummaryStage<T>(run: () => Promise<T>) {
+  try { return await run(); }
+  catch (error) {
+    // Let the final assessment repair malformed or timed-out intermediate output.
+    if (error instanceof z.ZodError || error instanceof SyntaxError || classifyAiFailure(error) === "timeout") return undefined;
+    throw error;
+  }
+}
+
 export async function POST(request: Request) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]);
 
@@ -78,27 +100,47 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return Response.json({ ok: false, error: "Invalid AI request. Check the message and conversation details." }, { status: 400 });
   }
-  if (parsed.data.mode === "summary" && parsed.data.conversationId && !parsed.data.messageId) {
-    return Response.json({ ok: false, error: "A message ID is required for saved conversation analysis." }, { status: 400 });
+  const requestData = parsed.data;
+  const { mode } = requestData;
+  if (mode === "summary" && (requestData.conversationId || requestData.mailboxId || viewer.role !== "admin") && !requestData.messageId) {
+    return emailSummaryAccessDenied();
+  }
+  if (!requestData.text && !(mode === "summary" && requestData.messageId)) {
+    return Response.json({ ok: false, error: "A message is required for email assistance." }, { status: 400 });
   }
 
   let policy;
   try { policy = await requireAiFeature("email", "emails"); }
   catch (error) {
     if (error instanceof AiPolicyError) return Response.json({ ok: false, error: error.message }, { status: 403 });
-    return assistanceFailure(parsed.data.mode, error, "configuration");
+    return assistanceFailure(mode, error, "configuration");
   }
-  if (parsed.data.mode === "rewrite" && policy.actions.emailDrafts === "deny") return Response.json({ ok: false, error: "AI email drafting is blocked in Settings → AI access & behavior." }, { status: 403 });
-  if (!policy.data.customers) parsed.data.customerProfile = undefined;
-  if (!policy.data.billing && parsed.data.customerProfile) parsed.data.customerProfile.currency = undefined;
-  if (!policy.data.team) parsed.data.assignedManagerName = undefined;
-  if (!policy.data.tasks) parsed.data.currentFollowUpAt = undefined;
-  if (restrictedAiContext(policy)) parsed.data.context = undefined;
-  const { language, mode, text, context, recipient, assignedManagerName, customerProfile, conversationHistory } = parsed.data;
+  if (mode === "rewrite" && policy.actions.emailDrafts === "deny") return Response.json({ ok: false, error: "AI email drafting is blocked in Settings → AI access & behavior." }, { status: 403 });
+  let verified: Awaited<ReturnType<typeof import("@/lib/data/email-summary-context").readEmailSummaryContext>> = null;
+  if (mode === "summary" && requestData.messageId) {
+    try {
+      const { readEmailSummaryContext } = await import("@/lib/data/email-summary-context");
+      verified = await readEmailSummaryContext(viewer, {
+        messageId: requestData.messageId, mailboxId: requestData.mailboxId, providerFolder: requestData.providerFolder,
+      }, policy.data, request.signal);
+      if (!verified) return emailSummaryAccessDenied();
+    } catch (error) {
+      if (error instanceof AiCustomerAccessError) return emailSummaryAccessDenied();
+      return assistanceFailure(mode, error, "context_unavailable");
+    }
+  }
+  const input: z.infer<typeof requestSchema> = verified ? { mode, language: requestData.language, ...verified.input } : requestData;
+  if (!policy.data.customers) input.customerProfile = undefined;
+  if (!policy.data.billing && input.customerProfile) input.customerProfile.currency = undefined;
+  if (!policy.data.team) input.assignedManagerName = undefined;
+  if (!policy.data.tasks) input.currentFollowUpAt = undefined;
+  if (restrictedAiContext(policy)) input.context = undefined;
+  const { language, context, recipient, assignedManagerName, customerProfile, conversationHistory } = input;
+  const text = input.text!;
   if (mode === "translate") {
-    if (parsed.data.segments) {
+    if (input.segments) {
       try {
-        const segments = await translateEmailSegments(parsed.data.segments);
+        const segments = await translateEmailSegments(input.segments);
         return Response.json({ ok: true, segments, provider: getEmailTranslationProvider() }, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
         return assistanceFailure(mode, error);
@@ -120,96 +162,147 @@ export async function POST(request: Request) {
     return assistanceFailure(mode, undefined, "configuration");
   }
 
-  const generateOutput = async (signal: AbortSignal) => {
-    const signature = {
-      name: normalizeSignatureName(assignedManagerName, normalizeSignatureName(viewer.displayName)),
-      title: DEFAULT_EMAIL_TITLE,
-      company: DEFAULT_EMAIL_COMPANY,
-    };
-    const system = mode === "summary" ? `${buildEmailSummaryInstruction(language)}\nCURRENT TIME: ${new Date().toISOString()}\nWORKSPACE TIMEZONE: Asia/Shanghai` : buildEmailRewriteInstruction(signature);
-    const governedSystem = system + aiBehaviorInstruction(policy, true);
-    const [catalog, research] = mode === "summary" ? await Promise.all([loadSummaryCatalog(policy.data.products, async () => {
+  const model = process.env.AI_GATEWAY_EMAIL_MODEL?.trim();
+  const behavior = aiBehaviorInstruction(policy, true);
+  const clock = () => `\nCURRENT TIME: ${new Date().toISOString()}\nWORKSPACE TIMEZONE: Asia/Shanghai`;
+  const generate = (system: string, prompt: string, signal: AbortSignal, options: { correction?: string; maxOutputTokens?: number; userText?: string } = {}) =>
+    generateGatewayText({ usageUserId: viewer.id, task: "email", userText: options.userText,
+      complex: Boolean(options.correction), signal, token: gatewayToken, model,
+      maxOutputTokens: options.maxOutputTokens, systemInstruction: `${system}${behavior}`,
+      prompt: options.correction ? `${prompt}\n\nVALIDATION CORRECTION:\n${options.correction}` : prompt,
+    });
+
+  if (mode === "rewrite") {
+    try {
+      const signature = {
+        name: normalizeSignatureName(assignedManagerName, normalizeSignatureName(viewer.displayName)),
+        title: DEFAULT_EMAIL_TITLE,
+        company: DEFAULT_EMAIL_COMPANY,
+      };
+      const prompt = buildEmailRewritePrompt({ recipient, managerInput: text, customerProfile, conversationHistory, legacyContext: context });
+      const output = applyEmailSignature(await generate(buildEmailRewriteInstruction(signature), prompt, request.signal, { userText: text }), signature);
+      return Response.json({ ok: true, output, provider: "vercel-ai-gateway" }, { headers: { "Cache-Control": "no-store" } });
+    } catch (error) { return assistanceFailure(mode, error); }
+  }
+
+  const [{ withEmailSummaryProgress }, { after }] = await Promise.all([import("@/lib/ai/email-summary-progress"), import("next/server")]);
+  const assertStillAccessible = async () => {
+    try { await verified?.assertAccess(); }
+    catch { throw new AiCustomerAccessError("Unable to verify access to this email."); }
+  };
+  return withEmailSummaryProgress(request, async report => {
+    const { conversationId, messageId, messageTimestamp, messageSource, messageDirection, subject, currentFollowUpAt } = input;
+    const emailEvidence = { subject, messageSource, contact: recipient, conversationHistory, latestMessage: text };
+    const inquiry = { text, messageDirection, conversationHistory };
+    const readCatalog = () => loadSummaryCatalog(policy.data.products, async () => {
       const { listProducts } = await import("@/lib/data/crm");
       return listProducts(undefined, { requireComplete: true });
-    }), loadSummaryResearch({
-      allowed: policy.features.webSearch && policy.data.customers,
-      identity: { name: customerProfile?.companyName, website: customerProfile?.website,
-        country: customerProfile?.country, city: customerProfile?.city },
-      research: async identity => researchCustomer({ identity, language, usageUserId: viewer.id,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
-        questions: ["Verify the exact business identity, products/services, channels and location. Exclude unrelated namesakes.",
-          "Find the two strongest filament material opportunities supported by actual activities; distinguish facts from inference. Include dated scale evidence only when available."],
-      }),
-    })]) : [null, null];
-    const userContent = mode === "summary" ? JSON.stringify({
-      subject: parsed.data.subject,
-      messageSource: parsed.data.messageSource,
-      contact: recipient,
-      customerProfile,
-      conversationHistory,
-      latestMessage: text,
-      currentFollowUpAt: parsed.data.currentFollowUpAt,
-      productCatalog: catalog ? summaryProductContext(catalog) : undefined,
-      requestedProducts: catalog?.status === "available" ? matchSummaryProducts(parsed.data, catalog.products) : undefined,
-      WEB_RESEARCH: research && { ...research, diagnostic: undefined, searchSuggestionsHtml: undefined },
-    }) : buildEmailRewritePrompt({
-      recipient,
-      managerInput: text,
-      customerProfile,
-      conversationHistory,
-      legacyContext: context,
     });
-    const finalizeOutput = async (generate: (correction: string) => Promise<string>) => mode === "summary"
-      ? attachSummaryResearch(attachSummaryProducts(await generateEmailSummary(generate, undefined, language), catalog!, parsed.data), research!)
-      : applyEmailSignature(await generate(""), signature);
-
-    const generateWithGateway = (correction: string) => generateGatewayText({ usageUserId: viewer.id,
-      task: "email", userText: text, complex: Boolean(correction), signal,
-      token: gatewayToken!,
-      model: process.env.AI_GATEWAY_EMAIL_MODEL?.trim(),
-      systemInstruction: governedSystem,
-      prompt: correction ? `${userContent}\n\nVALIDATION CORRECTION:\n${correction}` : userContent,
+    let progress: EmailSummaryProgress = { stage: "email" };
+    const publish = (update: Partial<EmailSummaryProgress>) => {
+      progress = { ...progress, ...update };
+      report?.(progress);
+    };
+    const publishMatches = (assessment: EmailSummaryAssessment) => publish({
+      stage: "next-step",
+      email: { title: assessment.title, summary: assessment.summary, keyPoints: assessment.keyPoints },
+      company: { companyFindings: assessment.companyFindings, research: assessment.research },
+      productMatches: { products: assessment.products, productRecommendations: assessment.productRecommendations,
+        productMatchStatus: assessment.productMatchStatus, unresolvedProducts: assessment.unresolvedProducts },
+    });
+    const nextStepPrompt = (assessment: EmailSummaryAssessment) => JSON.stringify({
+      savedAnalysis: { ...assessment, research: assessment.research && { ...assessment.research, diagnostic: undefined } },
+      conversationHistory, latestMessage: { direction: messageDirection, subject, body: text, timestamp: messageTimestamp }, currentFollowUpAt,
     });
 
-    return finalizeOutput(generateWithGateway);
-  };
+    const generateOutput = async () => {
+      await assertStillAccessible();
+      const signal = AbortSignal.timeout(100_000);
+      const deadline = (ms: number) => AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+      const publicIdentity = { name: customerProfile?.companyName, website: customerProfile?.website,
+        country: customerProfile?.country, city: customerProfile?.city };
+      const readResearch = () => loadSummaryResearch({
+        allowed: policy.features.webSearch && policy.data.customers,
+        identity: publicIdentity,
+        research: identity => researchCustomer({ identity, language, usageUserId: viewer.id, signal: deadline(35_000),
+          questions: ["Verify the exact business identity, products/services, channels and location. Exclude unrelated namesakes.",
+            "Find the two strongest filament material opportunities supported by actual activities; distinguish facts from inference. Include dated scale evidence only when available."],
+          onProgress: report ? ({ sources, queries }) => publish({ sources: sources.filter(source => publicResearchUrl(source.url)), queries }) : undefined,
+        }),
+      });
 
-  try {
-    if (mode === "summary") {
-      const key = emailSummaryCacheKey(parsed.data, policy, viewer.role, process.env.AI_GATEWAY_EMAIL_MODEL?.trim());
-      const { conversationId, ...legacyInput } = parsed.data;
-      const update = conversationId ? {
-        messageId: parsed.data.messageId!,
-        messageTimestamp: parsed.data.messageTimestamp,
-        legacyKey: emailSummaryCacheKey(legacyInput, policy, viewer.role, process.env.AI_GATEWAY_EMAIL_MODEL?.trim()),
-        update: (saved: string) => {
+      if (report) {
+        publish({ stage: "email" });
+        const overview = await optionalSummaryStage(async () => parseEmailOverview(await generate(
+          buildEmailOverviewInstruction(language), JSON.stringify(emailEvidence), deadline(12_000), { maxOutputTokens: 400 },
+        )));
+        await assertStillAccessible();
+        publish({ stage: "company", email: overview });
+      }
+      // Preserve parallel lookups for callers receiving the complete response in one request.
+      const catalogWork = report ? undefined : readCatalog();
+      const research = await readResearch();
+      const webEvidence = { ...research, diagnostic: undefined, searchSuggestionsHtml: undefined };
+      if (report) {
+        const findings = research.status === "complete" && research.sources.length
+          ? await optionalSummaryStage(async () => parseEmailCompanyFindings(await generate(
+            buildEmailCompanyFindingsInstruction(language), JSON.stringify({ WEB_RESEARCH: webEvidence }), deadline(12_000), { maxOutputTokens: 500 },
+          ))) : [];
+        await assertStillAccessible();
+        publish({ stage: "products", sources: research.sources, queries: research.queries,
+          company: findings === undefined ? undefined : summaryResearchEvidence(research, findings) });
+      }
+      const catalog = await (catalogWork ?? readCatalog());
+      const requestedProducts = catalog.status === "available" ? matchSummaryProducts(inquiry, catalog.products) : undefined;
+      if (report && progress.email && progress.company) {
+        const opportunities = catalog.products.length && !hasExplicitSummaryProductRequest(requestedProducts) && research.status === "complete" && research.sources.length
+          ? await optionalSummaryStage(async () => parseEmailProductFit(await generate(
+            buildEmailProductFitInstruction(language), JSON.stringify({ productCatalog: summaryProductContext(catalog),
+              emailOverview: progress.email, companyFindings: progress.company?.companyFindings, WEB_RESEARCH: webEvidence }),
+            deadline(18_000), { maxOutputTokens: 650 },
+          ))) : [];
+        const matches = summaryProductMatches({ productSkus: opportunities?.map(item => item.sku), productRecommendations: opportunities }, catalog, inquiry);
+        const assessment = { ...progress.email, ...progress.company, ...matches, ...groundSummaryProducts(matches, progress.company.research, true) };
+        await assertStillAccessible();
+        publishMatches(assessment);
+        return generateEmailSummaryNextStep(assessment,
+          correction => generate(`${buildEmailNextStepInstruction(language, true)}${clock()}`, nextStepPrompt(assessment), signal, { correction, userText: text }),
+          undefined, language, true);
+      }
+
+      const userContent = JSON.stringify({ ...emailEvidence, customerProfile, currentFollowUpAt,
+        productCatalog: summaryProductContext(catalog), requestedProducts, WEB_RESEARCH: webEvidence,
+      });
+      const output = await generateEmailSummary(correction => generate(`${buildEmailSummaryInstruction(language)}${clock()}`, userContent, signal, { correction, userText: text }), undefined, language);
+      const final = attachSummaryResearch(attachSummaryProducts(output, catalog, inquiry), research, Boolean(report || verified));
+      if (report) {
+        await assertStillAccessible();
+        publishMatches(parseEmailSummary(final));
+      }
+      return final;
+    };
+
+    try {
+      const key = emailSummaryCacheKey(input, policy, viewer.role, model, verified?.accessScope);
+      const update = conversationId && messageId ? {
+        messageId, messageTimestamp,
+        update: async (saved: string) => {
+          await assertStillAccessible();
           const signal = AbortSignal.timeout(100_000);
-          const savedAnalysis = parseEmailSummary(saved);
-          return updateEmailSummaryNextStep(saved, correction => generateGatewayText({
-            usageUserId: viewer.id, task: "email", userText: text, complex: Boolean(correction), signal,
-            token: gatewayToken!, model: process.env.AI_GATEWAY_EMAIL_MODEL?.trim(),
-            systemInstruction: `${buildEmailNextStepInstruction(language)}\nCURRENT TIME: ${new Date().toISOString()}\nWORKSPACE TIMEZONE: Asia/Shanghai${aiBehaviorInstruction(policy, true)}`,
-            prompt: JSON.stringify({ savedAnalysis: { ...savedAnalysis, research: savedAnalysis.research && { ...savedAnalysis.research, diagnostic: undefined } }, conversationHistory,
-              latestMessage: { direction: parsed.data.messageDirection, subject: parsed.data.subject, body: text, timestamp: parsed.data.messageTimestamp },
-              currentFollowUpAt: parsed.data.currentFollowUpAt, ...(correction ? { validationCorrection: correction } : {}),
-            }),
-          }), undefined, language);
+          const previous = parseEmailSummary(saved);
+          publishMatches(previous);
+          const prompt = nextStepPrompt(previous);
+          return updateEmailSummaryNextStep(saved, correction => generate(`${buildEmailNextStepInstruction(language)}${clock()}`, prompt, signal, { correction, userText: text }), undefined, language);
         },
       } : undefined;
-      // Continue to save an already paid-for result when the reader navigates away.
-      const result = await savedEmailSummary(viewer, key, () => generateOutput(AbortSignal.timeout(100_000)), update ? false : parsed.data.refreshSummary, update);
-      // Catalog display metadata stays current without repeating research or AI.
-      // Conversation assessments retain their original product selections too.
-      const output = result.cached && !conversationId ? attachSummaryProducts(result.output, await loadSummaryCatalog(policy.data.products, async () => {
-        const { listProducts } = await import("@/lib/data/crm");
-        return listProducts(undefined, { requireComplete: true });
-      }), parsed.data) : JSON.stringify(parseEmailSummary(result.output));
-      return Response.json({ ok: true, ...result, output, provider: "vercel-ai-gateway" }, { headers: { "Cache-Control": "no-store" } });
+      const result = await savedEmailSummary(viewer, key, generateOutput, update ? false : input.refreshSummary, update);
+      const output = result.cached && !conversationId ? attachSummaryProducts(result.output, await readCatalog(), inquiry) : JSON.stringify(parseEmailSummary(result.output));
+      await assertStillAccessible();
+      return Response.json({ ok: true, ...result, output, provider: "vercel-ai-gateway" }, { headers: { "Cache-Control": "private, no-store" } });
+    } catch (error) {
+      if (error instanceof AiCustomerAccessError) return emailSummaryAccessDenied();
+      if (error instanceof EmailSummaryPendingError) return Response.json({ ok: false, pending: true }, { status: 202, headers: { "Cache-Control": "no-store", "Retry-After": "2" } });
+      return assistanceFailure(mode, error, error instanceof z.ZodError || error instanceof SyntaxError ? "incomplete_output" : undefined);
     }
-    const output = await generateOutput(request.signal);
-    return Response.json({ ok: true, output, provider: "vercel-ai-gateway" }, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    if (error instanceof EmailSummaryPendingError) return Response.json({ ok: false, pending: true }, { status: 202, headers: { "Cache-Control": "no-store", "Retry-After": "2" } });
-    return assistanceFailure(mode, error, error instanceof z.ZodError || error instanceof SyntaxError ? "incomplete_output" : undefined);
-  }
+  }, after);
 }

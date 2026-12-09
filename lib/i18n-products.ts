@@ -1,4 +1,13 @@
 export const zhCNProducts: Record<string, string> = {
+  "Website template": "网站模板",
+  "Applies to this product on the live website.": "应用于正式网站上的此产品。",
+  "Applies when the website is published.": "网站发布后生效。",
+  "Save template": "保存模板",
+  "Product template saved.": "产品模板已保存。",
+  "Unable to save the product template.": "无法保存产品模板。",
+  "Choose a valid product and template.": "请选择有效的产品和模板。",
+  "This product is unavailable on the website.": "此产品未在网站上提供。",
+  "Choose an available product template.": "请选择可用的产品模板。",
   "We could not load this product. Please try again.": "无法加载此产品，请重试。",
   "Loading product details": "正在加载产品详情",
   "Product not found or you do not have access to it.": "未找到产品，或您无权访问。",

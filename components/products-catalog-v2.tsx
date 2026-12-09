@@ -32,6 +32,7 @@ import { manualStockTotal } from "@/lib/shared-product-inventory";
 import { MAX_PRODUCT_MEDIA } from "@/lib/product-images";
 import { isProductVideo, productMediaCover } from "@/lib/product-media";
 import { ProductSheet, useProductProfileSheet } from "@/components/product-profile-sheet";
+import { ProductWebsiteTemplate, type ProductWebsiteTemplateSettings } from "@/components/product-website-template";
 import { inventoryLabel } from "@/lib/product-inventory";
 import { validVariantPrice } from "@/lib/product-pricing";
 import "./product-editor.css";
@@ -91,12 +92,13 @@ function Field({ label, id, children }: { label: string; id: string; children: R
   return <div className="space-y-2"><Label htmlFor={id}>{label}</Label>{children}</div>;
 }
 
-export function ProductEditor({ product, open = true, onOpenChange, canWrite, mode, onSaved, fullPage = false, onBusyChange, onDownload }: {
+export function ProductEditor({ product, open = true, onOpenChange, canWrite, mode, onSaved, fullPage = false, onBusyChange, onDownload, websiteTemplate }: {
   product: Product | null;
   open?: boolean;
   fullPage?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onDownload?: () => void;
+  websiteTemplate?: ProductWebsiteTemplateSettings;
   onOpenChange: (open: boolean) => void;
   canWrite: boolean;
   mode: DataMode;
@@ -108,6 +110,7 @@ export function ProductEditor({ product, open = true, onOpenChange, canWrite, mo
   const usesSharedInventory = mode === "live" && (!product || Boolean(sharedStock));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
   const [title, setTitle] = useState(product?.name ?? "");
   const [sku, setSku] = useState(product?.sku ?? "");
   const [currency, setCurrency] = useState(product?.currency ?? (product?.price.startsWith("€") ? "EUR" : product?.price.startsWith("£") ? "GBP" : /[¥￥]|CNY|CN¥/.test(product?.price ?? "") ? "CNY" : "USD"));
@@ -119,15 +122,16 @@ export function ProductEditor({ product, open = true, onOpenChange, canWrite, mo
     : [{ minimumQuantity: "1", price: amount(product?.price ?? "0") }]);
   const [uploadCount, setUploadCount] = useState(0);
   const uploading = uploadCount > 0;
+  const busy = saving || uploading || savingTemplate;
   useEffect(() => {
-    onBusyChange?.(saving || uploading);
+    onBusyChange?.(busy);
     return () => onBusyChange?.(false);
-  }, [onBusyChange, saving, uploading]);
+  }, [onBusyChange, busy]);
   const onImageBusyChange = (busy: boolean) => setUploadCount((count) => count + (busy ? 1 : -1));
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canWrite || saving || uploading) return;
+    if (!canWrite || busy) return;
     if (!variants.length || variants.some((variant) => !variant.name.trim() || !variant.sku.trim())) {
       setError("Every variant needs a name and SKU.");
       return;
@@ -169,7 +173,7 @@ export function ProductEditor({ product, open = true, onOpenChange, canWrite, mo
   const contents = <div className="product-editor">
       <div className="product-editor-heading">
         <h2 title={title}>
-          <Button type="button" variant="ghost" className="product-title-back variant-workspace-back" data-product-title-back aria-label={`Back from ${title || "Untitled product"}`} disabled={saving || uploading} onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="ghost" className="product-title-back variant-workspace-back" data-product-title-back aria-label={`Back from ${title || "Untitled product"}`} disabled={busy} onClick={() => onOpenChange(false)}>
             <ChevronLeft aria-hidden="true" />
             <span className="variant-workspace-back-text" aria-hidden="true">
               <span className="variant-workspace-back-name">{title || "Untitled product"}</span>
@@ -177,13 +181,13 @@ export function ProductEditor({ product, open = true, onOpenChange, canWrite, mo
             </span>
           </Button>
         </h2>
-        <Select value={active ? "true" : "false"} onValueChange={value => setActive(value !== "false")} disabled={!canWrite || saving || uploading}>
+        <Select value={active ? "true" : "false"} onValueChange={value => setActive(value !== "false")} disabled={!canWrite || busy}>
           <SelectTrigger id="product-status" aria-label="Product status" size="sm" className={`product-status-trigger ${active ? "bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-primary dark:hover:bg-primary/90" : "bg-cyan-200 text-cyan-950 hover:bg-cyan-300 dark:bg-cyan-900 dark:text-cyan-100 dark:hover:bg-cyan-800"}`}><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="true">Active</SelectItem><SelectItem value="false">Draft</SelectItem></SelectContent>
         </Select>
       </div>
       <form onSubmit={submit} className="product-editor-form">
-        <fieldset disabled={saving || uploading} className="contents">
+        <fieldset disabled={busy} className="contents">
         <input type="hidden" name="variants" />
         <input type="hidden" name="stockStatus" value={product?.stockStatus ?? "Not specified"} />
         <input type="hidden" name="manualInventory" value={product?.manualInventory ?? ""} />
@@ -197,28 +201,30 @@ export function ProductEditor({ product, open = true, onOpenChange, canWrite, mo
             <Field label="SKU" id="product-sku"><Input id="product-sku" name="sku" value={sku} onChange={event => setSku(event.target.value)} placeholder="PLA-CUSTOM" required readOnly={Boolean(product)} disabled={!canWrite} /></Field>
             <Field label="Material" id="product-material"><Input id="product-material" name="material" defaultValue={product?.material} placeholder="PLA" required disabled={!canWrite} /></Field>
           </div>
-          <div className="space-y-2"><Label>Description</Label><input type="hidden" name="description" value={description} /><ProductDescriptionEditor value={description} onChange={setDescription} disabled={!canWrite || saving || uploading} /></div>
-          <div className="space-y-3"><Label>Media</Label><input type="hidden" name="imageUrl" value={productMediaCover(mediaUrls) ?? ""} /><input type="hidden" name="mediaUrls" value={JSON.stringify(mediaUrls)} /><ProductMediaGallery value={mediaUrls} onChange={setMediaUrls} disabled={!canWrite || saving || uploading} mode={mode} onBusyChange={onImageBusyChange} /></div>
+          <div className="space-y-2"><Label>Description</Label><input type="hidden" name="description" value={description} /><ProductDescriptionEditor value={description} onChange={setDescription} disabled={!canWrite || busy} /></div>
+          <div className="space-y-3"><Label>Media</Label><input type="hidden" name="imageUrl" value={productMediaCover(mediaUrls) ?? ""} /><input type="hidden" name="mediaUrls" value={JSON.stringify(mediaUrls)} /><ProductMediaGallery value={mediaUrls} onChange={setMediaUrls} disabled={!canWrite || busy} mode={mode} onBusyChange={onImageBusyChange} /></div>
         </Card>
 
-        <ProductVolumePricing tiers={pricing} onChange={setPricing} currency={currency} onCurrencyChange={setCurrency} canWrite={canWrite} disabled={!canWrite || saving || uploading} />
+        {product && websiteTemplate && <ProductWebsiteTemplate key={product.sku} sku={product.sku} settings={websiteTemplate} disabled={!canWrite || busy} onBusyChange={setSavingTemplate} />}
 
-        <ProductVariantsEditor variants={variants} onChange={setVariants} sku={sku} productName={title} productImage={productMediaCover(mediaUrls)} sharedInventory={usesSharedInventory} savedVariants={product?.variants ?? []} currency={currency} basePrice={pricing[0]?.price ?? "0"} mediaUrls={mediaUrls.filter(url => !isProductVideo(url))} disabled={!canWrite || saving || uploading} mode={mode} onBusyChange={onImageBusyChange} />
+        <ProductVolumePricing tiers={pricing} onChange={setPricing} currency={currency} onCurrencyChange={setCurrency} canWrite={canWrite} disabled={!canWrite || busy} />
+
+        <ProductVariantsEditor variants={variants} onChange={setVariants} sku={sku} productName={title} productImage={productMediaCover(mediaUrls)} sharedInventory={usesSharedInventory} savedVariants={product?.variants ?? []} currency={currency} basePrice={pricing[0]?.price ?? "0"} mediaUrls={mediaUrls.filter(url => !isProductVideo(url))} disabled={!canWrite || busy} mode={mode} onBusyChange={onImageBusyChange} />
         </fieldset>
         {error ? <NotificationToast>{error}</NotificationToast> : null}
-        <div className="product-editor-footer">{onDownload ? <Button type="button" variant="outline" disabled={saving || uploading} onClick={onDownload}><FileDown />Download saved product PDF</Button> : null}<div className="flex items-center gap-2"><Button type="button" variant="outline" disabled={saving || uploading} onClick={() => onOpenChange(false)}>Close</Button>{canWrite ? <Button type="submit" disabled={saving || uploading}>{uploading ? "Uploading image…" : saving ? "Saving…" : product ? "Save changes" : "Add product"}</Button> : null}</div></div>
+        <div className="product-editor-footer">{onDownload ? <Button type="button" variant="outline" disabled={busy} onClick={onDownload}><FileDown />Download saved product PDF</Button> : null}<div className="flex items-center gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Close</Button>{canWrite ? <Button type="submit" disabled={busy}>{uploading ? "Uploading image…" : saving ? "Saving…" : product ? "Save changes" : "Add product"}</Button> : null}</div></div>
       </form>
   </div>;
-  return fullPage ? contents : <ProductSheet title={product?.name ?? "Add product"} open={open} onOpenChange={(nextOpen) => { if (!saving && !uploading) onOpenChange(nextOpen); }}>{contents}</ProductSheet>;
+  return fullPage ? contents : <ProductSheet title={product?.name ?? "Add product"} open={open} onOpenChange={(nextOpen) => { if (!busy) onOpenChange(nextOpen); }}>{contents}</ProductSheet>;
 }
 
-export function ProductDetail({ product, mode }: { product: Product; mode: DataMode }) {
+export function ProductDetail({ product, mode, websiteTemplate }: { product: Product; mode: DataMode; websiteTemplate?: ProductWebsiteTemplateSettings }) {
   const router = useRouter();
   const panel = useProductProfileSheet();
   const [downloadOpen, setDownloadOpen] = useState(false);
   return <div className="product-detail mx-auto w-full max-w-5xl space-y-5 pb-8">
     <Link href="/products" data-product-back className="text-sm text-muted-foreground hover:text-foreground">← All products</Link>
-    <ProductEditor key={`${product.sku}-${product.overrideVersion ?? "base"}`} product={product} canWrite mode={mode} fullPage onBusyChange={panel?.setBusy} onDownload={() => setDownloadOpen(true)} onSaved={() => router.refresh()} onOpenChange={() => panel ? panel.close() : router.push("/products")} />
+    <ProductEditor key={`${product.sku}-${product.overrideVersion ?? "base"}`} product={product} canWrite mode={mode} websiteTemplate={websiteTemplate} fullPage onBusyChange={panel?.setBusy} onDownload={() => setDownloadOpen(true)} onSaved={() => router.refresh()} onOpenChange={() => panel ? panel.close() : router.push("/products")} />
     {downloadOpen ? <CatalogDownloadDialog products={[product]} open onOpenChange={setDownloadOpen} /> : null}
   </div>;
 }

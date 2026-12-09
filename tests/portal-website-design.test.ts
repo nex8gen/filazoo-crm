@@ -10,6 +10,7 @@ import * as websiteBlocks from "../lib/portal-website-blocks.ts";
 import * as websitePresentation from "../lib/portal-website-presentation.ts";
 import * as websiteRoutes from "../lib/portal-website-routes.ts";
 import * as websiteCatalog from "../lib/website-catalog.ts";
+import * as websitePageTemplates from "../lib/website-page-templates.ts";
 import { websiteFaviconImageIdSuffix, websiteImagePath } from "../lib/website-image.ts";
 import type { WebsiteSearchParams } from "../lib/data/website-page-commerce.ts";
 import type { WebsiteCatalogPage, WebsiteCatalogProduct } from "../lib/website-catalog.ts";
@@ -205,6 +206,9 @@ test("domain website rendering uses only its own website account and keeps priva
   design.heading = "Private account heading";
   design.website = website.portalWebsiteDesign(design);
   design.website.pages[0].sections.push(website.createWebsiteSection("products", "products"));
+  const templateId = "product-template-technical";
+  design.website.productTemplates = [{ id: templateId, name: "Technical layout", sections: [website.createWebsiteSection("text", "technical-details")] }];
+  design.website.productTemplateAssignments = { [product.segment]: templateId };
   design.website.blogPosts = [
     { id: "news", slug: "local-news", title: "Local news", excerpt: "", body: "Website update", enabled: true },
     { id: "hidden", slug: "hidden-news", title: "Hidden news", excerpt: "", body: "Private blog content", enabled: false },
@@ -219,12 +223,11 @@ test("domain website rendering uses only its own website account and keeps priva
     "@/lib/billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, "tenant-a"); assert.equal(feature, "website"); return hasWebsite; } },
     "@/lib/data/public-website": {
       readPublicWebsitePublication: async (id: string) => {
-        assert.equal(id, "tenant-a");
+        if (id !== "tenant-a") return { status: "unavailable" };
         if (!published) return { status: "unpublished" };
         if (!hasWebsite || !validPublication) return { status: "unavailable" };
-        return { status: "published", design: website.publicWebsiteDesign(design) };
+        return { status: "published", design: website.publicWebsiteDesign(design), productTemplateAssignments: design.website?.productTemplateAssignments };
       },
-      getPublicWebsite: async (id: string) => id === "tenant-a" && published && hasWebsite && validPublication ? website.publicWebsiteDesign(design) : null,
     },
     "@/lib/data/website-catalog": {
       readWebsiteCatalog: async (id: string, options: { page: number; query?: string; skuOnly?: boolean }) => {
@@ -244,6 +247,7 @@ test("domain website rendering uses only its own website account and keeps priva
     "@/lib/portal-website-design": website,
     "@/lib/portal-website-blocks": websiteBlocks,
     "@/lib/website-catalog": websiteCatalog,
+    "@/lib/website-page-templates": websitePageTemplates,
     "@/lib/portal-website-routes": websiteRoutes,
     "@/lib/portal-website-presentation": websitePresentation,
     "@/components/portal-website": { PortalWebsite: "website" },
@@ -251,7 +255,7 @@ test("domain website rendering uses only its own website account and keeps priva
     "@/lib/website-performance-token": { mintWebsitePerformanceToken: (workspaceId: string, hostname: string) => { mints.push([workspaceId, hostname]); return "signed"; } },
     "@/components/website-performance-reporter": { WebsitePerformanceReporter: "website-performance" },
   };
-  type Website = { type: string; props: { design: unknown; accountSignedIn?: boolean; catalog?: WebsiteCatalogPage; product?: WebsiteCatalogProduct; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogReturn?: string; quoteProduct?: WebsiteCatalogProduct } };
+  type Website = { type: string; props: { design: unknown; accountSignedIn?: boolean; catalog?: WebsiteCatalogPage; product?: WebsiteCatalogProduct; productTemplateId?: string; catalogSearch?: string; catalogSkuOnly?: boolean; catalogUnavailable?: boolean; catalogReturn?: string; quoteProduct?: WebsiteCatalogProduct } };
   type Reporter = { type: string; props: { token: string } };
   type WebsiteRender = Promise<{ type: string; props: { children: [Website, Reporter | null]; workspaceId?: string; page?: string } }>;
   function load<T>(path: string) {
@@ -286,6 +290,7 @@ test("domain website rendering uses only its own website account and keeps priva
   assert.equal(detail.props.children[0].props.product, product);
   assert.equal(detail.props.children[0].props.catalog, undefined);
   assert.equal(detail.props.children[0].props.catalogReturn, "/products?q=PETG&sku=1&productsPage=2#section-products");
+  assert.equal(detail.props.children[0].props.productTemplateId, templateId);
   await assert.rejects(PortalDomainPage({ page: "products/~bWlzc2luZw" }), /not-found/);
   await assert.rejects(PortalDomainPage({ page: "blog/hidden-news" }), /not-found/);
   published = false;

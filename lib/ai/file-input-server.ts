@@ -39,6 +39,21 @@ function officeText(bytes: Uint8Array) {
   }).join("\n\n");
 }
 
+/** Extract plain text and supported Office archives without running document content. */
+export function extractProviderFileText(name: string, bytes: Uint8Array) {
+  const unsupported = "This format is attached, but its contents cannot be read by the AI. Ask for a PDF, image or text export if needed.";
+  if (/\.(docx|xlsx|pptx|odt|ods|odp)$/i.test(name)) {
+    try { return { text: officeText(bytes), limitation: unsupported }; }
+    catch { return { text: null, limitation: "The document could not be read (it may be damaged, encrypted or exceed extraction limits). Ask for a PDF or text export." }; }
+  }
+  try {
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+    const decoded = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    if (!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(decoded)) return { text: decoded, limitation: unsupported };
+  } catch { /* Binary and legacy formats are never guessed or executed. */ }
+  return { text: null, limitation: unsupported };
+}
+
 /** Provider-neutral file handling: PDF/vision parts or bounded extracted text. */
 export async function prepareProviderFiles(files: ProviderFile[]): Promise<ProviderFilePart[]> {
   const parts: ProviderFilePart[] = [];
@@ -57,18 +72,7 @@ export async function prepareProviderFiles(files: ProviderFile[]): Promise<Provi
         continue;
       } catch { /* Unsupported image codecs remain attached with an honest limitation. */ }
     }
-    let text: string | null = null;
-    let limitation = "This format is attached, but its contents cannot be read by the AI. Ask for a PDF, image or text export if needed.";
-    if (/\.(docx|xlsx|pptx|odt|ods|odp)$/i.test(file.name)) {
-      try { text = officeText(bytes); }
-      catch { limitation = "The document could not be read (it may be damaged, encrypted or exceed extraction limits). Ask for a PDF or text export."; }
-    } else {
-      try {
-        const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
-        const decoded = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-        if (!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(decoded)) text = decoded;
-      } catch { /* Binary and legacy formats are never guessed or executed. */ }
-    }
+    const { text, limitation } = extractProviderFileText(file.name, bytes);
     parts.push({ type: "text", text: `${label}\n${text !== null ? JSON.stringify({ status: "extracted text", text: text.slice(0, MAX_EXTRACTED_CHARS), truncated: text.length > MAX_EXTRACTED_CHARS }) : JSON.stringify({ status: "unreadable", limitation })}` });
   }
   return parts;

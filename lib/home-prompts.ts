@@ -44,49 +44,41 @@ export const homePrompts = [
 
 export type HomePrompt = typeof homePrompts[number];
 
-/** Workspace owners see these read-only questions on Home. */
-export const ownerHomePrompts = [
+const ownerStarters = [
   {
-    id: "teamPerformance", label: "Who is falling behind?", labelZh: "谁的业绩正在落后？", icon: "list",
-    description: "Compare the team's sales results over the last 30 days.", descriptionZh: "对比团队过去 30 天的销售业绩。",
-    prompt: "Who is falling behind? Compare active sales teammates over the last 30 days with the preceding 30 days. Use confirmed sales and orders and account coverage where available. Show meaningful changes in a short table with the evidence and suggested coaching actions. Distinguish low activity from missing data and keep this read-only.",
+    id: "teamPerformance", group: "performance", label: "Who’s improving, and who’s falling behind?", labelZh: "最近谁的业绩在进步，谁在掉队？", icon: "list",
   },
   {
-    id: "keyAccounts", label: "Which key accounts need my help?", labelZh: "哪些大客户需要我介入？", icon: "calendar",
-    description: "Find high-value accounts with a specific reason to intervene.", descriptionZh: "查找有明确介入理由的高价值客户。",
-    prompt: "Which key accounts need my help? Review accessible customer, order, quotation and follow-up records. Identify high-value accounts with a documented risk or a meaningful opportunity that requires intervention. For each priority account, show its value and currency where verified, the reason and evidence, the current owner and a suggested next step. Keep this read-only.",
+    id: "repConversion", group: "performance", label: "Whose conversion rate is dropping, and where are they losing deals?", labelZh: "哪些业务员的转化率下滑了，问题出在哪一步？", icon: "file",
   },
   {
-    id: "winningPlaybook", label: "Whose approach should we replicate?", labelZh: "谁的打法值得推广？", icon: "file",
-    description: "Find sales practices we can test with the rest of the team.", descriptionZh: "寻找可在团队内试行的销售做法。",
-    prompt: "Whose approach should we replicate? Compare recent confirmed outcomes across the team, then look for repeatable practices supported by accessible customer activity. Separate observed behavior from possible explanations and account for differences in sample size and account mix. Distill the supported practices into a small trial, with success measures. Keep this read-only.",
+    id: "salesForecast", group: "performance", label: "Are we on track to hit this month’s target, and which deals would close the gap?", labelZh: "本月目标还能完成吗？还差哪些订单？", icon: "receipt",
   },
   {
-    id: "salesForecast", label: "Can we still hit this month’s target?", labelZh: "本月目标还能完成吗？", icon: "receipt",
-    description: "Check confirmed sales against the target and remaining pace.", descriptionZh: "查看已确认销售额、目标差距和剩余所需进度。",
-    prompt: "Can we still hit this month’s target? Compare month-to-date confirmed sales with a verified month-specific target in the same currency. Show actual sales, the gap, days remaining, required pace and a qualified outlook. If the target is missing, show verified actuals if available and ask me for the target amount and currency. Do not invent a target or probability. Keep this read-only.",
+    id: "stuckDeals", group: "customers", label: "Which key deals are stuck and need my help?", labelZh: "哪些重点商机卡住了，需要我介入？", icon: "calendar",
   },
   {
-    id: "weeklyPriorities", label: "What should we change this week?", labelZh: "本周最该调整什么？", icon: "megaphone",
-    description: "Turn the strongest CRM findings into three priorities.", descriptionZh: "将最重要的 CRM 发现转化为三项工作重点。",
-    prompt: "What should we change this week? Review current sales trends, quotation or order bottlenecks and overdue customer follow-ups. Recommend up to three changes ranked by business impact and urgency. For each, show the strongest evidence, an accountable role, a timing suggestion and a measure of success. Keep this read-only.",
+    id: "overduePayments", group: "customers", label: "Which customers are overdue, and who should we follow up with first today?", labelZh: "哪些客户的款已逾期，今天该先催谁？", icon: "receipt",
   },
   {
-    id: "orderLoss", label: "Where are we losing orders?", labelZh: "哪里正在流失订单？", icon: "package",
-    description: "Check where opportunities are lost or stalled.", descriptionZh: "查看商机在哪些环节流失或停滞。",
-    prompt: "Where are we losing orders? Review accessible quotation, order and customer follow-up records. Separate documented losses or declines from cancellations, expired quotations and active opportunities that may be at risk. Show which stages, customers or products recur in the verified evidence, with supported amounts, record links and specific next steps. Keep this read-only.",
+    id: "decliningAccounts", group: "customers", label: "Which key accounts are buying less and need our attention first?", labelZh: "哪些大客户的采购在减少，值得优先挽回？", icon: "package",
   },
   {
-    id: "productBudget", label: "Which products deserve more budget?", labelZh: "哪些产品值得加预算？", icon: "boxes",
-    description: "Compare demand and inventory evidence before recommending spend.", descriptionZh: "结合需求和库存证据提出预算建议。",
-    prompt: "Which products deserve more budget? Compare products using confirmed order-line demand, accessible quotation or catalog activity, and inventory freshness where available. Use actual margin or campaign cost only when saved and verified. Rank credible candidates, identify supply or evidence gaps, and propose a limited test and success measure. Keep this read-only.",
+    id: "reorderTiming", group: "customers", label: "Which existing customers are due to reorder and should we reach out to?", labelZh: "哪些老客户快到复购时间，该主动联系？", icon: "calendar",
   },
   {
-    id: "europeGrowth", label: "Where is European growth coming from?", labelZh: "欧洲增长来自哪里？", icon: "mail",
-    description: "Compare European markets using the CRM records available.", descriptionZh: "根据可用的 CRM 记录对比欧洲市场。",
-    prompt: "Where is European growth coming from? Compare the last 30 days with the preceding 30 days using verified CRM customer countries, confirmed orders and new customers. Break down European changes by country and report channel or product only where supported. Keep currencies separate, flag incomplete geography, and give evidence-based next steps. Keep this read-only.",
+    id: "marketGrowth", group: "markets", label: "Which markets are growing, and which are shrinking?", labelZh: "最近哪些市场在增长，哪些在萎缩？", icon: "mail",
+  },
+  {
+    id: "marketConversion", group: "markets", label: "Which markets generate lots of inquiries but few orders?", labelZh: "哪些市场询盘多，但成交少？", icon: "list",
+  },
+  {
+    id: "productMarketFit", group: "markets", label: "Which products are selling well in which markets, and where should we step up outreach?", labelZh: "哪些产品在哪些市场卖得好，值得加大开发？", icon: "boxes",
   },
 ] as const;
+
+/** Workspace owners see these read-only questions on Home. */
+export const ownerHomePrompts = ownerStarters.map(item => ({ ...item, prompt: item.label }));
 
 export type OwnerHomePrompt = typeof ownerHomePrompts[number];
 

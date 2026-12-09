@@ -58,7 +58,7 @@ test("Home owner answer submits a foreground read-only prompt and displays strea
     assert.equal(new Headers(init.headers).has(researchProgress.backgroundTurnRequestHeader), false);
     assert.deepEqual(workspaceAssistantSchema.parse(JSON.parse(String(init.body))), {
       ownerHome: true, language: "zh-CN", mode: "work", approvalMode: "ask", completedActionIds: [],
-      pathname: "/", pageLabel: "Home", pageText: "", messages: [{ role: "user", content: prompt.prompt }],
+      pathname: "/", pageLabel: "Home", pageText: "", messages: [{ role: "user", content: prompt.labelZh }],
     });
 
     let stream: ReadableStreamDefaultController<Uint8Array>;

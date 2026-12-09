@@ -9,10 +9,10 @@ import { portalLibraryThemes, portalThemeIdSchema } from "@/lib/portal-themes";
 import { PlanUpgradeBanner } from "@/components/plan-upgrade-banner";
 import { PortalBuilder } from "@/components/portal-builder";
 export const metadata = { title: "Edit website theme" };
-export default async function ThemeEditorPage({ params, searchParams }: { params: Promise<{ themeId: string }>; searchParams: Promise<{ page?: string | string[] }> }) {
+export default async function ThemeEditorPage({ params, searchParams }: { params: Promise<{ themeId: string }>; searchParams: Promise<{ page?: string | string[]; template?: string | string[] }> }) {
   const viewer = await requireWorkspaceMember();
   if (!await workspaceHasFeature(viewer.workspaceId, "website")) return <PlanUpgradeBanner feature="website" workspaceId={viewer.workspaceId} />;
-  const [{ themeId }, { page }] = await Promise.all([params, searchParams]);
+  const [{ themeId }, { page, template }] = await Promise.all([params, searchParams]);
   if (!portalThemeIdSchema.safeParse(themeId).success) notFound();
   const [view, catalog] = await withWorkspaceViewer(viewer, () => Promise.all([
     getPortalDesign(viewer.workspaceName),
@@ -21,6 +21,7 @@ export default async function ThemeEditorPage({ params, searchParams }: { params
   const theme = portalLibraryThemes(view).find(item => item.id === themeId);
   if (!theme) notFound();
   const pageId = typeof page === "string" ? page : undefined;
-  return <PortalBuilder key={`${viewer.workspaceId}:${themeId}:${pageId ?? "home"}`} initial={{ ...view, draft: theme.design }} initialPageId={pageId}
+  const templateId = typeof template === "string" ? template : undefined;
+  return <PortalBuilder key={`${viewer.workspaceId}:${themeId}:${pageId ?? "home"}:${templateId ?? ""}`} initial={{ ...view, draft: theme.design }} initialPageId={pageId} initialTemplateId={templateId}
     themeId={themeId} themeName={theme.name} catalog={catalog} canWrite={canManagePortal(viewer.role)} workspaceName={viewer.workspaceName} />;
 }

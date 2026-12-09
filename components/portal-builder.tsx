@@ -25,8 +25,8 @@ import { PortalSectionLibrary } from "@/components/portal-section-library";
 import { PortalAiSidebar, type WebsiteAiImageSource, type WebsiteAiMention, type WebsiteAiReply, type WebsiteAiTurn } from "@/components/portal-ai-sidebar";
 import { EditorColor, EditorRange, EditorSettingsGroup, EditorToggle } from "@/components/portal-editor-fields";
 import { portalPreviewData } from "@/lib/portal-preview";
-import { portalDesignSchema, portalWebsiteRegularPageCount, portalWebsiteRegularPageLimit, websiteImageUrlSchema, type PortalDesign, type PortalDesignView, type PortalSection, type PortalWebsite as PortalWebsiteSettings, type PortalWebsiteBlock, type PortalWebsitePage, type PortalWebsiteSection, type WebsiteAppearance } from "@/lib/portal-design";
-import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorCatalogPageLabel, portalEditorChatPage, portalEditorPageSections, portalEditorPreviewPage, portalEditorProduct, portalEditorProductTemplateLabel, portalEditorProductTemplatePage, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
+import { portalDesignSchema, portalWebsiteRegularPageCount, portalWebsiteRegularPageLimit, websiteContentPageTemplateLimit, websiteContentPageTemplateNameLimit, websiteContentPageTemplates, websiteDefaultProductTemplateName, websiteImageUrlSchema, websiteProductTemplateLimit, websiteProductTemplateNameLimit, type PortalDesign, type PortalDesignView, type PortalSection, type PortalWebsite as PortalWebsiteSettings, type PortalWebsiteBlock, type PortalWebsitePage, type PortalWebsiteSection, type WebsiteAppearance } from "@/lib/portal-design";
+import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorCatalogPageLabel, portalEditorChatPage, portalEditorPageSections, portalEditorPageTemplate, portalEditorPageTemplateId, portalEditorPageTemplatePreview, portalEditorPreviewPage, portalEditorProduct, portalEditorProductTemplate, portalEditorProductTemplateId, portalEditorProductTemplateLabel, portalEditorProductTemplatePreview, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
 import { livePortalThemeId, portalLibraryThemes, portalPages } from "@/lib/portal-themes";
 import { createWebsiteSection, portalWebsiteAppearance, portalWebsiteDesign, portalWebsiteEditorDesign, portalWebsiteEditorPages, websiteCatalogLanding, websiteProductTemplate, websiteSectionTypes } from "@/lib/portal-website-design";
 import { websiteRoutePattern } from "@/lib/portal-website-routes";
@@ -40,6 +40,8 @@ import { maxWebsiteImageUploadBytes, websiteImagePathPattern, websiteImageUpload
 import type { WebsiteCatalogPage } from "@/lib/website-catalog";
 import { newWebsitePageId, updateWebsitePageDestination } from "@/lib/website-content";
 import { assignWebsiteMenu, websiteMenus } from "@/lib/website-menus";
+import { resolveWebsitePageLayout, websitePageTemplate, websitePageTemplateBase } from "@/lib/website-page-templates";
+import { websiteProductTemplateAssignment, websiteProductTemplateDefinition } from "@/lib/website-product-templates";
 import { updatePortalDesign } from "@/app/customer-portal/actions";
 import "@/app/invoices/invoices.css";
 import "@/app/customer/customer.css";
@@ -116,16 +118,22 @@ function WebsiteImageUploadField({ target, value, uploading, error, onUpload, on
   </div>;
 }
 
-export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "current", themeName = "My website", withAi = false, catalog: initialCatalog }: { initial: PortalDesignView; initialPageId?: string; canWrite: boolean; workspaceName: string; themeId?: string; themeName?: string; withAi?: boolean; catalog?: WebsiteCatalogPage }) {
+export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWrite, themeId = "current", themeName = "My website", withAi = false, catalog: initialCatalog }: { initial: PortalDesignView; initialPageId?: string; initialTemplateId?: string; canWrite: boolean; workspaceName: string; themeId?: string; themeName?: string; withAi?: boolean; catalog?: WebsiteCatalogPage }) {
   const [saved, setSaved] = useState(initial);
   const [design, setDesign] = useState(initial.draft);
   const [name, setName] = useState(themeName);
   const [savedName, setSavedName] = useState(themeName);
-  const [page, setPage] = useState(() => initialPageId && initialPageId !== "home" && portalWebsiteDesign(initial.draft).pages.some(item => item.id === initialPageId) ? `website/pages/${initialPageId}` : "website/home");
+  const [page, setPage] = useState(() => {
+    const website = portalWebsiteDesign(initial.draft);
+    if (websiteProductTemplateDefinition(website, initialTemplateId)) return portalEditorProductTemplate(initialTemplateId);
+    if (initialTemplateId && websitePageTemplateBase(website, initialTemplateId)) return portalEditorPageTemplate(initialTemplateId);
+    if (initialPageId === "product") return portalEditorProductTemplate();
+    return initialPageId && initialPageId !== "home" && website.pages.some(item => item.id === initialPageId) ? `website/pages/${initialPageId}` : "website/home";
+  });
   const [accountMode, setAccountMode] = useState<"sign-in" | "sign-up">("sign-in");
   const { catalog, query: catalogSearch, skuOnly: catalogSkuOnly, status: catalogStatus, cancel: cancelCatalogRequest, loadPage: loadCatalogPage, search: searchCatalog } = useWebsiteCatalogPreview(initialCatalog, page);
-  const [panel, setPanel] = useState(withAi || initialPageId ? "page" : "section");
-  const [block, setBlock] = useState(withAi || initialPageId ? "" : "hero");
+  const [panel, setPanel] = useState(withAi || initialPageId || initialTemplateId ? "page" : "section");
+  const [block, setBlock] = useState(withAi || initialPageId || initialTemplateId ? "" : "hero");
   const [blockArea, setBlockArea] = useState<PortalWebsiteSectionArea>();
   const [elementPath, setElementPath] = useState<number[] | null>(null);
   const [elementParent, setElementParent] = useState<number[]>([]);
@@ -133,6 +141,10 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   const [history, setHistory] = useState<{ past: { design: PortalDesign; name: string }[]; future: { design: PortalDesign; name: string }[] }>({ past: [], future: [] });
   const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
   const [newPageTitle, setNewPageTitle] = useState("");
+  const [newPageTemplate, setNewPageTemplate] = useState("default");
+  const [templateArea, setTemplateArea] = useState<"page" | "product">();
+  const [templateName, setTemplateName] = useState("");
+  const [templateBaseId, setTemplateBaseId] = useState("default");
   const [showAiSidebar, setShowAiSidebar] = useState(withAi);
   const [aiMention, setAiMention] = useState<WebsiteAiMention>();
   const [mobilePanel, setMobilePanel] = useState<"sections" | "preview" | "settings">(withAi ? "sections" : "preview");
@@ -145,9 +157,11 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   const [confirmPublish, setConfirmPublish] = useState(false);
   const saveErrorId = useId();
   const fieldErrorId = useId();
+  const templateNameId = useId();
   const operationInProgress = useRef(false);
   const dirty = JSON.stringify(design) !== JSON.stringify(saved.draft) || name !== savedName;
-  const isLive = livePortalThemeId(saved) === themeId;
+  const liveThemeId = livePortalThemeId(saved);
+  const isLive = liveThemeId === themeId;
   const unpublished = !isLive || JSON.stringify(design) !== JSON.stringify(saved.published);
   const pages = portalPages(design, true);
   const website = portalWebsiteDesign(design);
@@ -155,31 +169,55 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   const catalogSource = websiteCatalogLanding(website);
   const editorWebsite = portalWebsiteEditorDesign(websiteDraft);
   const websitePages = portalWebsiteEditorPages(websiteDraft, true);
-  const pageSections = portalEditorPageSections(design, editorWebsite, true, catalog);
+  const pageSections = portalEditorPageSections(design, editorWebsite, true);
   const canAddWebsitePage = portalWebsiteRegularPageCount(website.pages) < portalWebsiteRegularPageLimit;
+  const pageTemplates = website.pageTemplates ?? [];
+  const templateOptions = [...websiteContentPageTemplates.map(template => ({ value: template.id, label: template.title })),
+    ...pageTemplates.map(template => ({ value: template.id, label: template.name }))];
+  const productTemplates = website.productTemplates ?? [];
+  const productTemplateOptions = [{ value: "default", label: websiteDefaultProductTemplateName },
+    ...productTemplates.map(template => ({ value: template.id, label: template.name }))];
+  const canCreatePageTemplate = canWrite && !busy && pageTemplates.length < websiteContentPageTemplateLimit;
+  const canCreateProductTemplate = canWrite && !busy && productTemplates.length < websiteProductTemplateLimit;
+  const isCreatingProductTemplate = templateArea === "product";
+  const baseTemplateOptions = isCreatingProductTemplate ? productTemplateOptions : templateOptions;
+  const templateNameLimit = isCreatingProductTemplate ? websiteProductTemplateNameLimit : websiteContentPageTemplateNameLimit;
+  const normalizedTemplateName = templateName.trim();
+  const duplicateTemplateName = baseTemplateOptions.some(option => option.label.toLowerCase() === normalizedTemplateName.toLowerCase());
   const isBlog = page === "website/blog" || page.startsWith("website/blog/");
   const isCatalog = page === portalEditorCatalogPage;
   const isChat = page === portalEditorChatPage.id;
   const isProduct = page.startsWith("website/products/");
-  const isProductTemplate = page === portalEditorProductTemplatePage;
+  const previewProductTemplateId = portalEditorProductTemplateId(page);
+  const isProductTemplate = Boolean(previewProductTemplateId);
   const isProductPage = isProduct || isProductTemplate;
   const isWebsite = page.startsWith("website/") && !isBlog && !isCatalog && !isChat;
   const hasWebsiteChrome = isWebsite || isCatalog || isChat;
-  const previewPage = portalEditorPreviewPage(page, catalog);
-  const product = portalEditorProduct(catalog, `website/${previewPage}`);
+  const templateId = portalEditorPageTemplateId(page);
+  const templateLabel = templateOptions.find(option => option.value === templateId)?.label;
+  const templatePreviewPage = portalEditorPageTemplatePreview(website, templateId, true);
+  const previewProduct = portalEditorProductTemplatePreview(website, previewProductTemplateId, catalog);
+  const previewPage = templatePreviewPage ? `pages/${templatePreviewPage.id}` : portalEditorPreviewPage(page, previewProduct);
+  const product = previewProduct ?? portalEditorProduct(catalog, page);
+  const productTemplateId = previewProductTemplateId ?? websiteProductTemplateAssignment(website, product?.segment);
+  const customProductTemplate = websiteProductTemplateDefinition(website, productTemplateId);
   const isAccountEntry = page === portalAccountEntryPage.id;
   const websitePageId = isProductPage ? "product" : page.startsWith("website/pages/") ? page.slice("website/pages/".length) : "home";
-  const websitePage = (isProductPage ? websiteProductTemplate(editorWebsite, true) : editorWebsite.pages.find(item => item.id === websitePageId))
+  const sourcePage = templatePreviewPage ?? (isProductPage ? websiteProductTemplate(editorWebsite, true, productTemplateId) : editorWebsite.pages.find(item => item.id === websitePageId))
     ?? editorWebsite.pages.find(item => item.id === "home") ?? editorWebsite.pages[0];
-  const storedWebsitePage = website.pages.find(item => item.id === websitePage.id);
-  const websiteSectionCount = storedWebsitePage?.sections.length ?? websitePage.sections.length;
-  const starterPage = (isProductTemplate && !product) || (isWebsite && !storedWebsitePage && !isProductPage) ? websitePage : undefined;
+  const sharedPageTemplate = websitePageTemplate(website, templateId ?? sourcePage.templateId);
+  const isBuiltinPageTemplate = Boolean(templateId && !sharedPageTemplate);
+  const usesSharedTemplate = Boolean(templateId || sharedPageTemplate || customProductTemplate);
+  const websitePage = templatePreviewPage ?? resolveWebsitePageLayout(website, sourcePage);
+  const storedWebsitePage = !templateId && !customProductTemplate ? website.pages.find(item => item.id === websitePage.id) : undefined;
+  const websiteSectionCount = sharedPageTemplate ? websitePage.sections.length : storedWebsitePage?.sections.length ?? websitePage.sections.length;
+  const starterPage = templatePreviewPage ? websitePage : (isProductTemplate && !product) || (isWebsite && !storedWebsitePage && !isProductPage) ? websitePage : undefined;
   const websitePageLabel = isProduct ? product?.name ?? "Product page"
-    : isProductTemplate ? portalEditorProductTemplateLabel
+    : isProductTemplate ? customProductTemplate?.name ?? websiteDefaultProductTemplateName
     : isCatalog ? portalEditorCatalogPageLabel
     : isChat ? portalEditorChatPage.label
     : isBlog ? website.blogPosts?.find(post => page === `website/blog/${post.slug}`)?.title ?? "Blog"
-    : websitePage.title;
+    : templateLabel ?? websitePage.title;
   const selectedPage = page.startsWith("website/") || isAccountEntry
     ? { id: page, label: isAccountEntry ? portalAccountEntryPage.label : websitePageLabel, type: "content" as const, sectionId: undefined }
     : pages.find(item => item.id === page) ?? pages[0];
@@ -244,13 +282,33 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
     setHistory(redo ? { past: [...history.past, { design, name }], future: history.future.slice(0, -1) } : { past: history.past.slice(0, -1), future: [...history.future, { design, name }] });
     setDesign(next.design); setName(next.name); setElementPath(null); clearFeedback();
     const nextSite = portalWebsiteEditorDesign(next.design);
-    const nextPage = isProductPage ? websiteProductTemplate(nextSite, true) : nextSite.pages.find(item => item.id === websitePage.id);
+    const nextProductTemplateId = previewProductTemplateId ?? websiteProductTemplateAssignment(nextSite, product?.segment);
+    const nextSource = isProductPage ? websiteProductTemplate(nextSite, true, nextProductTemplateId) : nextSite.pages.find(item => item.id === websitePage.id);
+    const nextTemplate = templateId ? websitePageTemplateBase(nextSite, templateId) : undefined;
+    const nextPage = nextTemplate
+      ? { ...websitePage, sections: nextTemplate.sections }
+      : !templateId && nextSource ? resolveWebsitePageLayout(nextSite, nextSource) : undefined;
     if (isCatalog && !websiteCatalogLanding(portalWebsiteDesign(next.design))) { cancelCatalogRequest(); setPage("website/pages/category"); setPanel("page"); }
+    else if (previewProductTemplateId && customProductTemplate && !websiteProductTemplateDefinition(nextSite, previewProductTemplateId)) {
+      cancelCatalogRequest(); setPage(portalEditorProductTemplate()); setPanel("page");
+    }
     else if (isWebsite && !nextPage) { cancelCatalogRequest(); setPage("website/home"); setPanel("page"); }
     else if (panel === "element" || (isWebsite && !nextPage?.sections.some(item => item.id === block))) setPanel("page");
   }
   function updateSection(id: string, patch: Partial<PortalSection>) { update("sections", design.sections.map(section => section.id === id ? { ...section, ...patch } : section)); }
   function updateWebsitePage(patch: Partial<PortalWebsitePage>) {
+    const sections = patch.sections;
+    if (customProductTemplate) {
+      updateWebsite({ productTemplates: productTemplates.map(template => template.id === customProductTemplate.id
+        ? { ...template, name: patch.title ?? template.name, sections: sections ?? template.sections } : template) });
+      return;
+    }
+    if (templateId || (sharedPageTemplate && sections)) {
+      if (sharedPageTemplate && sections) {
+        updateWebsite({ pageTemplates: pageTemplates.map(template => template.id === sharedPageTemplate.id ? { ...template, sections } : template) });
+      }
+      return;
+    }
     const nextPage = { ...(storedWebsitePage ?? websitePage), ...patch };
     if (isProductPage && storedWebsitePage && patch.sections) {
       const scaffoldIndex = storedWebsitePage.sections.findIndex(section => !websitePage.sections.some(item => item.id === section.id));
@@ -307,7 +365,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
       const section = websitePage.sections.find(item => item.id === sectionId);
       const element = section && websiteBlockAt(websiteSectionBlocks(section, elementContext), path);
       if (!element) return;
-      setAiMention({ selection: { kind: "block", pageId: websitePage.id, sectionId, blockId: element.id }, label: element.title || element.type });
+      setAiMention(usesSharedTemplate ? undefined : { selection: { kind: "block", pageId: websitePage.id, sectionId, blockId: element.id }, label: element.title || element.type });
     }
     setEditorError(null);
     setBlock(sectionId); setBlockArea("page"); setElementPath(path); setPanel("element"); revealSelection(fromPreview);
@@ -351,19 +409,20 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
     }));
   }
   function selectPage(next: string, mode: "sign-in" | "sign-up" = "sign-in") {
-    const opensProduct = next.startsWith("website/products/");
+    const opensProduct = next.startsWith("website/products/") || Boolean(portalEditorProductTemplateId(next));
+    const opensPageTemplate = Boolean(portalEditorPageTemplateId(next) || (next.startsWith("website/pages/") && websitePageTemplate(website, website.pages.find(item => next === `website/pages/${item.id}`)?.templateId)));
     if (next !== page) cancelCatalogRequest();
     setEditorError(null);
     setAccountMode(mode);
     setPage(next); setPanel("page"); setBlock(""); setBlockArea(undefined); setElementPath(null); setMobilePanel("preview"); setSectionPickerOpen(false);
     setAiMention(undefined);
-    if (!withAi || opensProduct || next === portalEditorProductTemplatePage || next === portalEditorCatalogPage) setShowInspector(true);
-    if (withAi && (opensProduct || next === portalEditorCatalogPage)) setShowAiSidebar(false);
+    if (!withAi || opensProduct || opensPageTemplate || next === portalEditorCatalogPage) setShowInspector(true);
+    if (withAi && (opensProduct || opensPageTemplate || next === portalEditorCatalogPage)) setShowAiSidebar(false);
   }
   function selectBlock(id: string, area?: PortalWebsiteSectionArea, fromPreview = false) {
     if (withAi && hasWebsiteChrome) {
       const section = isWebsite && area !== "global" && area !== "product" && websitePage.sections.find(item => item.id === id);
-      if (section) {
+      if (section && !usesSharedTemplate) {
         setAiMention({ selection: { kind: "section", pageId: websitePage.id, sectionId: id }, label: websiteSectionLabel(section) });
       } else if (area === "global" && Object.hasOwn(globalAiLabels, id)) {
         const targetId = id as GlobalAiTarget;
@@ -385,6 +444,29 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   }
   function toggleSection(id: string) { setExpandedSections(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; }); }
   function openSettings(next: string) { setPanel(next); setShowInspector(true); setMobilePanel("settings"); }
+  function openCreateTemplate(area: "page" | "product", baseId = "default") {
+    if (!(area === "product" ? canCreateProductTemplate : canCreatePageTemplate)) return;
+    setTemplateName("");
+    setTemplateBaseId(baseId);
+    setTemplateArea(area);
+  }
+  function createTemplate() {
+    if (!normalizedTemplateName || duplicateTemplateName || normalizedTemplateName.length > templateNameLimit) return;
+    if (isCreatingProductTemplate) {
+      const base = websiteProductTemplate(editorWebsite, true, templateBaseId);
+      if (!canCreateProductTemplate || !base) return;
+      const id = `product-template-${crypto.randomUUID()}`;
+      updateWebsite({ productTemplates: [...productTemplates, { id, name: normalizedTemplateName, sections: base.sections }] });
+      selectPage(portalEditorProductTemplate(id));
+    } else {
+      const base = websitePageTemplateBase(website, templateBaseId);
+      if (!canCreatePageTemplate || !base) return;
+      const id = `page-template-${crypto.randomUUID()}`;
+      updateWebsite({ pageTemplates: [...pageTemplates, { id, name: normalizedTemplateName, layout: base.layout, sections: base.sections }] });
+      selectPage(portalEditorPageTemplate(id));
+    }
+    setTemplateArea(undefined);
+  }
   function addPage(area: "website" | "account") {
     if (!canWrite || busy) return;
     if (area === "website") {
@@ -392,8 +474,12 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
       const title = newPageTitle.trim() || "New page";
       const id = newWebsitePageId(website.pages, title);
       const section = { ...createWebsiteSection("text", "content"), title };
-      update("website", { ...website, pages: [...website.pages, { id, title, enabled: true, sections: [section] }] });
+      const template = templateOptions.some(option => option.value === newPageTemplate) ? newPageTemplate : "default";
+      update("website", { ...website, pages: [...website.pages, { id, title, enabled: true,
+        ...(template !== "default" && { templateId: template }), sections: websitePageTemplate(website, template) ? [] : [section],
+      }] });
       setNewPageTitle("");
+      setNewPageTemplate("default");
       selectPage(`website/pages/${id}`);
     } else {
       if (design.sections.length >= 12) return;
@@ -403,7 +489,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
     }
   }
   function addSection(type: PortalWebsiteSection["type"]) {
-    if (!canWrite || busy || websiteSectionCount >= 20 || (isProductPage && type === "products")) return;
+    if (!canWrite || busy || isBuiltinPageTemplate || websiteSectionCount >= 20 || (isProductPage && type === "products")) return;
     const section = createWebsiteSection(type, crypto.randomUUID());
     updateWebsitePage({ sections: [...websitePage.sections, section] }); selectBlock(section.id); setSectionPickerOpen(false);
   }
@@ -428,8 +514,9 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   }
   async function askAi(prompt: string, turns: WebsiteAiTurn[], language: AppLanguage, selection?: WebsiteAiSelection): Promise<WebsiteAiReply> {
     if (!withAi || !canWrite || operationInProgress.current) throw new Error("Wait for the current edit to finish.");
+    if (usesSharedTemplate && selection?.kind !== "global") return { error: "Choose a header or footer setting to edit with AI." };
     if (blockArea === "product" && selection?.kind !== "global") return { error: "Edit product details in the CRM." };
-    const pageId = isWebsite ? websitePage.id : undefined;
+    const pageId = isWebsite && !usesSharedTemplate ? websitePage.id : undefined;
     const targetPageId = selection?.kind === "global" ? undefined : selection?.pageId ?? pageId;
     const draft = portalDesignSchema.safeParse(designForPageEdit(targetPageId));
     if (!draft.success) throw new Error("Check your website settings before sending this request.");
@@ -462,7 +549,14 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
           nextPages.add(portalEditorChatPage.id);
         }
         cancelCatalogRequest();
-        setPage(current => (nextPages.has(current) || portalEditorProduct(catalog, current)) ? current : "website/home");
+        setPage(current => {
+          const nextWebsite = portalWebsiteDesign(next.data);
+          const currentTemplate = portalEditorPageTemplateId(current);
+          const currentProductTemplate = portalEditorProductTemplateId(current);
+          return nextPages.has(current) || portalEditorProduct(catalog, current)
+            || (currentTemplate && websitePageTemplateBase(nextWebsite, currentTemplate))
+            || websiteProductTemplateDefinition(nextWebsite, currentProductTemplate) ? current : "website/home";
+        });
         setPanel("page");
         setBlock("");
         setBlockArea(undefined);
@@ -478,6 +572,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
   async function addAiImage(source: WebsiteAiImageSource, selection: WebsiteAiSelection,
     placement: WebsiteAiImagePlacement, language: AppLanguage = "en"): Promise<WebsiteAiReply> {
     if (!withAi || !canWrite || operationInProgress.current) return { error: "Wait for the current edit to finish." };
+    if (usesSharedTemplate && selection.kind !== "global") return { error: "Choose a header or footer setting to edit with AI." };
     const draft = portalDesignSchema.safeParse(designForPageEdit(selection.kind === "global" ? undefined : selection.pageId));
     if (!draft.success) return { error: "Check your website settings before sending this request." };
     if (!resolveWebsiteImageQuestion(draft.data, placement, selection)) {
@@ -636,8 +731,8 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
     if (websiteFooter?.[key] === undefined) update(key === "text" ? "footer" : key, value);
     else updateWebsite({ footer: { ...websiteFooter, [key]: value } });
   }
-  const pageSettingsLabel = isProduct ? "Product settings" : isProductTemplate ? "Product template settings" : isCatalog ? "Catalog preview" : isChat ? portalEditorChatPage.label : "Page settings";
-  const inspectorTitle = showingProductDetails ? "Product details" : (isCatalog || isProductTemplate || isChat) && panel === "page" ? pageSettingsLabel : panel === "theme" ? "Theme settings" : panel === "element" ? selectedElement?.title || "Element settings" : panel === "elements" ? "Add element" : panel === "library" ? "Section library" : panel === "section" ? (selectedWebsiteSection?.name || selectedWebsiteSection?.title) || (block.startsWith("header") ? "Header" : block.startsWith("footer") ? "Footer" : block === "announcement" ? "Announcement bar" : selected?.title) || "Section settings" : "Settings";
+  const pageSettingsLabel = isProduct ? "Product settings" : isProductTemplate ? "Product template settings" : isCatalog ? "Catalog preview" : isChat ? portalEditorChatPage.label : templateId ? "Page template settings" : "Page settings";
+  const inspectorTitle = showingProductDetails ? "Product details" : (isCatalog || isProductTemplate || isChat || templateId) && panel === "page" ? pageSettingsLabel : panel === "theme" ? "Theme settings" : panel === "element" ? selectedElement?.title || "Element settings" : panel === "elements" ? "Add element" : panel === "library" ? "Section library" : panel === "section" ? (selectedWebsiteSection?.name || selectedWebsiteSection?.title) || (block.startsWith("header") ? "Header" : block.startsWith("footer") ? "Footer" : block === "announcement" ? "Announcement bar" : selected?.title) || "Section settings" : "Settings";
   const sectionControls = <>
     <div className="pb-section-group"><h3>Header</h3>
       {hasWebsiteChrome && <div className="pb-section-leaf">{sectionRow("announcement", "Announcement bar", !(website.announcement ?? design.announcement))}</div>}
@@ -656,14 +751,16 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
     {pageElementError?.surface === "structure" && pageElementError.sectionId === section.id && <p className="pb-action-error pb-section-error" role="alert">{pageElementError.message}</p>}
     {expanded && <div className="pb-section-nested"><PortalElementTree blocks={elements} scope={`${websitePage.id}:${section.id}`} selected={block === section.id && elementPath && panel === "element" ? elementPath.join(".") : undefined} canWrite={canWrite && !busy} canAdd={countWebsiteBlocks(elements) < 60} onSelect={path => selectElement(section.id, path)} onToggle={path => changeElements(section.id, items => changeWebsiteBlock(items, path, item => ({ ...item, enabled: !item.enabled })))} onRemove={path => changeElements(section.id, items => changeWebsiteBlock(items, path, () => null))} onMove={(path, target) => moveElement(section.id, path, target)} onAdd={parent => openElements(section.id, parent)} /><Button type="button" variant="ghost" size="sm" className="pb-add-element" disabled={!canWrite || Boolean(busy) || countWebsiteBlocks(elements) >= 60} onClick={() => openElements(section.id)}><Plus />Add element</Button></div>}</div>;
     }) : <>{selected && sectionRow(selected.id, selectedPage.type === "home" ? "Payment overview" : selected.title, !selected.enabled)}{selectedPage.type === "home" && sectionRow("shortcuts", "Account navigation")}</>}
-    {isWebsite && <div className="pb-add-section"><Popover open={sectionPickerOpen} onOpenChange={setSectionPickerOpen}><PopoverTrigger render={<Button variant="ghost" size="sm" disabled={!canWrite || Boolean(busy) || websiteSectionCount >= 20} />}><CirclePlus />Add section</PopoverTrigger><PopoverContent className="pb-section-picker" side="right" align="start" sideOffset={12} aria-label="Add a section"><PortalSectionLibrary compact mode="section" includeCatalog={!isProductPage} disabled={!canWrite || Boolean(busy) || websiteSectionCount >= 20} onAdd={type => addSection(type as PortalWebsiteSection["type"])} /></PopoverContent></Popover></div>}</div>}
+    {isWebsite && !isBuiltinPageTemplate && <div className="pb-add-section"><Popover open={sectionPickerOpen} onOpenChange={setSectionPickerOpen}><PopoverTrigger render={<Button variant="ghost" size="sm" disabled={!canWrite || Boolean(busy) || websiteSectionCount >= 20} />}><CirclePlus />Add section</PopoverTrigger><PopoverContent className="pb-section-picker" side="right" align="start" sideOffset={12} aria-label="Add a section"><PortalSectionLibrary compact mode="section" includeCatalog={!isProductPage} disabled={!canWrite || Boolean(busy) || websiteSectionCount >= 20} onAdd={type => addSection(type as PortalWebsiteSection["type"])} /></PopoverContent></Popover></div>}</div>}
     <div className="pb-section-group"><h3>Footer</h3>{hasWebsiteChrome ? globalSection("footer", "Footer", website.footer?.enabled === false, <>{sectionRow("footer/content", "Brand & text")}{sectionRow("footer/contact", "Contact information")}{sectionRow("footer/navigation", "Footer navigation")}</>) : <div className="pb-section-leaf">{sectionRow("footer", "Footer")}</div>}</div>
   </>;
   return <div className="portal-builder">
     <header className="pb-topbar"><div className="pb-theme-title"><Link href="/customer-portal" aria-label="Back to theme library" onClick={event => { if (dirty && !window.confirm("Leave the editor and discard unsaved changes?")) event.preventDefault(); }}><span className="pb-back-text" aria-hidden="true"><span className="pb-back-name">Themes</span><span className="pb-back-action">Back</span></span></Link><span aria-hidden="true">/</span><div><div><strong>{name}</strong><Badge variant="secondary">{isLive ? "Live" : "Draft"}</Badge></div></div>
       {!canWrite && <Badge variant="outline" title="Preview access. A workspace admin can edit and publish themes.">Read-only access</Badge>}
       <div className="pb-toolbar-tools" role="group" aria-label="Edit history"><Button variant="ghost" size="icon-sm" aria-label="Undo edit" disabled={!canWrite || Boolean(busy) || history.past.length === 0} onClick={() => undo()}><Undo2 /></Button><Button variant="ghost" size="icon-sm" aria-label="Redo edit" disabled={!canWrite || Boolean(busy) || history.future.length === 0} onClick={() => undo(true)}><Redo2 /></Button></div></div>
-      <div className="pb-page-picker"><PortalPagePicker label="Select portal page" value={selectedPage.id} sections={pageSections} onChange={selectPage} /></div>
+      <div className="pb-page-picker"><PortalPagePicker label="Select portal page" value={isProduct ? portalEditorProductTemplate(customProductTemplate?.id) : selectedPage.id} sections={pageSections} onChange={selectPage}
+        onCreateTemplate={canCreatePageTemplate ? () => openCreateTemplate("page") : undefined}
+        onCreateProductTemplate={canCreateProductTemplate ? () => openCreateTemplate("product") : undefined} /></div>
       <div className="pb-save-actions"><div className="pb-toolbar-tools"><Button type="button" variant="ghost" size="icon-sm" aria-label="Theme settings" title="Theme settings" aria-pressed={showInspector && panel === "theme"} onClick={() => openSettings("theme")}><Settings aria-hidden="true" /></Button><Button type="button" variant="ghost" size="icon-sm" aria-label={interacting ? "Return to editing" : "Interact with preview"} aria-pressed={interacting} onClick={() => { setInteracting(value => !value); setMobilePanel("preview"); }}><Eye /></Button><div className="pb-device-toggle" role="group" aria-label="Preview size"><Button type="button" variant="ghost" size="icon-sm" aria-label="Desktop preview" aria-pressed={device === "desktop"} onClick={() => { setDevice("desktop"); setMobilePanel("preview"); }}><Monitor /></Button><Button type="button" variant="ghost" size="icon-sm" aria-label="Mobile preview" aria-pressed={device === "mobile"} onClick={() => { setDevice("mobile"); setMobilePanel("preview"); }}><Smartphone /></Button></div></div>
         <div className="pb-toolbar-commands">
           <div className="pb-toolbar-buttons">
@@ -683,6 +780,37 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
         </div>
       </div>
     </header>
+    <Dialog open={Boolean(templateArea)} onOpenChange={open => { if (!open) setTemplateArea(undefined); }}>
+      <DialogContent className="sm:max-w-md">
+        <form className="grid gap-4" onSubmit={event => { event.preventDefault(); createTemplate(); }}>
+          <DialogHeader>
+            <DialogTitle>{isCreatingProductTemplate ? "Create a product template" : "Create a page template"}</DialogTitle>
+            <DialogDescription>{isCreatingProductTemplate
+              ? "Publish this theme to make the template available in Products."
+              : themeId === (liveThemeId ?? portalLibraryThemes(saved)[0]?.id)
+              ? "Save the theme to select this template in Pages. Publish the theme to use it on your live website."
+              : "Publish this theme to make its templates available in Pages."}</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor={templateNameId}>Name</Label>
+              <span className="text-xs tabular-nums text-muted-foreground">{templateName.length}/{templateNameLimit}</span>
+            </div>
+            <Input id={templateNameId} value={templateName} maxLength={templateNameLimit} aria-invalid={duplicateTemplateName || undefined}
+              aria-describedby={duplicateTemplateName ? `${templateNameId}-error` : undefined} onChange={event => setTemplateName(event.target.value)} />
+            {duplicateTemplateName && <p id={`${templateNameId}-error`} className="text-xs text-destructive">A template with this name already exists.</p>}
+          </div>
+          <div className="grid gap-1.5">
+            <span className="text-sm font-medium">Based on</span>
+            <PortalEditorSelect label="Based on" value={templateBaseId} options={baseTemplateOptions} onChange={setTemplateBaseId} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setTemplateArea(undefined)}>Cancel</Button>
+            <Button type="submit" disabled={!(isCreatingProductTemplate ? canCreateProductTemplate : canCreatePageTemplate) || !normalizedTemplateName || duplicateTemplateName}>Create template</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
     <Dialog open={confirmPublish} onOpenChange={open => { if (!open && !busy) closePublishDialog(); }}>
       <DialogContent><DialogHeader><DialogTitle>Publish {name.trim()}?</DialogTitle><DialogDescription>This saves your changes and makes this design visible on your website and customer account. Orders, invoices, and messages stay unchanged.</DialogDescription></DialogHeader>
         {confirmPublish && actionError}
@@ -701,7 +829,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
             mention={mention} onClearMention={clearAiMention} onPrompt={askAi} onImageSource={addAiImage} onPreview={() => setMobilePanel("preview")} />
         </>}
         <div className={withAi ? "pb-ai-sections" : "contents"} hidden={withAi && showAiSidebar}>
-          <div className="pb-structure-heading"><h2 data-no-translate={isProduct && Boolean(product) || undefined}>{selectedPage.label}</h2><Button variant="ghost" size="icon-sm" aria-label={pageSettingsLabel} onClick={() => openSettings("page")}><Settings2 /></Button></div>
+          <div className="pb-structure-heading"><h2 data-no-translate={isProduct && Boolean(product) || Boolean(templateId && sharedPageTemplate) || Boolean(isProductTemplate && customProductTemplate) || undefined}>{selectedPage.label}</h2><Button variant="ghost" size="icon-sm" aria-label={pageSettingsLabel} onClick={() => openSettings("page")}><Settings2 /></Button></div>
           {!isAccountEntry && !isBlog && !isCatalog && <div className="pb-structure-scroll">{sectionControls}</div>}
           {isCatalog && <div className="pb-structure-scroll"><div className="pb-section-group"><h3>Catalog layout</h3><div className="pb-section-leaf"><p className="pb-help" data-no-translate={Boolean(catalogSource) || undefined}>{catalogSource?.title ?? "Category page"}</p>
             <Button variant="outline" size="sm" onClick={() => selectPage(catalogSource?.id === "home" ? "website/home" : `website/pages/${catalogSource?.id ?? "category"}`)}>{canWrite ? "Edit catalog layout" : "View catalog layout"}</Button>
@@ -711,7 +839,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
       </aside>
       {showInspector && <aside className="pb-editor pb-glass" aria-label="Theme editor settings"><div className="pb-inspector-heading"><div className="pb-inspector-title"><span className="pb-inspector-icon">{panel === "theme" ? <Settings aria-hidden="true" /> : <LayoutTemplate />}</span><h2>{inspectorTitle}</h2><button type="button" aria-label="Close editor settings" onClick={() => { setShowInspector(false); setMobilePanel("preview"); }}><X /></button></div>
         {panel !== "section" && <div className="pb-inspector-mode">
-          <PortalEditorSelect label="Editor settings" value={panel} options={[...(!isCatalog ? [{ value: "section", label: "Section settings" }, { value: "element", label: "Element settings" }] : []), ...(isWebsite ? [{ value: "library", label: "Section library" }] : []), ...(isWebsite && selectedWebsiteSection ? [{ value: "elements", label: "Add element" }] : []), { value: "page", label: pageSettingsLabel }, { value: "theme", label: "Theme settings" }, { value: "pages", label: "Pages & navigation" }, { value: "features", label: "Customer permissions" }]} onChange={setPanel} />
+          <PortalEditorSelect label="Editor settings" value={panel} options={[...(!isCatalog ? [{ value: "section", label: "Section settings" }, { value: "element", label: "Element settings" }] : []), ...(isWebsite && !isBuiltinPageTemplate ? [{ value: "library", label: "Section library" }] : []), ...(isWebsite && selectedWebsiteSection ? [{ value: "elements", label: "Add element" }] : []), { value: "page", label: pageSettingsLabel }, { value: "theme", label: "Theme settings" }, { value: "pages", label: "Pages & navigation" }, { value: "features", label: "Customer permissions" }]} onChange={setPanel} />
           {settingsElementError && <p className="pb-action-error mt-2" role="alert">{settingsElementError}</p>}
         </div>}
       </div><div className="pb-panel"><fieldset disabled={!canWrite || Boolean(busy)}>
@@ -730,9 +858,13 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
           <div className="pb-section-intro"><h2>Pages & navigation</h2><p>Switch between pages using the top dropdown.</p></div>
           {pageSections.map(section => "pages" in section ? <div key={section.id}>
             <h3 className="pb-setting-label">{section.label}</h3>
-            {section.pages.map(item => <Button key={item.id} variant="ghost" className="pb-manage-page" onClick={() => selectPage(item.id)}>{item.label}{!item.enabled && <EyeOff aria-label="Hidden" />}</Button>)}
+            {section.pages.map(item => <Button key={item.id} variant="ghost" className="pb-manage-page" onClick={() => selectPage(item.id)}>
+              <span data-no-translate={item.customName || undefined}>{item.label}</span>{!item.enabled && <EyeOff aria-label="Hidden" />}
+            </Button>)}
             {section.id === "pages"
-              ? <><Label className="pb-field">New page title<Input value={newPageTitle} maxLength={80} disabled={!canAddWebsitePage} onChange={event => setNewPageTitle(event.target.value)} onKeyDown={event => { if (event.key === "Enter") addPage("website"); }} /></Label><Button variant="outline" size="sm" disabled={!canAddWebsitePage} onClick={() => addPage("website")}><Plus />Add website page</Button></>
+              ? <><Label className="pb-field">New page title<Input value={newPageTitle} maxLength={80} disabled={!canAddWebsitePage} onChange={event => setNewPageTitle(event.target.value)} onKeyDown={event => { if (event.key === "Enter") addPage("website"); }} /></Label>
+                <div className="pb-field"><span>Page template</span><PortalEditorSelect label="Page template" value={newPageTemplate} options={templateOptions} onChange={setNewPageTemplate} /></div>
+                <Button variant="outline" size="sm" disabled={!canAddWebsitePage} onClick={() => addPage("website")}><Plus />Add website page</Button></>
               : section.id === "account" && <Button variant="outline" size="sm" disabled={design.sections.length >= 12} onClick={() => addPage("account")}><Plus />Add account page</Button>}
           </div> : <Button key={section.id} variant="ghost" className="pb-manage-page" onClick={() => selectPage(section.id)}>{section.label}{!section.enabled && <EyeOff aria-label="Hidden" />}</Button>)}
         </>}
@@ -822,14 +954,14 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
               <dt className="text-muted-foreground">{label}</dt><dd className="break-words" data-no-translate>{value}</dd>
             </div>)}
           </dl>
-          <Link className="pb-text-link" href={`/products/${encodeURIComponent(product.sku)}`} target="_blank" rel="noopener noreferrer">{canWrite ? "Edit product in CRM" : "View product in CRM"}<ArrowUpRight /></Link>
-          <p>Edits to shared sections apply to every product page.</p>
+          {product.segment && <Link className="pb-text-link" href={`/products/${encodeURIComponent(product.sku)}`} target="_blank" rel="noopener noreferrer">{canWrite ? "Edit product in CRM" : "View product in CRM"}<ArrowUpRight /></Link>}
+          <p>Section edits apply to every product using this template.</p>
         </div> : <p className="pb-help">This product is unavailable.</p>)}
         {panel === "page" && isProductTemplate && <>
-          <div className="pb-section-intro"><p>Edits to shared sections apply to every product page.</p>
+          <div className="pb-section-intro"><p>Section edits apply to every product using this template.</p>
             {!product && <p>Add an active product in the CRM to preview product details.</p>}
           </div>
-          <Label className="pb-field">Template name<Input value={websitePage.title} maxLength={80} onChange={event => updateWebsitePage({ title: event.target.value })} /></Label>
+          <Label className="pb-field">Template name<Input value={customProductTemplate?.name ?? websitePage.title} maxLength={customProductTemplate ? websiteProductTemplateNameLimit : 80} onChange={event => updateWebsitePage({ title: event.target.value })} /></Label>
           {storedWebsitePage && <div className="pb-feature">
             <Label htmlFor="pb-product-template-visible">Show template sections</Label><Switch id="pb-product-template-visible" checked={websitePage.enabled} onCheckedChange={enabled => updateWebsitePage({ enabled })} />
           </div>}
@@ -837,8 +969,17 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
         </>}
         {panel === "page" && isCatalog && <div className="pb-section-intro"><p>Active products in the shared CRM catalog appear here automatically.</p><Link className="pb-text-link" href="/products" target="_blank" rel="noopener noreferrer">Manage products<ArrowUpRight /></Link></div>}
         {panel === "page" && isChat && <div className="pb-section-intro"><p>Guest messages appear under Website chat in Messenger.</p><Link className="pb-text-link" href="/messenger" target="_blank" rel="noopener noreferrer">Open Messenger<ArrowUpRight /></Link></div>}
-        {panel === "page" && isWebsite && !isProductPage && <>
+        {panel === "page" && templateId && <div className="pb-section-intro">
+          <h2 data-no-translate={Boolean(sharedPageTemplate) || undefined}>{templateLabel}</h2>
+          <p>{isBuiltinPageTemplate ? "Create a template from this layout to add sections." : "Section edits apply to every page using this template."}</p>
+          {canCreatePageTemplate && isBuiltinPageTemplate && <Button variant="outline" size="sm" onClick={() => openCreateTemplate("page", templateId)}><Plus />Create template</Button>}
+          <Link className="pb-text-link" href="/customer-portal/pages" onNavigate={event => { if (dirty && !window.confirm("Leave the editor and discard unsaved changes?")) event.preventDefault(); }}>Manage website pages<ArrowUpRight /></Link>
+        </div>}
+        {panel === "page" && isWebsite && !isProductPage && !templateId && <>
           <div className="pb-section-intro"><h2>{websitePage.title}</h2><p>B2B website page</p></div>
+          {sharedPageTemplate && <div className="pb-section-intro"><p>Section edits apply to every page using this template.</p>
+            <Button variant="ghost" size="sm" onClick={() => selectPage(portalEditorPageTemplate(sharedPageTemplate.id))}><LayoutTemplate /><span data-no-translate>{sharedPageTemplate.name}</span></Button>
+          </div>}
           <Label className="pb-field">Page title<Input value={websitePage.title} maxLength={80} onChange={event => updateWebsitePage({ title: event.target.value })} /></Label>
           {starterPage && <Button variant="outline" size="sm" onClick={() => updateWebsitePage({})}><Plus />Add template to website</Button>}
           {websitePage.id !== "home" && !starterPage && <div className="pb-feature">
@@ -900,7 +1041,7 @@ export function PortalBuilder({ initial, initialPageId, canWrite, themeId = "cur
       </aside>}
       <section className="pb-preview" aria-label="Portal preview"><div className={`pb-browser pb-device-${device}`}>
         {catalogStatus === "error" && <p className="pb-action-error px-4 py-2" role="status">Unable to load website products. Try again.</p>}
-        <div className="pb-portal-frame">{hasWebsiteChrome || isBlog ? <PortalWebsite design={design} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} catalogSearch={catalogSearch} catalogSkuOnly={catalogSkuOnly} catalogLoading={catalogStatus === "loading"} onCatalogPageChange={number => void loadCatalogPage(number)}
+        <div className="pb-portal-frame">{hasWebsiteChrome || isBlog ? <PortalWebsite design={design} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} product={previewProduct} productTemplateId={previewProductTemplateId} catalogSearch={catalogSearch} catalogSkuOnly={catalogSkuOnly} catalogLoading={catalogStatus === "loading"} onCatalogPageChange={number => void loadCatalogPage(number)}
         onCatalogSearch={(query, skuOnly) => { selectPage(portalEditorCatalogPage); void searchCatalog(query, skuOnly); }}
         selectedSection={canvasSection} selectedSectionArea={canvasSectionArea} selectedElement={canvasElement}
         onSectionSelect={interacting || isBlog || isCatalog ? undefined : (id, area) => selectBlock(id, area, true)}

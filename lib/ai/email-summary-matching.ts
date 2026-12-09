@@ -14,3 +14,7 @@ export function matchSummaryProducts(inquiry: EmailProductInquiry, products: Arr
     : inquiry.text;
   return matchQuotationProducts(splitQuotedEmail(customerText).current, products);
 }
+
+export function hasExplicitSummaryProductRequest(matching: ReturnType<typeof matchSummaryProducts> | null | undefined) {
+  return Boolean(matching && (matching.productSkus.length || matching.ambiguous.length || matching.excludedTerms.length || matching.excludedSkus.length));
+}

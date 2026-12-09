@@ -1,6 +1,8 @@
+import { aiPartnerNames, aiPartnerNamesZh } from "./ai/partner-names.ts";
+
 export const zhCNAiLauncher: Record<string, string> = {
-  "Open NewAI Chat": "打开 NewAI 聊天",
-  "Open NewAI Agent": "打开 NewAI 智能体",
+  [`Open ${aiPartnerNames.chat} (Chat)`]: `打开${aiPartnerNamesZh.chat}（聊天）`,
+  [`Open ${aiPartnerNames.agent} (Agent)`]: `打开${aiPartnerNamesZh.agent}（智能体）`,
   "Page-specific AI prompts": "当前页面的 AI 快捷提示",
   "Analyze": "分析", "Work": "工作",
   "Summarize my inbox": "总结收件箱", "Find emails needing a reply": "查找待回复邮件",

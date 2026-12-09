@@ -64,6 +64,15 @@
 .workspace-ai-page-modes > button:enabled:hover { color: var(--foreground); }
 .workspace-ai-page-modes > button[aria-pressed="true"] { background: var(--ai-soft); color: var(--ai-foreground); }
 .workspace-ai-page-modes > button:disabled { opacity: 0.65; }
+.workspace-ai-mode-action {
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
+  background: color-mix(in oklab, currentColor 10%, transparent);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.125;
+  white-space: nowrap;
+}
 .workspace-ai-overview-composer { min-width: 0; }
 .workspace-ai-overview-toolbar {
   display: flex;
@@ -277,6 +286,16 @@
 @container ai-page (width < 45rem) {
   .workspace-ai-page-layout[data-ai-page-panel="history"] > .workspace-ai-history { display: flex; flex-direction: column; }
   .workspace-ai-page-layout[data-ai-page-panel="history"] > .workspace-ai-page-thread { display: none; }
+}
+
+@container ai-page (width < 24rem) {
+  .workspace-ai-page-header .workspace-ai-page-modes > button {
+    width: 4.25rem;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 0.125rem 0.25rem;
+    padding: 0.125rem 0.25rem;
+  }
 }
 
 @container ai-page (width >= 45rem) {

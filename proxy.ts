@@ -3,12 +3,34 @@ import { updateSession } from "@/lib/supabase/proxy";
 import { NextResponse } from "next/server";
 import { isAiPartnerVideoPath } from "@/lib/ai/chat-partner-media";
 import { isPlatformHost, portalRequestHost } from "@/lib/portal-domains";
-import { isWebsiteRoute } from "@/lib/portal-website-routes";
+import { isWebsiteAccountRoute, isWebsiteRoute } from "@/lib/portal-website-routes";
 import { findPortalDomain } from "@/lib/data/portal-domain-routing";
 import { isMarketingHost, MARKETING_APP_ORIGIN, MARKETING_ORIGIN, WINDOWS_DOWNLOAD_PATH } from "@/lib/marketing";
 import { websiteRedirectSource } from "@/lib/website-redirects";
 
-const customerHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
+const websiteHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
+const customerHeaders = { ...websiteHeaders, "X-Robots-Tag": "noindex, nofollow" };
+
+async function websiteCrawlerFile(request: NextRequest, pathname: "/robots.txt" | "/sitemap.xml", workspaceId: string, origin: string) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new NextResponse(null, { status: 405, headers: { ...customerHeaders, Allow: "GET, HEAD" } });
+  }
+  const head = request.method === "HEAD";
+  if (pathname === "/robots.txt") {
+    const body = `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`;
+    return new NextResponse(head ? null : body, { headers: { ...websiteHeaders, "Content-Type": "text/plain; charset=utf-8" } });
+  }
+  try {
+    const [{ getPublicWebsite }, { websiteSitemapXml }] = await Promise.all([
+      import("@/lib/data/public-website"), import("@/lib/website-sitemap"),
+    ]);
+    const design = await getPublicWebsite(workspaceId);
+    if (!design) return new NextResponse(head ? null : "Page not found.", { status: 404, headers: customerHeaders });
+    return new NextResponse(head ? null : websiteSitemapXml(origin, design), { headers: { ...websiteHeaders, "Content-Type": "application/xml; charset=utf-8" } });
+  } catch {
+    return new NextResponse(head ? null : "This portal is temporarily unavailable.", { status: 503, headers: customerHeaders });
+  }
+}
 
 async function websiteRedirect(request: NextRequest, workspaceId: string, path: string, basePath = "") {
   if (request.method !== "GET" && request.method !== "HEAD") return undefined;
@@ -25,7 +47,7 @@ async function websiteRedirect(request: NextRequest, workspaceId: string, path: 
       const host = portalRequestHost(target.host);
       if (isPlatformHost(host) || await findPortalDomain(host)) return undefined;
     }
-    return NextResponse.redirect(target, { status: 308, headers: customerHeaders });
+    return NextResponse.redirect(target, { status: 308, headers: basePath ? customerHeaders : websiteHeaders });
   } catch {
     // A failed redirect lookup leaves ordinary website routing available.
   }
@@ -91,15 +113,20 @@ export async function proxy(request: NextRequest) {
     try { domain = await findPortalDomain(hostname); }
     catch { return new NextResponse("This portal is temporarily unavailable.", { status: 503, headers: customerHeaders }); }
     if (!domain || domain.status !== "connected") return new NextResponse("This portal domain is not connected.", { status: 404, headers: customerHeaders });
-    if (request.nextUrl.pathname.startsWith("/customer/legacy/")) return new NextResponse("Page not found.", { status: 404, headers: customerHeaders });
-    const redirect = await websiteRedirect(request, domain.workspace_id, request.nextUrl.pathname);
-    if (redirect) return redirect;
-    if (request.nextUrl.pathname === "/" || (request.nextUrl.pathname !== "/home" && isWebsiteRoute(request.nextUrl.pathname.slice(1)))) {
-      const url = request.nextUrl.clone();
-      url.pathname = `/customer/domain${request.nextUrl.pathname === "/" ? "" : request.nextUrl.pathname}`;
-      return NextResponse.rewrite(url, { headers: customerHeaders });
+    const { pathname } = request.nextUrl;
+    if (pathname.startsWith("/customer/legacy/")) return new NextResponse("Page not found.", { status: 404, headers: customerHeaders });
+    if (pathname === "/robots.txt" || pathname === "/sitemap.xml") {
+      return websiteCrawlerFile(request, pathname, domain.workspace_id, `https://${hostname}`);
     }
-    if (!request.nextUrl.pathname.startsWith("/customer/") && !request.nextUrl.pathname.startsWith("/api/customer/")) return new NextResponse("Page not found.", { status: 404, headers: customerHeaders });
+    const redirect = await websiteRedirect(request, domain.workspace_id, pathname);
+    if (redirect) return redirect;
+    const route = pathname.slice(1);
+    if (pathname === "/" || (route !== "home" && isWebsiteRoute(route))) {
+      const url = request.nextUrl.clone();
+      url.pathname = `/customer/domain${route ? pathname : ""}`;
+      return NextResponse.rewrite(url, { headers: route === "chat" || isWebsiteAccountRoute(route) ? customerHeaders : websiteHeaders });
+    }
+    if (!pathname.startsWith("/customer/") && !pathname.startsWith("/api/customer/")) return new NextResponse("Page not found.", { status: 404, headers: customerHeaders });
   }
   if (isPlatformHost(hostname)) {
     const hostedWebsite = /^\/website\/([^/]+)(\/.*)$/.exec(request.nextUrl.pathname);

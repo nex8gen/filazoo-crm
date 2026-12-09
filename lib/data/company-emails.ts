@@ -24,7 +24,7 @@ export async function getCompaniesEmailBackendData(companyIds: string[], context
   const viewerMailboxes = context?.mailboxes ?? await getViewerMailboxes(viewer.id);
   const mailboxes = [...new Map([...viewerMailboxes, ...await listCompanyEmailMailboxes()].map((mailbox) => [mailbox.id, mailbox])).values()];
   const staffAddresses = new Set(mailboxes.flatMap(mailbox => [mailbox.email, mailbox.imapUsername]).flatMap(address => address?.trim() ? [address.trim().toLowerCase()] : []));
-  const authorized = createEmailInboxReadContext(viewer, mailboxes, companies.flatMap(company => company.emails), viewerMailboxes);
+  const authorized = createEmailInboxReadContext(viewer, mailboxes, companies.flatMap(company => company.emails), viewerMailboxes, options);
   const snapshots = await Promise.all((mailboxes.length ? mailboxes.map((mailbox) => mailbox.id) : [undefined]).map((mailboxId) =>
     getEmailInboxBackendData({ syncMailbox: false, mailboxId, context: authorized, ...(options.history ? { history: true } : {}) }),
   ));

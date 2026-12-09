@@ -1,4 +1,4 @@
-import countryCodes from "./country-codes.json";
+import countryCodes from "./country-codes.json" with { type: "json" };
 
 function normalizeCountry(value: string) {
   return value.trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");

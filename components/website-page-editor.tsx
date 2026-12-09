@@ -15,6 +15,7 @@ import { websitePageContentText } from "@/lib/website-page-content";
 type PageEditorProps = {
   page: PortalWebsitePage;
   handle: string;
+  previewHandle: string;
   onHandleChange: (handle: string) => void;
   onChange: (page: PortalWebsitePage) => void;
   definitions: string[];
@@ -28,12 +29,16 @@ type PageEditorProps = {
   liveHref?: string;
   layoutHref?: string;
   previewHref?: string;
+  templatePreviewHref?: string;
   siteName: string;
+  fallbackDescription: string;
   urlPrefix: string;
   onNavigate: (href: string) => void;
   onDuplicate?: () => void;
   onDelete?: () => void;
   templates: readonly { id: string; title: string }[];
+  customTemplates: readonly { id: string; title: string; published: boolean }[];
+  selectedTemplateIsDraft: boolean;
 };
 
 const compactInput = "min-h-9 h-9";
@@ -50,13 +55,14 @@ function publishInputValue(value?: string) {
   }).format(new Date(value)).replace(" ", "T");
 }
 
-function PublishSettings({ page, onChange, readOnly, templates, previewHref }: Pick<PageEditorProps, "page" | "onChange" | "templates" | "previewHref"> & { readOnly: boolean }) {
+function PublishSettings({ page, onChange, readOnly, templates, customTemplates, selectedTemplateIsDraft, templatePreviewHref }: Pick<PageEditorProps, "page" | "onChange" | "templates" | "customTemplates" | "selectedTemplateIsDraft" | "templatePreviewHref"> & { readOnly: boolean }) {
   const { language, t } = useLanguage();
   const [editingDate, setEditingDate] = useState(false);
   const id = useId();
   const isHome = page.id === "home";
   const publishAt = page.publishAt;
   const template = page.templateId ?? "default";
+  const templateUnavailable = !templates.some(item => item.id === template) && !customTemplates.some(item => item.id === template);
   const formattedDate = publishAt ? new Intl.DateTimeFormat(language, { timeZone: publishTimezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(publishAt)) : "";
 
   return <aside className={`${panel} divide-y lg:col-start-2 lg:row-span-3 lg:row-start-1`}>
@@ -92,11 +98,16 @@ function PublishSettings({ page, onChange, readOnly, templates, previewHref }: P
     <div className="space-y-2 p-4">
       <div className="flex items-center justify-between gap-2">
         <label htmlFor={`${id}-template`} className={fieldLabel}>{t("Template")}</label>
-        {previewHref && <Button size="icon-xs" variant="ghost" nativeButton={false} render={<a href={previewHref} target="_blank" rel="noopener noreferrer" />} aria-label={t("Preview template")} title={t("Preview template")}><Eye /></Button>}
+        {templatePreviewHref && <Button size="icon-xs" variant="ghost" nativeButton={false} render={<a href={templatePreviewHref} target="_blank" rel="noopener noreferrer" />} aria-label={t("Preview template")} title={t("Preview template")}><Eye /></Button>}
       </div>
-      <select id={`${id}-template`} value={template} disabled={readOnly} onChange={event => onChange({ ...page, templateId: event.target.value === "default" ? undefined : event.target.value as PortalWebsitePage["templateId"] })} className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-70">
-        {templates.map(template => <option key={template.id} value={template.id}>{t(template.title)}</option>)}
+      <select id={`${id}-template`} value={template} disabled={readOnly} aria-describedby={selectedTemplateIsDraft ? `${id}-template-status` : undefined} onChange={event => onChange({ ...page, templateId: event.target.value === "default" ? undefined : event.target.value })} className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-70">
+        {templateUnavailable && <option value={template} disabled>{t("Unavailable template")}</option>}
+        {templates.map(item => <option key={item.id} value={item.id}>{t(item.title)}</option>)}
+        {customTemplates.length > 0 && <optgroup label={t("Theme templates")}>
+          {customTemplates.map(item => <option key={item.id} value={item.id} data-no-translate>{item.published ? item.title : `${item.title} (${t("Draft")})`}</option>)}
+        </optgroup>}
       </select>
+      {selectedTemplateIsDraft && <p id={`${id}-template-status`} className={description}>{t("Publish the theme before publishing a page with this template.")}</p>}
     </div>
   </aside>;
 }
@@ -177,7 +188,7 @@ function PageMetafields({ page, definitions, onChange, onDefinitionsChange, read
   </section>;
 }
 
-function SearchListing({ page, handle, onHandleChange, onChange, siteName, urlPrefix, readOnly }: Pick<PageEditorProps, "page" | "handle" | "onHandleChange" | "onChange" | "siteName" | "urlPrefix"> & { readOnly: boolean }) {
+function SearchListing({ page, handle, previewHandle, onHandleChange, onChange, siteName, fallbackDescription, urlPrefix, readOnly }: Pick<PageEditorProps, "page" | "handle" | "previewHandle" | "onHandleChange" | "onChange" | "siteName" | "fallbackDescription" | "urlPrefix"> & { readOnly: boolean }) {
   const { t } = useLanguage();
   const id = useId();
   const seoTitle = page.seoTitle ?? "";
@@ -185,8 +196,8 @@ function SearchListing({ page, handle, onHandleChange, onChange, siteName, urlPr
   const isHome = page.id === "home";
   const lockedHandle = isHome || page.id === "product" || page.id === "category";
   const previewTitle = seoTitle.trim() || (isHome ? siteName : `${page.title.trim() || t("Untitled page")} · ${siteName}`);
-  const previewDescription = seoDescription.trim() || websitePageContentText(page.bodyHtml ?? "").slice(0, 160);
-  const pageUrl = `${urlPrefix.replace(/\/$/, "")}${isHome ? "/" : `/pages/${handle}`}`;
+  const previewDescription = seoDescription.trim() || websitePageContentText(page.bodyHtml ?? "").slice(0, 160) || fallbackDescription;
+  const pageUrl = `${urlPrefix.replace(/\/$/, "")}${isHome ? "/" : `/pages/${previewHandle}`}`;
 
   return <section aria-labelledby={`${id}-heading`} className="space-y-2.5 lg:col-start-1 lg:row-start-3">
     <h3 id={`${id}-heading`} className="text-base font-semibold">{t("Search engine listing")}</h3>
@@ -259,7 +270,7 @@ export function WebsitePageEditor(props: PageEditorProps) {
           <WebsitePageContentEditor value={page.bodyHtml ?? ""} onChange={bodyHtml => onChange({ ...page, bodyHtml })} readOnly={readOnly} />
         </div>
       </section>
-      <PublishSettings page={page} onChange={onChange} readOnly={readOnly} templates={props.templates} previewHref={previewHref} />
+      <PublishSettings {...props} readOnly={readOnly} />
       <PageMetafields page={page} onChange={onChange} definitions={props.definitions} onDefinitionsChange={props.onDefinitionsChange} readOnly={readOnly} />
       <SearchListing {...props} readOnly={readOnly} />
     </div>

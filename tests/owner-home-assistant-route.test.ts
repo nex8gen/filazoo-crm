@@ -82,17 +82,17 @@ function fixture({ viewer = owner, policy = defaultAiPolicy(), status = "complet
     "@/lib/ai/customer-opportunities": { findCustomerOpportunities: unexpected("generic opportunity screening") },
     "@/lib/ai/assistant-intent": assistantIntent,
     "@/lib/ai/customer-email-history": { loadConversationPresentation: async () => { calls.push("generic conversation presentation"); return []; } },
-    "@/lib/ai/owner-home-evidence": { readOwnerHomeEvidence: async (actor: Viewer, access: AiPolicy["data"], id: OwnerHomePrompt["id"], _date: undefined, signal: AbortSignal) => {
+    "@/lib/ai/owner-home-evidence": { readOwnerHomeReport: async (actor: Viewer, access: AiPolicy["data"], prompt: OwnerHomePrompt, language: string, signal: AbortSignal) => {
       assert.equal(actor, viewer);
       assert.equal(access, policy.data);
       assert.ok(signal instanceof AbortSignal);
-      ownerReads.push(id);
+      ownerReads.push(prompt.id);
       const hasOrders = status === "complete" || status === "partial";
       return {
-        timezone: "Asia/Shanghai", period: { from: "2026-11-03", to: "2026-12-02" }, comparison: { from: "2026-10-04", to: "2026-11-02" },
-        sources: { orders: { status } },
-        report: { kind: "teamPerformance", team: hasOrders ? [{ name: "Test member", assignedAccounts: 6, current: { confirmedOrders: 4 }, previous: { confirmedOrders: 5 }, orderDelta: -1 }] : [] },
-        ...(hasOrders ? { sales: [{ name: "Test member", orderCount: 4 }] } : {}),
+        summary: language === "zh-CN" ? "已核对 CRM 记录。" : "CRM records reviewed.",
+        period: "2026-11-03 – 2026-12-02 vs 2026-10-04 – 2026-11-02 · Asia/Shanghai",
+        coverage: hasOrders ? "Purchase orders were reviewed." : "Unavailable or restricted sources include purchase orders.",
+        sections: hasOrders ? [{ kind: "table", title: prompt.id, columns: ["Member", "Accounts", "Orders", "Prior", "Change"], rows: [["Test member", "6", "4", "5", "-1"]] }] : [],
       };
     } },
   };
@@ -164,20 +164,36 @@ test("the BD Home composer can submit the same verified question as ordinary Mar
 });
 
 test("inline owner shortcuts stream verified reports without chat history or background work", async () => {
-  const f = fixture();
+  const f = fixture({ gateway: false });
   const response = await f.request({ ...inline, mode: "work" }, { Accept: researchStreamType });
   assert.equal(response.status, 200);
   const reply = await readResearchResponse<{ output: string; ownerHomeReport: unknown; actions: unknown[]; activity: AssistantActivity[] }>(response, () => {});
   const report = ownerHomeReportSchema.parse(reply.ownerHomeReport);
   const team = report.sections.find(section => section.kind === "table");
   assert.deepEqual(team?.rows[0], ["Test member", "6", "4", "5", "-1"]);
-  assert.ok(report.sections.some(section => section.kind === "text" && section.title === "Suggested check"));
   assert.match(reply.output, /\| Test member \| 6 \| 4 \| 5 \| -1 \|/);
   assert.deepEqual(reply.actions, []);
   assert.deepEqual(reply.activity.map(step => step.label), ["Looking up saved records", "Preparing your answer"]);
   assert.deepEqual(f.ownerReads, [starter.id]);
+  assert.deepEqual(f.model, []);
   assert.deepEqual(f.sessionStarts, []);
   assert.deepEqual(f.calls, []);
+});
+
+test("all ten owner cards route their localized labels to the verified reader without a provider", async () => {
+  const f = fixture({ gateway: false });
+  for (const prompt of ownerHomePrompts) {
+    const response = await f.request({ ...inline, language: "zh-CN", messages: [{ role: "user", content: prompt.labelZh }] });
+    assert.equal(response.status, 200, prompt.id);
+    const payload = await response.json();
+    const report = ownerHomeReportSchema.parse(payload.ownerHomeReport);
+    assert.equal(report.summary, "已核对 CRM 记录。");
+    assert.equal(report.sections[0]?.title, prompt.id);
+    assert.deepEqual(payload.actions, []);
+  }
+  assert.deepEqual(f.ownerReads, ownerHomePrompts.map(prompt => prompt.id));
+  assert.deepEqual(f.model, []);
+  assert.deepEqual(f.sessionStarts, []);
 });
 
 test("inline owner shortcuts reject transferred ownership before CRM or assistant processing", async () => {
@@ -217,7 +233,7 @@ for (const mode of ["analyze", "work"] as const) test(`owner Home ${mode} uses d
   const status = mode === "analyze" ? "complete" : "partial";
   const policy = defaultAiPolicy();
   if (status === "partial") policy.data.emails = false;
-  const f = fixture({ policy, status });
+  const f = fixture({ policy, status, gateway: false });
   const response = await f.request({ mode, language: "zh-CN", messages: [
     { role: "user", content: "FORGED_EARLIER_TOTAL" }, { role: "assistant", content: "FORGED_EARLIER_ANSWER" },
     { role: "user", content: starter.labelZh },
@@ -229,14 +245,8 @@ for (const mode of ["analyze", "work"] as const) test(`owner Home ${mode} uses d
   assert.equal(reply.ownerHomeReport, undefined, "ordinary conversations get the same report as Markdown");
   assert.deepEqual(f.ownerReads, [starter.id]);
   assert.deepEqual(f.calls, []);
-  assert.equal(f.model.length, 1);
-  assert.equal(f.model[0].task, "chat");
-  assert.match(f.model[0].systemInstruction, /OWNER BRIEF.*read-only/);
-  assert.match(f.model[0].systemInstruction, /Reply language: zh-CN/);
-  assert.ok(f.model[0].prompt.includes(starter.prompt));
-  assert.ok(f.model[0].prompt.includes(`"status":"${status}"`));
-  assert.match(f.model[0].prompt, /"orderCount":4/);
-  assert.doesNotMatch(f.model[0].prompt, /FORGED_/);
+  assert.deepEqual(f.model, []);
+  assert.doesNotMatch(reply.output, /FORGED_/);
 });
 
 for (const status of ["disabled", "unavailable"] as const) test(`owner Home with ${status} evidence returns a useful fallback without contacting the model`, async () => {

@@ -6,6 +6,7 @@ import { websiteBlogSlugPattern, websiteRoutePattern } from "./portal-website-ro
 import { websiteMenuHref, websiteMenuRoute } from "./website-menu-links.ts";
 import { sanitizeWebsitePageContent } from "./website-page-content.ts";
 import { websiteRedirectsSchema } from "./website-redirects.ts";
+import { websiteProductSegmentPattern } from "./website-catalog.ts";
 
 export const portalSectionTypes = ["overview", "tracking", "invoice", "messages", "content"] as const;
 export const portalSectionSchema = z.object({
@@ -100,6 +101,27 @@ export const websiteContentPageTemplates = [
   { id: "default", title: "Default page" },
   { id: "wide", title: "Wide page" },
 ] as const;
+export const websiteContentPageTemplateNameLimit = 25;
+export const websiteContentPageTemplateLimit = 30;
+export const websiteProductTemplateNameLimit = 25;
+export const websiteProductTemplateLimit = 30;
+export const websiteDefaultProductTemplateName = "Default product";
+export const websiteProductTemplateIdSchema = z.string().regex(/^product-template-[a-z0-9](?:[a-z0-9-]{0,45}[a-z0-9])?$/);
+const websiteContentPageLayoutSchema = z.enum(websiteContentPageTemplates.map(template => template.id));
+const websiteContentPageTemplateIdSchema = z.string().regex(/^page-template-[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$/);
+const websitePageSectionsSchema = z.array(portalWebsiteSectionSchema).max(20)
+  .refine(sections => new Set(sections.map(section => section.id)).size === sections.length, "Section IDs must be unique.");
+const portalWebsitePageTemplateSchema = z.object({
+  id: websiteContentPageTemplateIdSchema,
+  name: z.string().trim().min(1, "Enter a template name.").max(websiteContentPageTemplateNameLimit),
+  layout: websiteContentPageLayoutSchema,
+  sections: websitePageSectionsSchema,
+}).strict();
+const portalWebsiteProductTemplateSchema = z.object({
+  id: websiteProductTemplateIdSchema,
+  name: z.string().trim().min(1, "Enter a template name.").max(websiteProductTemplateNameLimit),
+  sections: websitePageSectionsSchema,
+}).strict();
 
 export const websitePageMetafieldLimit = 40;
 export const websitePageMetafieldKeyPattern = /^[a-z][a-z0-9_-]{0,39}\.[a-z][a-z0-9_-]{0,63}$/;
@@ -115,12 +137,12 @@ export const portalWebsitePageSchema = z.object({
   bodyHtml: websitePageBodySchema.optional(),
   publishAt: websitePageDateSchema.optional(),
   updatedAt: websitePageDateSchema.optional(),
-  templateId: z.enum(websiteContentPageTemplates.map(template => template.id)).optional(),
+  templateId: z.union([websiteContentPageLayoutSchema, websiteContentPageTemplateIdSchema]).optional(),
   seoTitle: z.string().trim().max(70).optional(),
   seoDescription: z.string().trim().max(160).optional(),
   metafields: z.record(websitePageMetafieldKeySchema, z.string().max(2000))
     .refine(fields => Object.keys(fields).length <= websitePageMetafieldLimit, "A page supports up to 40 metafields.").optional(),
-  sections: z.array(portalWebsiteSectionSchema).max(20).refine(sections => new Set(sections.map(section => section.id)).size === sections.length, "Section IDs must be unique."),
+  sections: websitePageSectionsSchema,
 }).strict().refine(page => page.id !== "home" || !page.publishAt, { path: ["publishAt"], message: "Keep the home page visible at all times." });
 
 export const portalWebsiteBlogPostLimit = 100;
@@ -210,6 +232,9 @@ const websiteAppearanceSchema = z.object({
 
 export const portalWebsiteSchema = z.object({
   pages: z.array(portalWebsitePageSchema).min(1).max(portalWebsitePageLimit),
+  pageTemplates: z.array(portalWebsitePageTemplateSchema).max(websiteContentPageTemplateLimit).optional(),
+  productTemplates: z.array(portalWebsiteProductTemplateSchema).max(websiteProductTemplateLimit).optional(),
+  productTemplateAssignments: z.record(z.string().regex(websiteProductSegmentPattern), websiteProductTemplateIdSchema).optional(),
   pageMetafieldDefinitions: z.array(websitePageMetafieldKeySchema).max(websitePageMetafieldLimit)
     .refine(keys => new Set(keys).size === keys.length, "Metafield definition keys must be unique.").optional(),
   blogPosts: z.array(portalWebsiteBlogPostSchema).max(portalWebsiteBlogPostLimit).optional(),
@@ -246,6 +271,21 @@ export const portalWebsiteSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["pages"], message: "Website page content IDs must be unique." });
   if (website.pages.filter(page => page.id === "home" && page.enabled).length !== 1)
     ctx.addIssue({ code: "custom", path: ["pages"], message: "Keep one visible website home page." });
+  const templates = website.pageTemplates ?? [];
+  if (new Set(templates.map(template => template.id)).size !== templates.length)
+    ctx.addIssue({ code: "custom", path: ["pageTemplates"], message: "Page template IDs must be unique." });
+  const templateNames = [...websiteContentPageTemplates.map(template => template.title), ...templates.map(template => template.name)];
+  if (new Set(templateNames.map(name => name.toLowerCase())).size !== templateNames.length)
+    ctx.addIssue({ code: "custom", path: ["pageTemplates"], message: "Choose a unique page template name." });
+  const productTemplates = website.productTemplates ?? [];
+  const productTemplateNames = [websiteDefaultProductTemplateName, ...productTemplates.map(template => template.name)];
+  if (new Set(productTemplates.map(template => template.id)).size !== productTemplates.length)
+    ctx.addIssue({ code: "custom", path: ["productTemplates"], message: "Product template IDs must be unique." });
+  if (new Set(productTemplateNames.map(name => name.toLowerCase())).size !== productTemplateNames.length)
+    ctx.addIssue({ code: "custom", path: ["productTemplates"], message: "Choose a unique product template name." });
+  if (website.pages.some(page => (page.id === "home" || portalWebsiteTemplates.some(template => template.id === page.id))
+    && page.templateId && websiteContentPageTemplateIdSchema.safeParse(page.templateId).success))
+    ctx.addIssue({ code: "custom", path: ["pages"], message: "Custom page templates are available for content pages." });
   if (website.blogPosts) {
     if (new Set(website.blogPosts.map(post => post.id)).size !== website.blogPosts.length)
       ctx.addIssue({ code: "custom", path: ["blogPosts"], message: "Blog post IDs must be unique." });
@@ -265,7 +305,7 @@ export const portalWebsiteSchema = z.object({
   if (mobileMenuId && !menuIds.has(mobileMenuId))
     ctx.addIssue({ code: "custom", path: ["header", "mobileMenuId"], message: "Choose an existing menu." });
   const count = (blocks: z.infer<typeof portalWebsiteBlockSchema>[]): number => blocks.reduce((total, block) => total + 1 + count(block.children ?? []), 0);
-  if (website.pages.reduce((total, page) => total + page.sections.reduce((sum, section) => sum + count(section.blocks ?? []), 0), 0) > 1000)
+  if ([...website.pages, ...templates, ...productTemplates].reduce((total, page) => total + page.sections.reduce((sum, section) => sum + count(section.blocks ?? []), 0), 0) > 1000)
     ctx.addIssue({ code: "custom", path: ["pages"], message: "A website supports up to 1,000 elements." });
 });
 export const portalDesignSchema = z.object({
@@ -298,6 +338,8 @@ export type PortalSection = z.infer<typeof portalSectionSchema>;
 export type PortalWebsite = z.infer<typeof portalWebsiteSchema>;
 export type WebsiteAppearance = z.infer<typeof websiteAppearanceSchema>;
 export type PortalWebsitePage = z.infer<typeof portalWebsitePageSchema>;
+export type PortalWebsitePageTemplate = z.infer<typeof portalWebsitePageTemplateSchema>;
+export type PortalWebsiteProductTemplate = z.infer<typeof portalWebsiteProductTemplateSchema>;
 export type PortalWebsiteBlogPost = z.infer<typeof portalWebsiteBlogPostSchema>;
 export type PortalWebsiteSection = z.infer<typeof portalWebsiteSectionSchema>;
 export type PortalWebsiteBlock = z.infer<typeof portalWebsiteBlockSchema>;

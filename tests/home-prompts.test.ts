@@ -6,7 +6,9 @@ import vm from "node:vm";
 import ts from "typescript";
 import { bdHomePrompts, homePrompts, ownerHomePrompts } from "../lib/home-prompts.ts";
 import { homePromptResponseInstruction } from "../lib/ai/home-prompts.ts";
+import * as partnerNames from "../lib/ai/partner-names.ts";
 import { buildWorkspaceAssistantPrompt, workspaceAssistantSchema } from "../lib/ai/workspace-assistant.ts";
+import { translateUiText, type AppLanguage } from "../lib/i18n.ts";
 import { zhCNHome } from "../lib/i18n-home.ts";
 import type { HomeOwnerAnswer } from "../components/use-home-owner-answer.ts";
 import type { OwnerHomeReport } from "../lib/ai/owner-home-report.ts";
@@ -73,6 +75,7 @@ const promptClick = { currentTarget: { getBoundingClientRect: () => ({ left: 130
 function composerFixture({ reducedMotion = true, context = null }: { reducedMotion?: boolean; context?: { mode: "chat" | "agent"; partnerState: string; partnerMotionEnabled: boolean; register: () => void } | null } = {}) {
   const slots: unknown[] = [];
   let cursor = 0;
+  let language: AppLanguage = "en";
   const launches: unknown[] = [];
   const reports: unknown[] = [];
   const ReportText = () => null;
@@ -98,7 +101,7 @@ function composerFixture({ reducedMotion = true, context = null }: { reducedMoti
     "@/components/home-prompt-icon": ui,
     "@/components/home-ai-composer-context": { HomeAiComposerContext: {} },
     "@/components/home-owner-report": { HomeOwnerReport },
-    "@/components/language-provider": { useLanguage: () => ({ language: "en", t: (value: string) => value }) },
+    "@/components/language-provider": { useLanguage: () => ({ language, t: (value: string) => translateUiText(value, language) }) },
     "@/components/use-home-owner-answer": { useHomeOwnerAnswer: () => ({
       answer,
       run(prompt: HomeOwnerAnswer["prompt"], mode: string, language: string) { reports.push({ prompt, mode, language }); answer = { prompt, status: "loading" }; },
@@ -107,6 +110,7 @@ function composerFixture({ reducedMotion = true, context = null }: { reducedMoti
     }) },
     "@/components/ui/button": ui, "@/components/ui/popover": ui,
     "@/lib/ai/launch": { launchWorkspaceAi: (detail: unknown) => launches.push(detail) },
+    "@/lib/ai/partner-names": partnerNames,
     "@/lib/home-prompts": { bdHomePrompts, homePrompts, ownerHomePrompts },
     "./analytics-surface.module.css": { default: { chartSurface: "chart-surface" } },
   };
@@ -118,6 +122,7 @@ function composerFixture({ reducedMotion = true, context = null }: { reducedMoti
   });
   return {
     launches, reports, AiPartner, ReportText, HomeOwnerReport, exports,
+    setLanguage(locale: AppLanguage) { language = locale; },
     complete(output: string, report?: OwnerHomeReport) { if (answer) answer = { prompt: answer.prompt, status: "ready", output, report }; },
     progress(label: string) { if (answer?.status === "loading") answer = { ...answer, progress: label }; },
     render(isWorkspaceOwner = false, isBdManager = false) {
@@ -145,14 +150,23 @@ test("Home shortcuts match the role and submit once in the selected mode", () =>
       tree = fixture.render(isWorkspaceOwner, isBdManager);
       assert.equal(tree.find(element => element.type === fixture.AiPartner)?.props?.role, mode);
       const grid = tree.find(element => element.props?.className === "home-ai-prompt-grid");
+      assert.equal(tree.find(element => element.props?.className === "home-ai-suggestions")?.props?.["data-owner-prompts"], isWorkspaceOwner || undefined);
+      assert.equal(tree.some(element => element.props?.className === "home-prompt-radar"), isWorkspaceOwner);
       const buttons = elements(grid?.props?.children).filter(element => element.type === "button" && element.props?.className === "home-ai-prompt-chip");
-      assert.equal(buttons.length, 8);
+      assert.equal(buttons.length, prompts.length);
       for (let index = 0; index < buttons.length; index++) {
         const button = buttons[index];
         const prompt = prompts[index];
         assert.equal(button.props?.["data-home-prompt"], prompt.id);
         assert.equal(button.props?.["aria-label"], prompt.label);
-        assert.equal(elements(button.props?.children).find(element => element.props?.id === button.props?.["aria-describedby"])?.props?.children, prompt.description);
+        const description = elements(button.props?.children).find(element => element.props?.className === "home-ai-prompt-description");
+        if ("description" in prompt) {
+          assert.equal(description?.props?.children, prompt.description);
+          assert.equal(button.props?.["aria-describedby"], description?.props?.id);
+        } else {
+          assert.equal(description, undefined);
+          assert.equal(button.props?.["aria-describedby"], undefined);
+        }
         (button.props!.onClick as (event: typeof promptClick) => void)(promptClick);
         if (isWorkspaceOwner || isBdManager) {
           assert.equal(fixture.launches.length, 0);
@@ -178,7 +192,7 @@ test("the dashboard portrait follows the registered composer's mode and state", 
   assert.equal(tree.find(element => element.type === fixture.exports.HomeAiInput), undefined);
 });
 
-test("Home animates only the visible partner on the report or prompt hub", () => {
+test("the owner prompt hub uses the selected mode and reflects the report state", () => {
   for (const mode of ["chat", "agent"] as const) {
     const context = { mode, partnerState: "listening", partnerMotionEnabled: true, register() {} };
     const fixture = composerFixture({ context });
@@ -191,8 +205,8 @@ test("Home animates only the visible partner on the report or prompt hub", () =>
     const prompt = tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)!;
     (prompt.props!.onClick as (event: typeof promptClick) => void)(promptClick);
     fixture.progress("Looking up saved records");
-    const [hub, report] = portraits(render());
-    assert.equal(hub.props?.animate, false);
+    const [report, extraPortrait] = portraits(render());
+    assert.equal(extraPortrait, undefined);
     assert.equal(report.props?.role, mode);
     assert.equal(report.props?.state, "searching");
     assert.equal(report.props?.animate, true);
@@ -214,14 +228,15 @@ test("inline answers replace the prompt panel and can be stopped, retried, and d
 
   const { label } = ownerHomePrompts[0];
   click(label);
-  assert.ok(tree.some(element => element.type === "h3" && elements(element.props?.children).some(child => child.props?.children === label)));
-  assert.ok(tree.some(element => element.props?.role === "status" && (element.props?.children as unknown[])?.includes("Connecting to assistant…")));
+  assert.ok(tree.some(element => element.type === "h3" && element.props?.["aria-label"] === label));
+  assert.ok(tree.some(element => element.props?.role === "status" && element.props?.children === "Connecting to assistant…"));
   assert.ok(tree.some(element => element.type === fixture.AiPartner && element.props?.role === "chat" && element.props?.state === "thinking"));
   assert.equal(tree.find(element => element.props?.className === "home-owner-transition")?.props?.["data-entering"], undefined);
   assert.ok(tree.some(element => element.props?.className === "home-dashboard-sales" && element.props?.children === "Sales overview"));
   const composer = tree.find(element => element.type === fixture.exports.HomeAiInput);
   assert.ok(composer);
-  assert.equal(tree.find(element => element.props?.className === "home-ai-suggestions")?.props?.inert, true);
+  assert.equal(tree.find(element => element.props?.className === "home-ai-suggestions")?.props?.inert, false);
+  assert.ok(tree.filter(element => element.props?.["data-home-prompt"]).every(element => element.props?.disabled));
 
   click("Stop response");
   assert.ok(tree.some(element => element.props?.role === "status" && element.props?.children === "Response stopped"));
@@ -251,12 +266,12 @@ test("inline answers replace the prompt panel and can be stopped, retried, and d
 
   click("Back to prompts");
   assert.equal(tree.find(element => element.type === fixture.ReportText), undefined);
-  assert.equal(tree.filter(element => element.props?.className === "home-ai-prompt-chip").length, 8);
+  assert.equal(tree.filter(element => element.props?.className === "home-ai-prompt-chip").length, ownerHomePrompts.length);
   (composer.props?.onSend as (draft: string) => void)("A separate question");
   assert.equal(JSON.stringify(fixture.launches.at(-1)), JSON.stringify({ mode: "chat", prompt: "A separate question", submit: true }));
 });
 
-test("owner prompt travels from its measured position before even a fast answer expands", () => {
+test("the owner radar stays in the prompt panel while a report loads", () => {
   const fixture = composerFixture({ reducedMotion: false });
   let tree = fixture.render(true);
   const first = tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)!;
@@ -264,33 +279,22 @@ test("owner prompt travels from its measured position before even a fast answer 
   tree = fixture.render(true);
   const value = (className: string) => tree.find(element => element.props?.className === className)?.props;
   const panel = () => value("chart-surface home-owner-answer");
-  const stage = value("home-owner-prompt-stage");
-  const style = stage?.style as Record<string, string>;
-  assert.equal(style["--home-prompt-start-x"], "-180px");
-  assert.equal(style["--home-prompt-start-y"], "-196px");
-  assert.equal(style["--home-prompt-center-y"], "250px");
-  assert.equal(value("home-owner-transition")?.["data-entering"], true);
+  assert.equal(value("home-owner-prompt-stage")?.style, undefined);
+  assert.equal(value("home-owner-transition")?.["data-entering"], undefined);
   assert.equal(value("home-ai-suggestions")?.["data-report-open"], true);
+  assert.equal(value("home-ai-suggestions")?.["data-owner-scan"], "scanning");
+  assert.equal(value("home-prompt-radar-field")?.["aria-hidden"], "true");
   assert.equal(tree.find(element => element.props?.["data-home-prompt"] === ownerHomePrompts[0].id)?.props?.["data-selected"], true);
 
   fixture.progress("Looking up saved records");
   tree = fixture.render(true);
-  assert.ok((value("home-owner-transition-thinking")?.children as unknown[])?.includes("Looking up saved records"));
+  assert.equal(value("home-prompt-radar-progress")?.children, "Looking up saved records");
   assert.ok(tree.some(element => element.type === fixture.AiPartner && element.props?.state === "searching"));
+  fixture.progress("Preparing your answer");
+  tree = fixture.render(true);
+  assert.equal(value("home-ai-suggestions")?.["data-owner-scan"], "settling");
   fixture.complete("A fast result");
   tree = fixture.render(true);
-  assert.equal(panel(), undefined, "a fast response waits for the chip to reach the center");
-
-  const finishAnimation = (props: Element["props"], animationName: string) => {
-    const target = {};
-    (props!.onAnimationEnd as (event: { target: object; currentTarget: object; animationName: string }) => void)({ target, currentTarget: target, animationName });
-    tree = fixture.render(true);
-  };
-  finishAnimation(value("home-owner-transition-chip"), "home-owner-prompt-arrive");
-  assert.equal(panel()?.["data-phase"], "expanding");
-  assert.equal(panel()?.inert, true);
-  assert.equal(value("home-owner-transition")?.["data-phase"], "expanding");
-  finishAnimation(panel(), "home-owner-answer-expand");
   assert.equal(panel()?.["data-phase"], "expanded");
   assert.equal(panel()?.inert, false);
   assert.equal(value("home-owner-transition"), undefined);
@@ -307,6 +311,10 @@ test("BD manager report travels, shows actual progress, and expands in the Home 
   fixture.progress("Checking recent customer conversations");
   const loading = render();
   const selectClass = (tree: Element[], className: string) => tree.find(element => element.props?.className === className)?.props;
+  const style = selectClass(loading, "home-owner-prompt-stage")?.style as Record<string, string>;
+  assert.equal(style["--home-prompt-start-x"], "-180px");
+  assert.equal(style["--home-prompt-start-y"], "-196px");
+  assert.equal(style["--home-prompt-center-y"], "250px");
   assert.equal(selectClass(loading, "home-ai-suggestions")?.["data-report-open"], true);
   assert.equal(selectClass(loading, "home-owner-transition")?.["data-entering"], true);
   assert.ok((selectClass(loading, "home-owner-transition-thinking")?.children as unknown[])?.includes("Checking recent customer conversations"));
@@ -327,6 +335,25 @@ test("BD manager report travels, shows actual progress, and expands in the Home 
   assert.equal(fixture.launches.length, 0);
 });
 
+test("Home uses the Chinese partner names in the mode controls, prompts, and composer labels", () => {
+  const fixture = composerFixture();
+  for (const [language, chat, agent, heading, placeholder, inputLabel, sendLabel] of [
+    ["en", "Ein", "Rob", "Ask Ein", "Ask Ein anything…", "Message Ein", "Send to Ein"],
+    ["zh-CN", "爱因", "萝卜", "咨询爱因", "向爱因提问……", "向爱因发送消息", "发送至爱因"],
+    ["en", "Ein", "Rob", "Ask Ein", "Ask Ein anything…", "Message Ein", "Send to Ein"],
+  ] as const) {
+    fixture.setLanguage(language);
+    const dashboard = fixture.render();
+    assert.equal(dashboard.find(element => element.type === "h3")?.props?.children, heading);
+    const composer = elements(fixture.exports.HomeAiInput(dashboard.find(element => element.type === fixture.exports.HomeAiInput)!.props!));
+    const modeButtons = composer.filter(element => element.type === "button" && typeof element.props?.["aria-pressed"] === "boolean");
+    assert.deepEqual(modeButtons.map(element => (element.props?.children as unknown[]).at(-1)), [chat, agent]);
+    assert.equal(composer.find(element => element.type === "textarea")?.props?.placeholder, placeholder);
+    assert.equal(composer.find(element => element.type === "label")?.props?.children, inputLabel);
+    assert.ok(composer.some(element => element.props?.["aria-label"] === sendLabel));
+  }
+});
+
 test("quick-prompt menu fills an editable draft and focuses input without submitting", () => {
   const fixture = composerFixture();
   const changes: string[] = [];
@@ -336,14 +363,14 @@ test("quick-prompt menu fills an editable draft and focuses input without submit
     const tree = elements(fixture.exports.HomeAiInput({
       id: "test", inputRef: { current: { focus: () => { focuses++; } } }, mode: "chat", onModeChange() {}, value: "", onChange: (value: string) => changes.push(value), onSend() { assert.fail("must not submit from menu"); }, canSend: false, quickPrompts,
     }));
-    assert.equal(tree.find(element => element.type === "textarea")?.props?.placeholder, "Ask NewAI anything…");
+    assert.equal(tree.find(element => element.type === "textarea")?.props?.placeholder, "Ask Ein anything…");
     const buttons = tree.filter(element => element.type === "button");
     const menuItems = buttons.filter(element => prompts.some(item => item.label === (element.props?.children as Element[] | undefined)?.[1]));
-    assert.equal(menuItems.length, 8);
+    assert.equal(menuItems.length, prompts.length);
     for (const item of menuItems) (item.props!.onClick as () => void)();
   }
   assert.deepEqual(changes, [...homePrompts, ...ownerHomePrompts, ...bdHomePrompts].map(item => item.prompt));
-  assert.equal(focuses, 24);
+  assert.equal(focuses, homePrompts.length + ownerHomePrompts.length + bdHomePrompts.length);
   assert.equal(fixture.launches.length, 0);
 });
 
@@ -368,7 +395,8 @@ test("the compact composer keeps attachment and send controls alongside the draf
   assert.equal(controls[0].props?.children, "attachment control");
   assert.equal(controls[1].type, "textarea");
   assert.equal(controls[2].props?.children, "approval control");
-  assert.equal(controls[3].props?.["aria-label"], "Send to NewAI");
+  assert.equal(controls[1].props?.placeholder, "Tell Rob what to do…");
+  assert.equal(controls[3].props?.["aria-label"], "Send to Rob");
   assert.ok(!tree.some(element => ["AI assistant mode", "Quick prompts"].includes(String(element.props?.["aria-label"]))));
 
   let prevented = 0;

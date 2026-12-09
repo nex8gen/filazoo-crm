@@ -9,12 +9,13 @@ import { PortalPagePicker } from "@/components/portal-page-picker";
 import { PortalAccountEntryPreview } from "@/components/portal-account-entry-preview";
 import { PortalWebsite } from "@/components/portal-website";
 import { useWebsiteCatalogPreview } from "@/components/use-website-catalog-preview";
-import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorPageSections, portalEditorPreviewPage, portalEditorProductTemplatePage, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
+import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorPageSections, portalEditorPageTemplateId, portalEditorPageTemplatePreview, portalEditorPreviewPage, portalEditorProduct, portalEditorProductTemplate, portalEditorProductTemplateId, portalEditorProductTemplatePreview, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
 import { portalPreviewData } from "@/lib/portal-preview";
 import { portalWebsiteDesign, portalWebsiteEditorDesign, websiteProductTemplate } from "@/lib/portal-website-design";
 import { portalWebsitePresentation } from "@/lib/portal-website-presentation";
 import type { PortalDesign } from "@/lib/portal-design";
 import type { WebsiteCatalogPage } from "@/lib/website-catalog";
+import { websiteProductTemplateAssignment, websiteProductTemplateDefinition } from "@/lib/website-product-templates";
 
 const PortalExperience = dynamic(() => import("@/components/portal-experience").then(module => module.PortalExperience), {
   loading: () => <div role="status" className="min-h-80 p-6 text-sm text-muted-foreground">Loading customer account…</div>,
@@ -29,10 +30,15 @@ export function PortalThemePreview({ name, design, catalog: initialCatalog, init
   const [device, setDevice] = useState(initialDevice);
   const { catalog, query, skuOnly, status, cancel, loadPage, search } = useWebsiteCatalogPreview(initialCatalog, page);
   const website = portalWebsiteEditorDesign(design);
-  const sections = portalEditorPageSections(design, website, false, catalog);
-  const previewPage = portalEditorPreviewPage(page, catalog);
-  const starterPage = page === portalEditorProductTemplatePage ? websiteProductTemplate(website, true)
-    : previewPage.startsWith("pages/") ? website.pages.find(item => item.id === previewPage.slice("pages/".length)) : undefined;
+  const sections = portalEditorPageSections(design, website);
+  const templatePage = portalEditorPageTemplatePreview(website, portalEditorPageTemplateId(page));
+  const productTemplateId = portalEditorProductTemplateId(page);
+  const previewProduct = portalEditorProductTemplatePreview(website, productTemplateId, catalog);
+  const product = portalEditorProduct(catalog, page);
+  const productAssignment = websiteProductTemplateDefinition(website, websiteProductTemplateAssignment(website, product?.segment));
+  const previewPage = templatePage ? `pages/${templatePage.id}` : portalEditorPreviewPage(page, previewProduct);
+  const starterPage = templatePage ?? (productTemplateId ? websiteProductTemplate(website, true, productTemplateId)
+    : previewPage.startsWith("pages/") ? website.pages.find(item => item.id === previewPage.slice("pages/".length)) : undefined);
   function selectPage(next: string, mode: "sign-in" | "sign-up" = "sign-in") {
     if (next !== page) cancel();
     setAccountMode(mode);
@@ -42,7 +48,7 @@ export function PortalThemePreview({ name, design, catalog: initialCatalog, init
     <DialogContent className="ptl-preview-dialog">
       <DialogHeader className="ptl-preview-heading"><DialogTitle><span data-no-translate>{name}</span></DialogTitle><DialogDescription>Preview your website and customer account. Account pages show sample data.</DialogDescription></DialogHeader>
       <div className="ptl-preview-toolbar">
-        <div className="ptl-preview-pages"><PortalPagePicker label="Preview page" value={page} sections={sections} onChange={selectPage} /></div>
+        <div className="ptl-preview-pages"><PortalPagePicker label="Preview page" value={product ? portalEditorProductTemplate(productAssignment?.id) : page} sections={sections} onChange={selectPage} /></div>
         <div className="ptl-device-toggle" role="group" aria-label="Preview size">
           <Button variant={device === "desktop" ? "secondary" : "ghost"} size="icon-sm" aria-label="Desktop preview" aria-pressed={device === "desktop"} onClick={() => setDevice("desktop")}><Monitor /></Button>
           <Button variant={device === "mobile" ? "secondary" : "ghost"} size="icon-sm" aria-label="Mobile preview" aria-pressed={device === "mobile"} onClick={() => setDevice("mobile")}><Smartphone /></Button>
@@ -51,7 +57,7 @@ export function PortalThemePreview({ name, design, catalog: initialCatalog, init
       {status === "error" && <p className="px-4 py-2 text-sm text-destructive" role="status">Unable to load website products. Try again.</p>}
       <div className="ptl-preview-stage"><div className="ptl-preview-frame portal-website-theme" {...portalWebsitePresentation(design)} data-no-translate data-device={device}>
         {page.startsWith("website/")
-          ? <PortalWebsite design={design} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} catalogSearch={query} catalogSkuOnly={skuOnly} catalogLoading={status === "loading"}
+          ? <PortalWebsite design={design} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} product={previewProduct} productTemplateId={productTemplateId} catalogSearch={query} catalogSkuOnly={skuOnly} catalogLoading={status === "loading"}
             onCatalogPageChange={number => void loadPage(number)} onCatalogSearch={(value, skuOnly) => { selectPage(portalEditorCatalogPage); void search(value, skuOnly); }}
             onPageChange={next => selectPage(portalEditorWebsitePage(next, portalWebsiteDesign(design)), next === "account/sign-up" ? "sign-up" : "sign-in")} />
           : page === portalAccountEntryPage.id

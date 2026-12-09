@@ -2,7 +2,7 @@ import type { AppLanguage } from "../i18n.ts";
 import { portalAccentForeground, portalWebsiteSectionSchema, websiteSectionStyleSchema, type PortalDesign, type PortalWebsiteSection } from "../portal-design.ts";
 import { portalWebsiteDesign } from "../portal-website-design.ts";
 import { websiteBlockAt, websiteBlockPath, websiteSectionBlocks } from "../portal-website-blocks.ts";
-import { applySelectedWebsitePatch, type WebsiteAiSelection } from "./website-builder-selection.ts";
+import { applySelectedWebsitePatch, websiteAiEditablePage, type WebsiteAiSelection } from "./website-builder-selection.ts";
 
 type DirectEdit = { patch?: unknown; message: string };
 type Localize = (english: string, chinese: string) => string;
@@ -96,7 +96,7 @@ export function applyDirectWebsiteEdit({ design, selection, prompt, language }: 
 }): { design: PortalDesign; message: string } | undefined {
   if (!selection || selection.kind === "global") return;
   const website = portalWebsiteDesign(design);
-  const section = website.pages.find(page => page.id === selection.pageId)?.sections.find(item => item.id === selection.sectionId);
+  const section = websiteAiEditablePage(website, selection.pageId)?.sections.find(item => item.id === selection.sectionId);
   if (!section) return;
   const command = prompt.trim()
     .replace(/^(?:(?:please|(?:can|could|would) you)\s+)+/i, "")

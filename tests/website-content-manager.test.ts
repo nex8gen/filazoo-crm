@@ -154,9 +154,9 @@ async function mount(sectionId: content.WebsiteContentSection["id"], canWrite = 
   return { host, button, click, calls, replacements, close: async () => { await React.act(async () => root.unmount()); host.remove(); } };
 }
 
-async function enter(input: HTMLInputElement, value: string) {
+async function enter(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await React.act(async () => {
-    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
@@ -324,14 +324,30 @@ test("Pages can change visibility in bulk without changing the published snapsho
 });
 
 test("a page editor saves content, SEO, a template, and its publication schedule as one draft", async () => {
-  const ui = await mount("pages", true, fixture(), undefined, { create: true });
+  const initial = fixture();
+  initial.draft.website!.announcement = "Unpublished announcement.";
+  initial.draft.website!.header = { brandName: "Unpublished brand" };
+  initial.published = { ...initial.draft, website: { ...initial.draft.website!, announcement: "Published announcement.", header: { brandName: "Published brand" } } };
+  const ui = await mount("pages", true, initial, undefined, { create: true });
   try {
     const input = (selector: string) => ui.host.querySelector<HTMLInputElement>(selector)!;
+    const handle = input('input[maxlength="64"]');
+    const previewUrl = document.getElementById(handle.getAttribute("aria-describedby")!)!;
+    const searchListing = handle.closest("section")!;
     await enter(input('input[maxlength="80"]'), "Bulk filament");
-    assert.equal(input('input[maxlength="64"]').value, "bulk-filament");
-    await enter(input('input[maxlength="64"]'), "bulk-printing");
+    assert.equal(handle.value, "bulk-filament");
+    assert.ok(searchListing.textContent?.includes("Bulk filament · Published brand"));
+    assert.ok(searchListing.textContent?.includes("Published announcement."));
+    await enter(handle, "   ");
+    assert.equal(previewUrl.textContent, "/pages/bulk-filament");
+    await enter(handle, " bulk-printing ");
+    assert.equal(previewUrl.textContent, "/pages/bulk-printing");
     await enter(input('input[aria-label="Rich content"]'), "<p>PLA &amp; PETG</p>");
+    assert.ok(searchListing.textContent?.includes("PLA & PETG"));
     await enter(input('input[maxlength="70"]'), "Bulk printing | Test business");
+    await enter(ui.host.querySelector<HTMLTextAreaElement>('textarea[maxlength="160"]')!, " Bulk printing discounts. ");
+    assert.ok(searchListing.textContent?.includes("Bulk printing discounts."));
+    assert.ok(!searchListing.textContent?.includes("PLA & PETG"));
     await React.act(async () => input('input[type="radio"]').click());
     await React.act(async () => ui.host.querySelector<HTMLButtonElement>('button[aria-label="Set publication date"]')!.click());
     await enter(input('input[type="datetime-local"]'), "2030-05-06T19:30");
@@ -343,9 +359,47 @@ test("a page editor saves content, SEO, a template, and its publication schedule
     const newPage = ui.calls[0].website.pages.find(page => page.id === "bulk-printing");
     assert.equal(newPage?.bodyHtml, "<p>PLA &amp; PETG</p>");
     assert.equal(newPage?.seoTitle, "Bulk printing | Test business");
+    assert.equal(newPage?.seoDescription, "Bulk printing discounts.");
     assert.equal(newPage?.templateId, "wide");
     assert.equal(newPage?.publishAt, "2030-05-06T11:30:00.000Z");
     assert.deepEqual(ui.replacements, ["/customer-portal/pages?page=bulk-printing"]);
+  } finally { await ui.close(); }
+});
+
+test("a new page can use a custom template from the website theme", async () => {
+  const initial = fixture();
+  const liveTemplate = { id: "page-template-contact", name: "Contact", layout: "default" as const, sections: [] };
+  const draftTemplate = { id: "page-template-help", name: "Help center", layout: "wide" as const, sections: [] };
+  initial.draft.website!.pageTemplates = [liveTemplate, draftTemplate];
+  initial.published = { ...initial.draft, website: { ...initial.draft.website!, pageTemplates: [liveTemplate] } };
+  initial.themes![1].design.website!.pageTemplates = [{ ...liveTemplate, id: "page-template-other", name: "Alternate layout" }];
+  const ui = await mount("pages", true, initial, undefined, { create: true });
+  try {
+    const select = ui.host.querySelector<HTMLSelectElement>('select[id$="-template"]')!;
+    assert.deepEqual(Array.from(select.options, option => option.textContent), ["Default page", "Wide page", "Contact", "Help center (Draft)"]);
+    await React.act(async () => { select.value = draftTemplate.id; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    assert.equal(document.getElementById(select.getAttribute("aria-describedby")!)?.textContent, "Publish the theme before publishing a page with this template.");
+    await React.act(async () => { select.value = liveTemplate.id; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    assert.equal(select.hasAttribute("aria-describedby"), false);
+    await enter(ui.host.querySelector<HTMLInputElement>('input[maxlength="80"]')!, "Contact our team");
+    await ui.click("Save draft");
+    assert.equal(ui.calls[0].website.pages.find(page => page.id === "contact-our-team")?.templateId, liveTemplate.id);
+  } finally { await ui.close(); }
+});
+
+test("a page can switch to the default layout when its previous template is unavailable", async () => {
+  const initial = fixture();
+  const about = initial.draft.website!.pages.find(page => page.id === "about")!;
+  about.templateId = "page-template-previous-theme";
+  const ui = await mount("pages", true, initial, undefined, { pageId: about.id });
+  try {
+    const select = ui.host.querySelector<HTMLSelectElement>('select[id$="-template"]')!;
+    assert.equal(select.value, about.templateId);
+    assert.equal(select.selectedOptions[0].textContent, "Unavailable template");
+    await React.act(async () => { select.value = "default"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await ui.click("Save draft");
+    assert.equal(ui.calls[0].website.pages.find(page => page.id === about.id)?.templateId, undefined);
+    assert.equal(select.value, "default");
   } finally { await ui.close(); }
 });
 

@@ -7,6 +7,8 @@ import { requireProductionWebsiteSupport } from "../website-publication";
 import { createPortalTemplate, portalLibraryThemes, portalThemeListSchema, portalThemeNameSchema, livePortalThemeId, portalTemplates, websiteAiTheme, websiteAiThemeId } from "../portal-themes";
 import { portalWebsiteDesign } from "../portal-website-design";
 import { identifyWebsitePages, withWebsiteContent, workspaceWebsiteTheme, type WebsitePageRename, type WebsiteSharedSection } from "../website-shared-content";
+import { validateWebsitePageTemplateAssignments } from "../website-page-templates";
+import { websiteProductTemplateDefinition } from "../website-product-templates";
 
 const fields = "draft,published,revision,updated_at,published_at,themes,live_theme_id";
 type SavedRow = { draft: unknown; published: unknown; revision: number; updated_at: string; published_at: string | null; themes: unknown; live_theme_id: string | null };
@@ -74,20 +76,54 @@ export async function savePortalDesign(design: PortalDesign, revision: number, p
   if (!selected && !newAiTheme) throw new Error("This theme is no longer in your library.");
   if (newAiTheme && themes.length >= 20) throw new Error("Your library supports up to 20 themes.");
   const website = portalWebsiteDesign(workspaceWebsiteTheme(view).design);
-  const parsed = portalDesignSchema.parse(design.website
-    ? { ...design, website: identifyWebsitePages(design.website, website) }
-    : design);
+  const submittedWebsite = design.website || website.productTemplateAssignments ? { ...portalWebsiteDesign(design) } : undefined;
+  if (submittedWebsite) {
+    if (website.productTemplateAssignments) submittedWebsite.productTemplateAssignments = website.productTemplateAssignments;
+    else delete submittedWebsite.productTemplateAssignments;
+  }
+  const parsed = portalDesignSchema.parse(submittedWebsite ? { ...design, website: identifyWebsitePages(submittedWebsite, website) } : design);
+  const content = portalWebsiteDesign(parsed);
+  validateWebsitePageTemplateAssignments(content.pages, content, "Choose a page template from this theme.", website.pages);
   if (publish || JSON.stringify(parsed.website?.redirects) !== JSON.stringify(selected?.design.website?.redirects)) await validateExternalWebsiteRedirects(parsed);
   if (publish) await requireProductionWebsiteSupport(parsed);
   const now = new Date().toISOString();
   const updatedTheme = { id: themeId, name: portalThemeNameSchema.parse(themeName ?? selected?.name ?? newAiTheme?.name), design: parsed, updatedAt: now };
   const existing = newAiTheme && view.revision === 0 ? [] : themes;
-  const content = portalWebsiteDesign(parsed);
   const nextThemes = existing.map(theme => theme.id === themeId ? updatedTheme : { ...theme, design: withWebsiteContent(theme.design, content) });
   if (newAiTheme) nextThemes.push(updatedTheme);
   const saved = await persistPortal({ ...view, draft: parsed, themes: nextThemes,
     published: publish ? parsed : view.published, publishedAt: publish ? now : view.publishedAt, liveThemeId: publish ? themeId : liveId }, revision, userId);
   return { ...saved, draft: parsed };
+}
+
+export async function saveWorkspaceWebsiteProductTemplate(
+  segment: string, templateId: string | null, revision: number, userId: string, brandName?: string,
+): Promise<PortalDesignView> {
+  const view = await getPortalDesign(brandName);
+  if (view.revision !== revision) throw new Error("The website was updated. Reload before saving again.");
+  const theme = workspaceWebsiteTheme(view);
+  const site = portalWebsiteDesign(theme.design);
+  const assignableSite = view.published ? portalWebsiteDesign(view.published) : site;
+  if (templateId && !websiteProductTemplateDefinition(assignableSite, templateId)) throw new Error("Choose an available product template.");
+  if ((assignableSite.productTemplateAssignments?.[segment] ?? null) === templateId) return view;
+
+  function assignmentContent(website: PortalWebsite): PortalWebsite {
+    const assignments = { ...website.productTemplateAssignments };
+    if (templateId) assignments[segment] = templateId;
+    else delete assignments[segment];
+    return { ...website, productTemplateAssignments: Object.keys(assignments).length ? assignments : undefined };
+  }
+  const content = assignmentContent(site);
+  const applyAssignment = (design: PortalDesign) => withWebsiteContent(design, content, ["product-template-assignments"]);
+  const now = new Date().toISOString();
+  const draft = applyAssignment(view.draft);
+  const published = view.published && portalDesignSchema.parse(withWebsiteContent(view.published, assignmentContent(assignableSite), ["product-template-assignments"]));
+  if (published) await requireProductionWebsiteSupport(published);
+  const themes = portalLibraryThemes(view).map(item => {
+    const design = applyAssignment(item.design);
+    return design === item.design ? item : { ...item, design, updatedAt: now };
+  });
+  return persistPortal({ ...view, draft, themes, published, publishedAt: published ? now : view.publishedAt }, revision, userId);
 }
 
 export async function saveWorkspaceWebsiteContent(
@@ -97,7 +133,14 @@ export async function saveWorkspaceWebsiteContent(
   const view = await getPortalDesign(brandName);
   if (view.revision !== revision) throw new Error("The website was updated. Reload before saving again.");
   const theme = workspaceWebsiteTheme(view);
-  const content = section === "pages" ? identifyWebsitePages(website, portalWebsiteDesign(theme.design), pageRename) : website;
+  const themeWebsite = portalWebsiteDesign(theme.design);
+  const content = section === "pages" ? identifyWebsitePages(website, themeWebsite, pageRename) : website;
+  if (section === "pages") {
+    validateWebsitePageTemplateAssignments(content.pages, themeWebsite, "Choose a page template from the active theme.");
+    if (publish && view.published) {
+      validateWebsitePageTemplateAssignments(content.pages, portalWebsiteDesign(view.published), "Publish the theme before publishing a page with this template.");
+    }
+  }
   const sections = [section];
   const draft = withWebsiteContent(theme.design, content, sections);
   if (section === "redirects") await validateExternalWebsiteRedirects(draft);

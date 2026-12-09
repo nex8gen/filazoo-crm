@@ -93,15 +93,16 @@ export function presentAgentEmail(email: InboxEmailItem) {
 export async function loadAgentEmailIndex(viewer: WorkspaceViewer, context: CustomerEmailHistoryContext = {}) {
   await requireAiData("emails", "customers");
   const { loadCustomerEmailHistories, isCustomerHistoryMessage } = await import("./customer-email-history");
-  const db = createSupabaseAdmin(), ids: string[] = [];
+  const db = createSupabaseAdmin(), companies = new Map<string, string>();
   for (let offset = 0; ; offset += 200) {
-    const query = viewer.role === "admin" ? db.from("companies").select("id")
-      : db.from("companies").select("id,pipeline!inner(owner_id)").eq("pipeline.owner_id", viewer.id);
+    const query = viewer.role === "admin" ? db.from("companies").select("id,name")
+      : db.from("companies").select("id,name,pipeline!inner(owner_id)").eq("pipeline.owner_id", viewer.id);
     const { data, error } = await query.order("id").range(offset, offset + 199);
     if (error) throw new Error("Unable to verify customer conversation access.");
-    ids.push(...(data ?? []).map(row => row.id));
+    for (const row of data ?? []) companies.set(row.id, row.name);
     if ((data?.length ?? 0) < 200) break;
   }
+  const ids = [...companies.keys()];
   const emails: InboxEmailItem[] = [];
   let incomplete = false;
   for (let offset = 0; offset < ids.length; offset += 200) {
@@ -109,111 +110,169 @@ export async function loadAgentEmailIndex(viewer: WorkspaceViewer, context: Cust
     for (const [companyId, history] of histories) {
       if (!history) { incomplete = true; continue; }
       incomplete ||= Boolean(history.inboxError || history.mailboxReadFailed || history.mailboxSnapshotPartial || history.mailboxHistoryPartial);
-      emails.push(...history.emails.filter(isCustomerHistoryMessage).map(email => ({ ...email, companyId })));
+      emails.push(...history.emails.filter(isCustomerHistoryMessage).map(email => ({ ...email, company: companies.get(companyId) || email.company, companyId })));
     }
   }
   const inbox = { emails, inboxError: incomplete ? "Some customer conversation history unavailable or incomplete" : null };
-  return { inbox, searched: [] as Awaited<ReturnType<typeof getViewerMailboxes>>, coverage: { mailboxesOmitted: 0, mailboxError: inbox.inboxError, customers: ids.length } };
+  return { inbox, viewerKey: emailSearchViewerKey(viewer), coverage: { mailboxesOmitted: 0, mailboxError: inbox.inboxError, customers: ids.length } };
 }
 
-/** The optional index is request-local; never cache a user's mailbox across requests. */
-export async function searchAgentEmails(viewer: WorkspaceViewer, search: AgentEmailSearch, index?: Promise<Awaited<ReturnType<typeof loadAgentEmailIndex>>>, context: CustomerEmailHistoryContext = {}) {
-  await requireAiData("emails", "customers");
-  if (search.companyId) return searchCompanyEmails(viewer, search, context);
-  const { inbox, searched, coverage } = await (index ?? loadAgentEmailIndex(viewer, context));
-  const db = createSupabaseAdmin();
-  const allowedIds = viewer.role === "admin" ? null : new Set(await assignedAiCustomerIds(viewer, db));
-  const contacts = search.companyId ? await db.from("contacts").select("email").eq("company_id", search.companyId) : null;
-  if (contacts?.error) throw new Error("Unable to load this customer's email addresses.");
-  const addresses = new Set((contacts?.data ?? []).map((row) => row.email?.trim().toLowerCase()).filter(Boolean));
-  const query = search.query.toLowerCase();
-  const accessibleCandidates = inbox.emails.filter((email) => (allowedIds === null || Boolean(email.companyId && allowedIds.has(email.companyId))) && !email.demo && (search.direction === "all" || email.direction === (search.direction ?? "inbound"))
-    && (!search.companyId || addresses.has(email.contact.trim().toLowerCase()))
-    && (search.direction !== "all" || email.direction === "inbound" || /^sent$/i.test(email.status))
-    && (!search.emailId || email.id === search.emailId));
-  const candidates = accessibleCandidates.filter((email) => (!query || `${email.contact}\n${email.company}\n${email.subject}\n${email.body}`.toLowerCase().includes(query)))
-    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-  if (search.emailId && !candidates.length) throw new Error("The requested customer email is unavailable or does not match this search.");
-  const selected = candidates.slice(search.offset, search.offset + 8);
-  const senders = [...new Set(selected.map((email) => email.contact.trim().toLowerCase()))];
-  const matches = senders.length ? await db.from("contacts").select("company_id,email").in("email", senders) : null;
-  if (matches?.error) throw new Error("Unable to match emails to customer profiles.");
-  const messages = await Promise.all(selected.map(async (email) => {
-    const mailbox = searched.find((candidate) => candidate.id === email.mailboxId);
-    const companyIds = [...new Set((matches?.data ?? []).filter((row) => row.email?.trim().toLowerCase() === email.contact.trim().toLowerCase()).map((row) => row.company_id as string))];
-    const companyId = companyIds.length === 1 ? companyIds[0] : null;
-    try {
-      let body = email.body;
-      if (email.bodyLoaded === false) {
-        if (companyId) {
-          const { loadCustomerEmailBody } = await import("./customer-email-history");
-          const loaded = await loadCustomerEmailBody(viewer, companyId, email, context);
-          if (loaded.bodyLoaded === false) throw new Error("Message content unavailable.");
-          body = loaded.body;
-        } else {
-          if (viewer.role !== "admin" || !mailbox || !email.uid || !email.uidValidity || email.mailboxKey !== mailboxSyncKey(mailbox)) throw new Error("Message content unavailable.");
-          body = (await loadMailboxMessageContent(mailbox, email.uid, email.uidValidity)).body;
-        }
+type LinkedEmail = InboxEmailItem & { companyId: string };
+type SearchEvidence = { messageId: string; timestamp: string; subject: string; direction: InboxEmailItem["direction"]; status: string; matchedIn: "body" | "quoted" | "subject" | "preview" | "customer"; excerpt: string };
+
+const messagePageSize = 8;
+const customerPageSize = 60;
+const emailSearchViewerKey = (viewer: WorkspaceViewer) => JSON.stringify([viewer.workspaceId, viewer.id, viewer.role]);
+const emailAddress = (email: InboxEmailItem) => email.contact.trim().toLowerCase();
+
+/** Resolve current ownership with case-insensitive exact addresses, including secondary contacts. */
+async function emailContactOwners(db: ReturnType<typeof createSupabaseAdmin>, emails: InboxEmailItem[]) {
+  const addresses = [...new Set(emails.map(emailAddress).filter(Boolean))];
+  const owners = new Map<string, Set<string>>();
+  for (let start = 0; start < addresses.length; start += 50) {
+    const filter = addresses.slice(start, start + 50).map(address => "email.ilike." + JSON.stringify(address.replace(/[\\%_]/g, "\\$&"))).join(",");
+    for (let offset = 0; ; offset += 500) {
+      const { data, error } = await db.from("contacts").select("company_id,email").or(filter).order("id").range(offset, offset + 499);
+      if (error) throw new Error("Unable to verify conversation customer ownership.");
+      for (const contact of data ?? []) {
+        const address = contact.email.trim().toLowerCase();
+        const companies = owners.get(address) ?? new Set<string>();
+        companies.add(contact.company_id);
+        owners.set(address, companies);
       }
-      return { ...presentAgentEmail({ ...email, body, bodyLoaded: true, companyId }), mailboxId: email.mailboxId, href: `/email?${email.mailboxId ? `mailbox=${encodeURIComponent(email.mailboxId)}&` : ""}thread=${encodeURIComponent(threadKeyForEmail(email))}`, contentAvailable: true };
-    } catch {
-      // A failed body load must never be presented as a complete message or used for extraction.
-      return { ...presentAgentEmail({ ...email, body: "", companyId }), contentAvailable: false };
+      if ((data?.length ?? 0) < 500) break;
     }
-  }));
-  const companyIds = [...new Set(messages.flatMap((message) => message.companyId ? [message.companyId] : []))];
-  return {
-    messages,
-    companies: await Promise.all(companyIds.map(id => loadAgentCompany(id, false, viewer))),
-    coverage: {
-      scope: `Customer-linked synced ${search.direction ?? "inbound"} conversations across staff mailboxes, restricted to assigned customers for non-administrators; no live mailbox sync; query matches only loaded bodies and headers`,
-      ...coverage,
-      conversations: new Set(candidates.map(email => `${email.mailboxId}:${threadKeyForEmail(email)}`)).size,
-      inbound: candidates.filter(email => email.direction === "inbound").length,
-      outbound: candidates.filter(email => email.direction === "outbound").length,
-      matching: candidates.length, included: messages.length, offset: search.offset,
-      nextOffset: candidates.length > search.offset + 8 ? search.offset + 8 : null,
-      unloadedBodiesNotSearched: accessibleCandidates.filter((email) => email.bodyLoaded === false).length,
-      mailboxError: inbox.inboxError,
-    },
+  }
+  return owners;
+}
+
+function ownsEmail(email: LinkedEmail, owners: Map<string, Set<string>>) {
+  const ids = owners.get(emailAddress(email));
+  return ids?.size === 1 && ids.has(email.companyId);
+}
+
+async function matchingEmailEvidence(search: AgentEmailSearch) {
+  const query = search.query.trim().replace(/\s+/g, " ").toLowerCase();
+  const terms = (search.terms ?? []).map(term => term.trim().replace(/\s+/g, " "));
+  const patterns = terms.map(term => new RegExp("(?<![\\p{L}\\p{N}])" + term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\p{L}\\p{N}])", "iu"));
+  const literal = terms.some(term => term.toLowerCase() === query) ? "" : query;
+  if (!literal && !patterns.length) return null;
+  const { splitQuotedEmail } = await import("../email-content.ts");
+  return (email: InboxEmailItem): SearchEvidence | null => {
+    const available = email.bodyLoaded !== false;
+    const body = available ? splitQuotedEmail(email.body) : null;
+    const fields = [
+      ["body", body?.current], ["subject", email.subject], ["quoted", body?.quoted],
+      ["preview", available ? null : email.preview], ["customer", email.contact + " " + email.company],
+    ] as const;
+    for (const [matchedIn, field] of fields) {
+      const text = field?.trim().replace(/\s+/g, " ") ?? "";
+      const hit = patterns.map(pattern => pattern.exec(text)).find(match => match !== null);
+      const index = hit?.index ?? (literal ? text.toLowerCase().indexOf(literal) : -1);
+      if (index < 0) continue;
+      const start = Math.max(0, index - 75);
+      const end = Math.min(text.length, index + (hit?.[0].length ?? literal.length) + 130);
+      return { messageId: email.id, timestamp: email.timestamp, subject: email.subject.slice(0, 240), direction: email.direction, status: email.status, matchedIn,
+        excerpt: (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "") };
+    }
+    return null;
   };
 }
 
-/** Known customers use the profile Email tab, including their assigned manager's replies. */
-async function searchCompanyEmails(viewer: WorkspaceViewer, search: AgentEmailSearch, context: CustomerEmailHistoryContext) {
+function groupCustomerEmailMatches(rows: { email: LinkedEmail; evidence: SearchEvidence }[], href: (companyId: string) => string) {
+  const groups = new Map<string, { name: string; inbound: SearchEvidence[]; outbound: SearchEvidence[] }>();
+  for (const { email, evidence } of rows) {
+    const group = groups.get(email.companyId) ?? { name: email.company, inbound: [], outbound: [] };
+    group[email.direction].push(evidence);
+    groups.set(email.companyId, group);
+  }
+  return [...groups].map(([companyId, { name, inbound, outbound }]) => ({
+    companyId, name, href: href(companyId), matchingMessages: inbound.length + outbound.length,
+    inbound: inbound.length, outbound: outbound.length,
+    evidence: [...new Set([inbound.find(item => item.matchedIn === "body"), inbound[0], inbound.at(-1), outbound[0]].filter(item => item !== undefined))],
+  })).sort((a, b) => Number(b.inbound > 0) - Number(a.inbound > 0));
+}
+
+async function searchEmailCandidates(viewer: WorkspaceViewer, emails: LinkedEmail[], context: CustomerEmailHistoryContext): Promise<LinkedEmail[]> {
+  if (!emails.some(email => email.bodyLoaded === false)) return emails;
+  // Reuse the same authorized source scan when trying another term or page in this request.
+  const key = createHash("sha256").update(JSON.stringify([emailSearchViewerKey(viewer),
+    emails.map(email => [email.companyId, email.mailboxKey, email.uidValidity, email.uid, email.id, email.messageId, email.contact]),
+  ])).digest("hex");
+  const cache = context.searchBodies ??= new Map<string, Promise<LinkedEmail[]>>();
+  let read = cache.get(key);
+  if (!read) {
+    read = import("./customer-email-search-content.ts").then(({ loadCustomerEmailSearchContent }) => loadCustomerEmailSearchContent(viewer, emails, { signal: context.searchSignal }));
+    cache.set(key, read);
+  }
+  try { return await read; }
+  catch (error) { cache.delete(key); throw error; }
+}
+
+/** Search permission-scoped email before paging the matching evidence. */
+export async function searchAgentEmails(viewer: WorkspaceViewer, search: AgentEmailSearch, index?: Promise<Awaited<ReturnType<typeof loadAgentEmailIndex>>>, context: CustomerEmailHistoryContext = {}) {
+  await requireAiData("emails", "customers");
   const { customerEmailHref, isCustomerHistoryMessage, loadCustomerEmailBody, loadCustomerEmailHistories } = await import("./customer-email-history");
-  const companyId = search.companyId!;
-  const history = (await loadCustomerEmailHistories(viewer, [companyId], context)).get(companyId);
-  if (!history) throw new Error("This customer's email history is unavailable or you no longer have access to it.");
+  const db = createSupabaseAdmin();
+  const companyId = search.companyId;
+  const history = companyId ? (await loadCustomerEmailHistories(viewer, [companyId], context)).get(companyId) : null;
+  if (companyId && !history) throw new Error("This customer's email history is unavailable or you no longer have access to it.");
+  const cachedIndex = companyId ? undefined : await index;
+  const broad = companyId ? null : cachedIndex?.viewerKey === emailSearchViewerKey(viewer) ? cachedIndex : await loadAgentEmailIndex(viewer, context);
+  const mailboxError = broad?.inbox.inboxError || (history && (history.inboxError || history.mailboxReadFailed || history.mailboxSnapshotPartial || history.mailboxHistoryPartial)
+    ? "Some customer email history unavailable or incomplete" : null);
   const direction = search.direction ?? "inbound";
-  const accessible = history.emails.filter(email => isCustomerHistoryMessage(email) && (direction === "all" || email.direction === direction));
-  const query = search.query.trim().toLowerCase();
-  const candidates = accessible.filter(email => (!search.emailId || email.id === search.emailId)
-    && (!query || `${email.contact}\n${email.company}\n${email.subject}\n${email.bodyLoaded === false ? "" : email.body}`.toLowerCase().includes(query)))
-    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-  if (search.emailId && !candidates.length) throw new Error("The requested customer email is unavailable or does not match this search.");
-  const selected = candidates.slice(search.offset, search.offset + 8);
-  const senders = [...new Set(selected.map(email => email.contact.trim().toLowerCase()))];
-  const matches = senders.length ? await createSupabaseAdmin().from("contacts").select("company_id,email")
-    .or(senders.map(email => `email.ilike.${JSON.stringify(email.replace(/[\\%_]/g, "\\$&"))}`).join(",")).limit(501) : null;
-  if (matches?.error) throw new Error("Unable to match emails to customer profiles.");
-  const messages = await Promise.all(selected.map(async email => {
-    const loaded = await loadCustomerEmailBody(viewer, companyId, email, context);
-    const owners = new Set((matches?.data ?? []).filter(row => row.email?.trim().toLowerCase() === email.contact.trim().toLowerCase()).map(row => row.company_id));
-    const matchedCompany = (matches?.data?.length ?? 0) < 501 && owners.size === 1 && owners.has(companyId) ? companyId : null;
-    return { ...presentAgentEmail({ ...loaded, companyId: matchedCompany }), mailboxId: email.mailboxId, href: customerEmailHref(companyId) };
+  const assignments = await assignedAiCustomerIds(viewer, db);
+  const allowed = assignments && new Set(assignments);
+  const scoped = (history?.emails ?? broad?.inbox.emails ?? []).filter(email => isCustomerHistoryMessage(email)
+    && (direction === "all" || email.direction === direction) && (!search.emailId || email.id === search.emailId))
+    .flatMap(email => {
+      const id = companyId ?? email.companyId;
+      return id && (!allowed || allowed.has(id)) ? [{ ...email, companyId: id }] : [];
+    });
+  const match = await matchingEmailEvidence(search);
+  const loadBodies = Boolean(match || search.emailId);
+  const verifyContacts = Boolean(loadBodies || allowed);
+  const owners = await emailContactOwners(db, verifyContacts ? scoped : []);
+  const verified = verifyContacts ? scoped.filter(email => ownsEmail(email, owners)) : scoped;
+  const searched = loadBodies ? await searchEmailCandidates(viewer, verified, context) : verified;
+  const currentIds = loadBodies && allowed ? new Set(await assignedAiCustomerIds(viewer, db)) : allowed;
+  const accessible = searched.filter(email => !currentIds || currentIds.has(email.companyId));
+  const unverifiedOwnership = scoped.length - accessible.length;
+  const matched = accessible.flatMap(email => {
+    const evidence = match?.(email);
+    return !match || evidence ? [{ email, evidence }] : [];
+  }).sort((a, b) => Date.parse(b.email.timestamp) - Date.parse(a.email.timestamp));
+  if (search.emailId && !matched.length) throw new Error("The requested customer email is unavailable or does not match this search.");
+
+  const groups = match && !companyId && !search.emailId
+    ? groupCustomerEmailMatches(matched.flatMap(({ email, evidence }) => evidence ? [{ email, evidence }] : []), customerEmailHref) : null;
+  const customerOffset = search.customerOffset ?? 0;
+  const customerPage = groups && (search.offset === 0 || search.customerOffset !== undefined) ? groups.slice(customerOffset, customerOffset + customerPageSize) : null;
+  const selected = groups && customerOffset > 0 ? [] : matched.slice(search.offset, search.offset + messagePageSize);
+  const selectedOwners = verifyContacts ? owners : await emailContactOwners(db, selected.map(({ email }) => email));
+  const messages = await Promise.all(selected.map(async ({ email, evidence }) => {
+    const matchedCompany = ownsEmail(email, selectedOwners) ? email.companyId : null;
+    const owner = companyId ?? matchedCompany;
+    const loaded = !loadBodies && email.bodyLoaded === false && owner ? await loadCustomerEmailBody(viewer, owner, email, context) : email;
+    return { ...presentAgentEmail({ ...loaded, companyId: matchedCompany }), mailboxId: email.mailboxId,
+      href: customerEmailHref(email.companyId), ...(evidence ? { match: evidence } : {}) };
   }));
-  const mailboxError = history.inboxError || history.mailboxReadFailed || history.mailboxSnapshotPartial || history.mailboxHistoryPartial
-    ? "Some customer email history unavailable or incomplete" : null;
-  return { messages, companies: [await loadAgentCompany(companyId, false, viewer)], coverage: {
-    scope: "Customer-linked synced email from the company profile Email tab across staff accounts; no live mailbox sync; query matches only loaded bodies and headers",
-    countsComplete: !mailboxError, mailboxError,
-    conversations: new Set(candidates.map(threadKeyForEmail)).size,
-    inbound: candidates.filter(email => email.direction === "inbound").length,
-    outbound: candidates.filter(email => email.direction === "outbound").length,
-    matching: candidates.length, included: messages.length, offset: search.offset,
-    nextOffset: candidates.length > search.offset + 8 ? search.offset + 8 : null,
-    unloadedBodiesNotSearched: accessible.filter(email => email.bodyLoaded === false).length,
+  const companyIds = companyId ? [companyId] : [...new Set(messages.flatMap(message => message.companyId ? [message.companyId] : []))];
+  const companies = await Promise.all(companyIds.map(id => loadAgentCompany(id, false, viewer)));
+  const unloadedBodiesNotSearched = accessible.filter(email => email.bodyLoaded === false).length;
+  return { messages, companies, ...(customerPage ? { customerMatches: customerPage } : {}), coverage: {
+    ...broad?.coverage,
+    scope: "Customer-linked synced " + direction + " email across staff mailboxes, restricted to assigned customers for non-administrators",
+    countsComplete: !mailboxError && !unloadedBodiesNotSearched && !unverifiedOwnership,
+    mailboxError, scannedMessages: accessible.length, searchedBodies: accessible.length - unloadedBodiesNotSearched,
+    unloadedBodiesNotSearched, unverifiedOwnership,
+    conversations: new Set(matched.map(({ email }) => companyId ? threadKeyForEmail(email) : `${email.mailboxId}:${threadKeyForEmail(email)}`)).size,
+    inbound: matched.filter(({ email }) => email.direction === "inbound").length,
+    outbound: matched.filter(({ email }) => email.direction === "outbound").length,
+    matching: matched.length, included: messages.length, offset: search.offset,
+    nextOffset: (!groups || !customerOffset) && matched.length > search.offset + messagePageSize ? search.offset + messagePageSize : null,
+    ...(groups ? { matchedCustomers: groups.length, customerOffset, nextCustomerOffset: groups.length > customerOffset + customerPageSize ? customerOffset + customerPageSize : null } : {}),
   } };
 }
 

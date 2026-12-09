@@ -1878,27 +1878,19 @@ export function EmailInboxWorkspace({
           <div className="min-h-0 flex-1 overflow-y-auto">
             <ContactSummary name={selected.contactName || selected.contact} email={selected.contact} company={selected.company} companyId={selected.companyId} canCreateInvoices={canCreateInvoices} />
             {selected.customerContextStatus === "pending" && !selected.companyId ? <p role="status" className="mx-6 mb-6 text-xs text-muted-foreground">Loading customer details…</p> : selected.customerContextStatus === "error" ? <div className="mx-6 mb-6 text-xs text-muted-foreground"><p>Customer details unavailable</p><button type="button" onClick={customerDetails.retry} className="mt-2 rounded-md border px-3 py-2 font-medium text-foreground hover:bg-muted">Retry customer details</button></div> : null}
-            {(selected.companyId || !["pending", "error"].includes(selected.customerContextStatus || "")) ? <EmailAiSummary
+            {reading && detailsOpen && (selected.companyId || !["pending", "error"].includes(selected.customerContextStatus || "")) ? <EmailAiSummary
               key={selectedConversation?.id}
               configured={aiConfigured}
               autoAnalyze={Boolean(selected.companyId)}
-              ready={reading && selected.bodyLoaded !== false && Boolean(selected.body.trim())}
+              ready={selected.bodyLoaded !== false && Boolean(selected.body.trim())}
               currentFollowUpAt={selectedFollowUp || null}
               onAnalyzed={applyAiFollowUp}
               scheduleFollowUp={false}
               context={JSON.stringify({
                 mode: "summary",
                 messageId: selected.id,
-                conversationId: selectedConversation?.id,
-                messageTimestamp: selected.timestamp,
                 mailboxId: selectedMailboxId,
-                subject: selected.subject.slice(0, 500),
-                messageSource: selected.source,
-                messageDirection: selected.direction,
-                text: selected.body.slice(0, 20_000),
-                recipient: selected.contact.slice(0, 200),
-                customerProfile: selected.customerProfile || { companyName: selected.company.slice(0, 300), contactName: selected.contactName?.slice(0, 300) },
-                conversationHistory: conversationContext,
+                providerFolder: selected.providerFolder,
               })}
             /> : null}
             <EmailFollowupPanel

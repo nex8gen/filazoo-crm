@@ -9,6 +9,7 @@ import { homePrompts } from "../lib/home-prompts.ts";
 import * as historyHelpers from "../lib/ai/chat-history.ts";
 import * as failureHelpers from "../lib/ai/failure.ts";
 import * as researchProgress from "../lib/ai/research-progress.ts";
+import * as partnerNames from "../lib/ai/partner-names.ts";
 import { aiPartnerActivity } from "../lib/ai/partner-state.ts";
 import { AssistantSessionError } from "../lib/ai/session-recovery-fetch.ts";
 
@@ -84,6 +85,7 @@ function conversationFixture(surface: "workspace" | "company", {
     "@/lib/ai/page-context": { readAssistantPageContext: () => ({}) },
     "@/lib/ai/research-request": { webSearchForRequest: () => false },
     "@/lib/ai/research-progress": researchProgress,
+    "@/lib/ai/partner-names": partnerNames,
     "@/lib/ai/partner-state": { aiPartnerActivity },
     "@/lib/ai/failure": failureHelpers,
     "@/lib/ai/session-recovery-fetch": { fetchWithSessionRecovery: fetcher, AssistantSessionError },
