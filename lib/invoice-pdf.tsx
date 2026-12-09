@@ -9,6 +9,8 @@ import { paymentMethodDetails, paymentMethodTitle } from "./invoice-payment-meth
 import { PAYPAL_ICON_PATH } from "./payment-icons";
 import { formatMoney, invoiceLabel, invoiceStatus, invoiceTotals, type Invoice } from "./invoices";
 import { DEFAULT_INVOICE_PRODUCT_IMAGE } from "./invoice-links";
+import { getWorkspaceLogo } from "./data/workspace-logo";
+import { workspaceLogoForPdf } from "./workspace-logo-pdf";
 
 const font = (filename: string) => path.join(process.cwd(), "public", "fonts", filename);
 const paidStamp = { data: readFileSync(path.join(process.cwd(), "public", "paid-stamp.png")), format: "png" as const };
@@ -28,6 +30,7 @@ Font.registerHyphenationCallback((word) => [word]);
 const s = StyleSheet.create({
   page: { paddingTop: 100, paddingBottom: 38, paddingHorizontal: 36, fontFamily: "Inter", fontSize: 10.5, lineHeight: 1.45, color: "#161616" },
   header: { position: "absolute", top: 34, left: 36, right: 36, borderTopWidth: 2.25, borderTopColor: "#161616", paddingTop: 16, flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
+  logo: { width: 110, height: 42, objectFit: "contain", objectPosition: "right top" },
   number: { fontSize: 24, fontWeight: 600, lineHeight: 1.1 },
   status: { fontSize: 9, marginTop: 5, color: "#494949", textTransform: "capitalize" },
   intro: { flexDirection: "row", justifyContent: "space-between", gap: 28, marginTop: 12 },
@@ -90,7 +93,7 @@ function PdfLogo() {
   </Svg>;
 }
 
-function InvoicePdfDocument({ invoice, today, qr }: { invoice: Invoice; today: string; qr: string }) {
+function InvoicePdfDocument({ invoice, today, qr, logo }: { invoice: Invoice; today: string; qr: string; logo: Awaited<ReturnType<typeof workspaceLogoForPdf>> }) {
   const doc = invoice.document;
   const totals = invoiceTotals(doc);
   const money = (value: number) => formatMoney(value, doc.currency);
@@ -104,7 +107,7 @@ function InvoicePdfDocument({ invoice, today, qr }: { invoice: Invoice; today: s
   ];
   return <Document title={`${invoiceLabel(invoice)}${invoice.status === "draft" ? " — Draft" : ""}`} author={doc.sellerName}>
     <Page size="A4" style={s.page} wrap>
-      <View fixed style={s.header}><View><Text style={s.number}>{invoiceLabel(invoice)}</Text><Text style={s.status}>{status}</Text></View><PdfLogo /></View>
+      <View fixed style={s.header}><View><Text style={s.number}>{invoiceLabel(invoice)}</Text><Text style={s.status}>{status}</Text></View>{logo ? <PdfImage src={logo} style={s.logo} /> : <PdfLogo />}</View>
       <View style={s.intro} wrap={false}>
         <View style={s.half}><Text style={s.billingHeading}>Bill from</Text><ContentText value={doc.sellerName} style={s.name} /><ContentText value={doc.sellerAddress} style={s.muted} />{doc.sellerTaxId ? <ContentText value={`Tax ID: ${doc.sellerTaxId}`} /> : null}</View>
         <View style={s.half}>{[["Invoice number", invoiceLabel(invoice)], ["Date issued", doc.issueDate], ["Date due", doc.dueDate], ["Currency", doc.currency], ...(doc.reference ? [["Reference / PO", doc.reference]] : [])].map(([label, value]) => <View key={label} style={s.metaRow}><Text style={s.metaLabel}>{label}</Text><ContentText value={value} style={s.metaValue} /></View>)}</View>
@@ -145,6 +148,9 @@ function InvoicePdfDocument({ invoice, today, qr }: { invoice: Invoice; today: s
 
 export async function renderInvoicePdf(invoice: Invoice, today: string) {
   const portalUrl = invoice.customer_portal_url || customerPortalUrl(invoice);
-  const qr = portalUrl ? await QRCode.toDataURL(portalUrl, { width: 396, margin: 4, errorCorrectionLevel: "M" }) : "";
-  return renderToBuffer(<InvoicePdfDocument invoice={invoice} today={today} qr={qr} />);
+  const [qr, logo] = await Promise.all([
+    portalUrl ? QRCode.toDataURL(portalUrl, { width: 396, margin: 4, errorCorrectionLevel: "M" }) : "",
+    getWorkspaceLogo(invoice.workspace_id).then(workspaceLogoForPdf),
+  ]);
+  return renderToBuffer(<InvoicePdfDocument invoice={invoice} today={today} qr={qr} logo={logo} />);
 }

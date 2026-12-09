@@ -54,6 +54,7 @@ test("saved-customer preview resolves company from the database, checks re-entry
     flows: [{ id: flowId, user_id: "owner" }], flow_runs: [{ id: "previous", flow_id: flowId, contact_id: contactId }],
   };
   const reads: string[] = [];
+  let eligible = false;
   const from = (table: string) => {
     reads.push(table); const filters: Array<[string, unknown]> = [];
     const q = { select() { return q; }, eq(key: string, value: unknown) { filters.push([key, value]); return q; }, gt() { return q; }, limit() { return q; }, maybeSingle() { return q; }, throwOnError() { return q; }, then(resolve: (value: unknown) => unknown) { return Promise.resolve({ data: tables[table]?.find((row) => filters.every(([key, value]) => row[key] === value)) || null }).then(resolve); } };
@@ -62,6 +63,11 @@ test("saved-customer preview resolves company from the database, checks re-entry
   const service = load("../lib/data/flow-preview.ts", {
     "../supabase/admin.ts": { createSupabaseAdmin: () => ({ from }) },
     "./flow-runtime.ts": { loadFlowFacts: async (input: { companyId: string; since: string }) => { assert.equal(input.companyId, companyId); assert.ok(Math.abs(Date.now() - Date.parse(input.since)) < 1000, "Old incoming emails must not count as replies after the assumed entry"); return facts; } },
+    "./flow-audience.ts": { validateDormantAudience: async (viewer: { role: string }, _flow: unknown, ownerId: string) => { if (viewer.role !== "admin") throw new Error("Only an administrator"); assert.equal(ownerId, "owner"); } },
+    "./dormant-customers.ts": { dormantCustomers: async (ownerId: string, months: number, options: { workspaceWide: boolean; companyId: string }) => {
+      assert.equal(ownerId, "owner"); assert.equal(months, 1); assert.equal(options.companyId, companyId); assert.equal(options.workspaceWide, true);
+      return [{ contact_id: contactId, eligible }];
+    } },
     "../flow-engine.ts": engine, "../flow-email-test.ts": schema, "../flows.ts": flows,
   });
   const input = preview.flowPreviewSchema.parse({ flowId, contactId, flow: { ...defaultFlowInput, triggerConfig: { ...defaultFlowInput.triggerConfig, reentryMode: "no_reentry", country: "US" } } });
@@ -75,6 +81,13 @@ test("saved-customer preview resolves company from the database, checks re-entry
     triggerConfig: { segment: "Wholesale", segmentAudience: true, reentryMode: "no_reentry" } } });
   const segmentResult = await service.previewFlow(segmentInput, "owner") as preview.FlowPreviewResult;
   assert.equal(segmentResult.checks.find(item => item.label === "Re-entry criteria")?.passed, false, "Segment entry is deduplicated per company, including another representative contact");
+  const dormantInput = preview.flowPreviewSchema.parse({ ...input, flow: { ...input.flow, triggerType: "dormant_customer", triggerConfig: { dormantAudience: "workspace" } } });
+  const readsBeforeDeniedPreview = reads.length;
+  await assert.rejects(service.previewFlow(dormantInput, "owner"), /Only an administrator/);
+  assert.equal(reads.length, readsBeforeDeniedPreview, "Deny access before reading customers");
+  assert.equal((await service.previewFlow(dormantInput, "editor", true) as preview.FlowPreviewResult).enters, false);
+  eligible = true;
+  assert.equal((await service.previewFlow(dormantInput, "editor", true) as preview.FlowPreviewResult).enters, true);
   assert.ok(reads.every((name) => ["contacts", "flows", "flow_runs"].includes(name)));
 });
 
@@ -85,6 +98,7 @@ test("preview endpoint rejects unauthenticated, foreign-origin and malformed req
     "@/lib/data/workflow-access": { workflowUnavailableResponse: async () => undefined },
     "@/lib/flow-preview": preview,
     "@/lib/data/flow-preview": { previewFlow: async () => { calls++; return { ok: true }; } },
+    "@/lib/data/flow-audience": { DormantAudienceAccessError: class extends Error {} },
   });
   const request = (body: unknown, origin = "http://localhost:3000") => new Request("http://localhost:3000/api/flows/preview", { method: "POST", headers: { origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   assert.equal((await route.POST(request({ flow: defaultFlowInput })) as Response).status, 401);

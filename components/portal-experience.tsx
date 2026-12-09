@@ -91,7 +91,7 @@ export function PortalExperience({ data, preview = false, invoiceId = "preview",
     </aside>
     <div className="cpa-main">
       <header className="cpa-topbar">
-        <div className="cpa-mobile-brand" data-no-translate>{design.brandName}</div>
+        {websiteAccount && design.logoUrl ? <div className="cpa-mobile-brand cpa-mobile-logo" data-no-translate><Image src={design.logoUrl} alt={design.brandName} width={88} height={28} unoptimized referrerPolicy="no-referrer" /></div> : null}
         <h1 data-no-translate={Boolean(customTitle) || undefined}>{customTitle || current?.label || "Page unavailable"}</h1>
         <div className="cpa-topbar-actions">
           {current?.type === "invoice" && invoice && download && <Button variant="outline" size="sm" nativeButton={false} render={<a href={preview ? undefined : `${endpoint}/pdf`} aria-disabled={preview} />}><Download />Download</Button>}

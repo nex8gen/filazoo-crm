@@ -21,13 +21,31 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
+function summaryHash(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
+}
+
+/** Shared results require both the same verified access scope and the same message evidence. */
+export function emailSummaryArtifactKeys(scope: Record<string, unknown>, evidence: Record<string, unknown>) {
+  const scopeKey = summaryHash({ version: 1, ...scope });
+  return { scopeKey, key: summaryHash({ scopeKey, evidence }) };
+}
+
+export function emailCompanyArtifactKey(companyId: string, publicIdentity: unknown) {
+  return summaryHash({ version: 1, companyId, publicIdentity });
+}
+
+export function emailCompanyFindingsKey(researchKey: string, language: string) {
+  return summaryHash({ version: 1, researchKey, language });
+}
+
 /** Scheduling writes and the clock must never invalidate an unchanged brief. */
 export function emailSummaryCacheKey(input: Record<string, unknown>, policy: unknown, role: string, model?: string, accessScope?: string) {
   if (input.conversationId) {
     // The assessment belongs to the thread, not its latest message or mutable CRM profile.
-    return createHash("sha256").update(JSON.stringify(canonical({ version: accessScope ? 3 : 2,
+    return summaryHash({ version: accessScope ? 3 : 2,
       conversationId: input.conversationId, mailboxId: input.mailboxId, policy, role, accessScope,
-    }))).digest("hex");
+    });
   }
   const content = { ...input };
   delete content.currentFollowUpAt;
@@ -35,7 +53,7 @@ export function emailSummaryCacheKey(input: Record<string, unknown>, policy: unk
   // New matching metadata repairs existing saved cards without rebuying AI.
   delete content.messageDirection;
   delete content.messageTimestamp;
-  return createHash("sha256").update(JSON.stringify(canonical({ version: 1, content, policy, role, model }))).digest("hex");
+  return summaryHash({ version: 1, content, policy, role, model });
 }
 
 export class EmailSummaryPendingError extends Error {

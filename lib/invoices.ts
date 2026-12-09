@@ -138,6 +138,8 @@ export type InvoiceReceivable = {
   overdue_minor: number;
 };
 export type Invoice = {
+  workspace_id?: string;
+  workspace_logo_data_url?: string | null;
   purchase_order_id?: string | null;
   order_managed?: boolean;
   last_sent_at?: string | null;

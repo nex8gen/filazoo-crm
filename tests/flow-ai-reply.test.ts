@@ -55,6 +55,22 @@ test("literal money and unresolved placeholders are rejected", () => {
   assert.equal(resolveFlowReply(output("Which material and quantity do you need?"), [], false).body, "Which material and quantity do you need?");
 });
 
+test("a wholesale workflow cannot replace commercial answers with a catalog", () => {
+  const topics = ["pricing", "shipping", "samples"] as const;
+  assert.throws(() => resolveFlowReply(output("I've attached the catalog."), [product], true, topics), /volume tiers.*shipping.*sample availability/);
+  const plan = {
+    subject: "Your wholesale inquiry", body: "Hi, thanks for getting in touch.", quotes: [],
+    wholesaleAnswers: [
+      { topic: "pricing", status: "answered", text: "Tiers are based on purchases over the past twelve months." },
+      { topic: "shipping", status: "customer_input", text: "What is the ZIP code for your receiving location?" },
+      { topic: "samples", status: "answered", text: "Approved accounts can request a sample kit." },
+    ],
+  };
+  assert.match(resolveFlowReply(JSON.stringify(plan), [product], true, topics).body, /receiving location\?\n\nApproved accounts/);
+  plan.wholesaleAnswers[0].status = "sales_review";
+  assert.throws(() => resolveFlowReply(JSON.stringify(plan), [product], true, topics), /sales review for wholesale pricing/);
+});
+
 test("catalog is attached on the first email or a later customer need, never every follow-up", () => {
   const config = blankStep("ai_auto_reply").config;
   assert.equal(shouldAttachFlowCatalog(config, 0), true);

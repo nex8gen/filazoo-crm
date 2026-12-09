@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { requireWorkspaceMember, type WorkspaceViewer } from "../auth.ts";
+import type { WorkspaceViewer } from "../auth.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import { invoiceBootstrap } from "./invoice-connections.ts";
 import { userProductRows } from "./product-personalization.ts";
@@ -45,9 +45,6 @@ export async function quotationDetail(id: string, viewer: WorkspaceViewer): Prom
   const canWrite = await canChange(catalog, viewer);
   const seed = canWrite && !catalog.quote_document ? await invoiceBootstrap({ userId: viewer.id, companyId: catalog.company_id }) : null;
   return { catalog, initial: draftInput(catalog, seed), canWrite };
-}
-export async function getQuotationDetail(id: string) {
-  return quotationDetail(id, await requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]));
 }
 export type NewQuotationInput = { companyId: string; currency?: string; allProducts?: boolean; productSkus?: string[]; items?: QuotationInput["items"]; details?: Partial<Omit<QuotationInput, "items">> };
 /** Validate and price everything before the single write. Both agent and UI use the same quotation builder. */

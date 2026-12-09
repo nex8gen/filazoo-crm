@@ -33,6 +33,8 @@ export function matchQuotationProducts(text: string, products: readonly Product[
   const source = text.normalize("NFKC").split(/[,;:!?\r\n。；、，]|\.(?!\d)/).map(normalize).join(" | ");
   const materialNames = [...new Set(products.map(product => normalize(product.material ?? "")).filter(value => /^[a-z][a-z0-9]{1,19}$/.test(value)))];
   const families = [...materialNames].sort((a, b) => b.length - a.length).map(escape).join("|") || "(?!)";
+  const plusGrades = [...source.matchAll(new RegExp(`\\b(?:${families})\\s*plus\\b`, "g"))]
+    .map(match => ({ start: match.index, end: match.index + match[0].length }));
   const matches: Array<{ start: number; end: number; sku: string }> = [];
   for (const product of products) {
     const aliases = new Set([normalize(product.sku), normalize(product.name)]);
@@ -57,7 +59,12 @@ export function matchQuotationProducts(text: string, products: readonly Product[
     for (const alias of aliases) {
       if (!alias) continue;
       const pattern = new RegExp(`\\b${alias.split(" ").map(escape).join("\\s*")}\\b`, "g");
-      for (const match of source.matchAll(pattern)) matches.push({ start: match.index, end: match.index + match[0].length, sku: product.sku });
+      for (const match of source.matchAll(pattern)) {
+        const start = match.index, end = start + match[0].length;
+        // "Pro PLA" is only part of "Pro PLA+". A saved match must cover the Plus grade.
+        if (plusGrades.some(grade => start < grade.end && grade.start < end && (start > grade.start || end < grade.end))) continue;
+        matches.push({ start, end, sku: product.sku });
+      }
     }
   }
   const negated = (start: number) => /\b(?:not|no|without|exclude|except|remove)\s+(?:any\s+)?$/.test(source.slice(Math.max(0, start - 35), start));
@@ -66,7 +73,7 @@ export function matchQuotationProducts(text: string, products: readonly Product[
   const ambiguous: Array<{ term: string; options: string[] }> = [];
   const qualified: Array<{ start: number; end: number }> = [];
   const modifier = "plus|pro|silk|matte|cf|gf|wood|glow|marble|rainbow|transparent|crystal|metal|[0-9]{2,3}[ad]";
-  for (const match of source.matchAll(new RegExp(`\\b(?:(${modifier})\\s+(${families})|(${families})\\s*(${modifier}))\\b`, "g"))) {
+  for (const match of source.matchAll(new RegExp(`\\b(?:(${modifier})\\s+(${families})\\b(?!\\s*plus\\b)|(${families})\\s*(${modifier}))\\b`, "g"))) {
     const start = match.index, end = start + match[0].length;
     if (matches.some(value => value.start <= start && value.end >= end)) continue;
     const family = match[2] || match[3], grade = match[1] || match[4];

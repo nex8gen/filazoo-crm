@@ -3,6 +3,7 @@ import { workflowUnavailableResponse } from "@/lib/data/workflow-access";
 import { withWorkspaceViewer } from "@/lib/workspace-context";
 import { flowEditorSaveSchema } from "@/lib/flow-editor-draft";
 import { saveFlowEditingCopy } from "@/lib/data/flow-editor-draft";
+import { DormantAudienceAccessError } from "@/lib/data/flow-audience";
 
 export async function POST(request: Request) {
   const viewer = await requireWorkspaceMember(["admin", "operator", "bd_manager"]);
@@ -19,6 +20,6 @@ export async function POST(request: Request) {
     return Response.json({ ok: true, flow }, { headers: { "Cache-Control": "no-store" } });
   } catch (cause) {
     const error = cause instanceof Error ? cause.message : "Unable to save workflow changes automatically.";
-    return Response.json({ ok: false, error }, { status: error.includes("Reload before saving") ? 409 : error === "Workflow not found." ? 404 : 500 });
+    return Response.json({ ok: false, error }, { status: cause instanceof DormantAudienceAccessError ? 403 : error.includes("Reload before saving") ? 409 : error === "Workflow not found." ? 404 : 500 });
   }
 }

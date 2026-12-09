@@ -109,3 +109,27 @@ test("email summary drops follow-up metadata from a conflicting original and fai
   f.interruptAssignmentCheck();
   await assert.rejects(result!.assertAccess(), error => error instanceof access.AiCustomerAccessError && error.cause instanceof Error);
 });
+
+test("reply context keeps the full latest inbound and later sent messages when the inquiry predates the analysis window", async () => {
+  const f = fixture();
+  const inquiry = "I am opening a wholesale account. ".repeat(90) + "Please include shipping costs to South Florida.";
+  const inbound = message("inbound", 0, { crmEmailId: "inbound", source: "crm", bodyLoaded: false });
+  const sent = Array.from({ length: 9 }, (_, index) => message(`sent-${index}`, index + 1, { direction: "outbound", status: "Sent" }));
+  f.messages.splice(0, f.messages.length, inbound, ...sent);
+  f.crmOriginals.set("inbound", { ...inbound, body: inquiry, bodyLoaded: true, cc: [{ address: cc }] });
+  const request = { messageId: sent.at(-1)!.id, mailboxId: f.mailbox.id };
+  const summary = await f.readEmailSummaryContext(actor("operator"), request, options);
+  assert.equal(summary?.input.conversationHistory.some(item => item.direction === "inbound"), false);
+
+  const reply = await f.readEmailSummaryContext(actor("operator"), { ...request, purpose: "reply" }, options);
+  assert.equal(reply?.input.conversationHistory[0]?.body, inquiry);
+  assert.equal(reply?.input.conversationHistory.at(-1)?.body, "sent-7");
+  assert.equal(reply?.input.text, "sent-8");
+
+  f.contacts.push({ email: cc, company_id: "another-customer" });
+  await assert.rejects(reply!.assertAccess(), access.AiCustomerAccessError);
+  assert.equal(await f.readEmailSummaryContext(actor("operator"), { ...request, purpose: "reply" }, options), null);
+  f.contacts.pop();
+  f.crmOriginals.clear();
+  assert.equal(await f.readEmailSummaryContext(actor("operator"), { ...request, purpose: "reply" }, options), null);
+});

@@ -406,6 +406,7 @@ test("a page can switch to the default layout when its previous template is unav
 test("website management ignores obsolete theme parameters and applies plan and role access", async () => {
   const initial = fixture();
   const workspaceId = "test-workspace";
+  const workspaceLogo = "data:image/webp;base64,d29ya3NwYWNl";
   let role = "viewer";
   let hasFeature = true;
   let designReads = 0;
@@ -425,6 +426,7 @@ test("website management ignores obsolete theme parameters and applies plan and 
     "@/lib/data/portal-design": { getPortalDesign: async () => { designReads++; return initial; } },
     "@/lib/data/portal-domain-routing": { connectedPortalOrigin: async () => undefined },
     "@/lib/data/public-website": { workspaceWebsitePath: async (id: string) => { assert.equal(id, workspaceId); return livePath; } },
+    "@/lib/data/workspace-logo": { getWorkspaceLogo: async (id: string) => { assert.equal(id, workspaceId); return workspaceLogo; } },
     "@/lib/portal-design": designTools,
     "@/lib/portal-website-design": website,
     "@/lib/website-content": content,
@@ -449,7 +451,7 @@ test("website management ignores obsolete theme parameters and applies plan and 
   assert.equal(preview.props.children.type, "portal-website");
   assert.equal(preview.props.children.props.page, "pages/about");
   assert.equal(preview.props.children.props.preview, true);
-  assert.deepEqual(preview.props.children.props.design, initial.themes![0].design);
+  assert.deepEqual(preview.props.children.props.design, website.withWorkspaceWebsiteLogo(initial.themes![0].design, workspaceLogo));
   await assert.rejects(page("pages", themeId, { mode: "create" }), /not found/);
   await assert.rejects(page("pages", alternateThemeId, { page: "category" }), /not found/);
   role = "admin";

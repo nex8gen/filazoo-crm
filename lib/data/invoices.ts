@@ -18,6 +18,7 @@ import {
 import { resolveMemberAvatars } from "./cached-member-avatars";
 import { customerPortalUrl } from "../customer-portal-links";
 import { connectedPortalOrigin } from "./portal-domain-routing";
+import { getWorkspaceLogo } from "./workspace-logo";
 
 export async function listInvoices(
   page = 0,
@@ -71,7 +72,7 @@ export async function listInvoices(
   };
 }
 
-export async function getInvoice(id: string) {
+export async function getInvoice(id: string, options?: { includeWorkspaceLogo?: boolean }) {
   const admin = createSupabaseAdmin();
   const { data, error } = await admin
     .from("invoices")
@@ -81,7 +82,12 @@ export async function getInvoice(id: string) {
   if (error) throw error;
   if (!data) return null;
   const invoice = data as Invoice;
-  invoice.customer_portal_url = customerPortalUrl(invoice, await connectedPortalOrigin());
+  const [portalOrigin, logo] = await Promise.all([
+    connectedPortalOrigin(),
+    options?.includeWorkspaceLogo ? getWorkspaceLogo(invoice.workspace_id).catch(() => null) : undefined,
+  ]);
+  invoice.customer_portal_url = customerPortalUrl(invoice, portalOrigin);
+  if (logo) invoice.workspace_logo_data_url = logo;
   const skus = [
     ...new Set(
       invoice.document.items.flatMap((item) =>

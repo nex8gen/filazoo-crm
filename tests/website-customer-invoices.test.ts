@@ -41,7 +41,7 @@ test("invoice sessions stay private after retiring the storefront invoice bridge
     } }) }) },
     "./invoices": { getInvoice: async () => ({ id: invoiceId, status: "issued", document: { customerEmail: email } }) },
     "../customer-portal-crypto": { portalEmail, portalHash: (token: string) => token },
-    "../customer-portal": {}, "../portal-design": {}, "./portal-design": {},
+    "../customer-portal": {}, "../portal-design": {}, "./portal-design": {}, "./workspace-logo": {},
   });
 
   assert.equal((await data.portalSession(invoiceId)).invoice.id, invoiceId);

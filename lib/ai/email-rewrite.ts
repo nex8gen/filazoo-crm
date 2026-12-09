@@ -1,5 +1,6 @@
 import type { AppLanguage } from "../i18n.ts";
 import { emailWritingLanguageInstruction } from "./language.ts";
+import { customerReplyBody, customerReplyContextMessage, customerReplyWordingInstruction } from "../email-reply-wording.ts";
 
 export type EmailSignature = {
   name: string;
@@ -45,6 +46,7 @@ export function buildEmailRewriteInstruction(signature: EmailSignature) {
     "Write concise, natural, professional prose that sounds like a thoughtful real person.",
     "Normally write 40-100 words in 1-3 short paragraphs, excluding the signature. Keep a short manager message short. Do not expand it into a sales pitch, numbered plan, checklist, headings or a 'Next steps' section. Ask at most one necessary question. Use longer prose only to preserve requested facts or when the manager explicitly asks for detail or a specific format.",
     "Directly answer or acknowledge the customer's latest message, avoid repeating information already established, and use the customer's first name when known.",
+    customerReplyWordingInstruction,
     "Preserve every fact, number, product name, commitment, and question. Do not invent pricing or promises.",
     "Never expose internal CRM fields such as fit score, internal tags, or profile notes to the customer.",
     "Return only the finished email body with an appropriate greeting and clear paragraphs.",
@@ -70,7 +72,7 @@ export function buildEmailRewritePrompt({
 }) {
   const profile = customerProfile ? JSON.stringify(customerProfile, null, 2) : "No CRM customer profile is available.";
   const history = conversationHistory?.length
-    ? conversationHistory.slice(-8).map((message, index) => [
+    ? conversationHistory.slice(-8).map(customerReplyContextMessage).map((message, index) => [
       `Message ${index + 1} (${message.direction === "inbound" ? "customer" : "Filazoo"}${message.timestamp ? `, ${message.timestamp}` : ""})`,
       message.subject ? `Subject: ${message.subject}` : null,
       message.body.slice(0, 2_000),
@@ -86,7 +88,7 @@ export function buildEmailRewritePrompt({
 }
 
 export function applyEmailSignature(output: string, signature: EmailSignature, language: AppLanguage = "en") {
-  const withoutSignoff = output.trim()
+  const withoutSignoff = customerReplyBody(output)
     .replace(/\n(?:best|kind|warm) regards,?[\s\S]*$/i, "")
     .replace(/\n(?:regards|sincerely),?[\s\S]*$/i, "")
     .replace(/\n(?:顺祝商祺|此致[，,]?\s*敬礼[！!]?|祝好|谨致问候)[，,！!。]?[\s\S]*$/, "")

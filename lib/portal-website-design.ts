@@ -126,6 +126,19 @@ export function publicWebsiteHeaderBranding(design: Pick<PortalDesign, "logoUrl"
   };
 }
 
+export function withWorkspaceWebsiteLogo(design: PortalDesign, workspaceLogo: string | null | undefined): PortalDesign {
+  if (!workspaceLogo) return design;
+  const website = design.website;
+  const header = website?.header;
+  if (!website || !header) return { ...design, logoUrl: workspaceLogo };
+  const showBrand = header.showBrand ?? (header.showLogo === false ? !(header.logoUrl ?? design.logoUrl) : undefined);
+  return {
+    ...design,
+    logoUrl: workspaceLogo,
+    website: { ...website, header: { ...header, logoUrl: undefined, mobileLogoUrl: undefined, showBrand } },
+  };
+}
+
 export function publicWebsiteDesign(design: PortalDesign): PublicWebsiteDesign {
   const { brandName, logoUrl, faviconUrl, accent, theme, announcement, footer, supportEmail, website } = design;
   const published = { brandName, logoUrl, ...(faviconUrl && { faviconUrl }), accent, theme, announcement, footer, supportEmail };

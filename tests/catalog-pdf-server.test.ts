@@ -12,6 +12,7 @@ import { b2bProducts } from "../lib/data/b2b-products.ts";
 import type { Product } from "../lib/types.ts";
 import * as productImages from "../lib/product-images.ts";
 import * as productMedia from "../lib/product-media.ts";
+import * as workspaceLogoPdf from "../lib/workspace-logo-pdf.ts";
 
 const require = createRequire(import.meta.url);
 async function fixture() {
@@ -26,7 +27,7 @@ async function fixture() {
   const fetched: string[] = [], files: string[] = [];
   const exports = {} as {
     loadCatalogImages: (products: Product[]) => Promise<Map<string, catalogPdf.CatalogImage>>;
-    buildServerCatalogPdf: (products: Product[]) => Promise<Uint8Array>;
+    buildServerCatalogPdf: (products: Product[], options?: { workspaceLogo?: string }) => Promise<Uint8Array>;
   };
   const dependencies: Record<string, unknown> = {
     "server-only": {}, "node:fs/promises": { readFile: async (file: string) => {
@@ -36,6 +37,7 @@ async function fixture() {
     "./catalog-pdf.ts": catalogPdf, "./catalog-image-layout.ts": imageLayout,
     "./product-images.ts": productImages,
     "./product-media.ts": productMedia,
+    "./workspace-logo-pdf.ts": workspaceLogoPdf,
     "./data/product-media.ts": { readProductLibraryImage: async () => new Blob([blue]) },
   };
   const code = ts.transpileModule(readFileSync(new URL("../lib/catalog-pdf-server.ts", import.meta.url), "utf8"), {
@@ -83,6 +85,17 @@ test("automated server exports include images and the approved template, includi
   assert.equal(draws[1], draws[2], "missing variant photo must fall back to its product, not another variant");
   assert.match(pdf, /\(Blue\) Tj/);
   assert.match(pdf, /\(Red\) Tj/);
+});
+
+test("a saved quotation selection embeds the WebP workspace logo in the PDF header", async () => {
+  const app = await fixture();
+  const logo = await sharp({ create: { width: 80, height: 40, channels: 4, background: "#003311" } }).webp().toBuffer();
+  const bytes = await app.buildServerCatalogPdf([app.product], { workspaceLogo: `data:image/webp;base64,${logo.toString("base64")}` });
+  const pdf = Buffer.from(bytes).toString("latin1");
+  assert.match(pdf, /\/Logo \d+ 0 R/);
+  assert.match(pdf, /46\.00 0 0 23\.00 398\.00 554 cm \/Logo Do Q/);
+  assert.match(pdf, /\/Subtype \/Image \/Width 80 \/Height 40/);
+  assert.doesNotMatch(pdf, /0\.9568627450980393 0\.20392156862745098 0\.1450980392156863 rg/);
 });
 
 test("image loading rejects untrusted URLs and paths outside public", async () => {

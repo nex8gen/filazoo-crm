@@ -9,6 +9,7 @@ export type CatalogOptions = {
   customer?: string;
   date?: string;
   note?: string;
+  logo?: CatalogImage;
   /** JPEG images, keyed by their CRM URL. Populated by the browser at export time. */
   images?: Map<string, CatalogImage>;
 };
@@ -112,7 +113,13 @@ export function buildCatalogPdf(products: Product[], options: CatalogOptions = {
     const headerBottom = titleTop - titleLines.length * 17 * 1.35 - (customerLines.length ? 4 + customerLines.length * 8 * 1.35 : 0);
     if (headerBottom < TOP + 35) throw new Error("Please shorten the catalog title or customer name to fit the quotation header.");
     rect(page, M, TOP + 32, W - M * 2, H - 14 - TOP - 32);
-    page.push(catalogLogo((W - 112) / 2, H - 41));
+    if (options.logo) {
+      const scale = Math.min(112 / options.logo.width, 23 / options.logo.height);
+      const width = options.logo.width * scale, height = options.logo.height * scale;
+      page.push(`q ${width.toFixed(2)} 0 0 ${height.toFixed(2)} ${((W - width) / 2).toFixed(2)} ${H - 41} cm /Logo Do Q`);
+    } else {
+      page.push(catalogLogo((W - 112) / 2, H - 41));
+    }
     block(page, title, (W - 510) / 2, titleTop, 510, 17, true, true);
     if (options.customer?.trim()) block(page, options.customer.trim(), (W - 510) / 2, titleTop - titleLines.length * 17 * 1.35 - 4, 510, 8, false, true);
     text(page, date, M + 12, TOP + 45, 7);
@@ -207,15 +214,17 @@ export function buildCatalogPdf(products: Product[], options: CatalogOptions = {
   pages.forEach((p, index) => {
     text(p, `${index + 1} / ${pages.length}`, W - M - 30, 18, 7);
   });
-  return serializePdf(pages, images, imageNames);
+  const namedImages = new Map([...images].map(([url, image]) => [imageNames.get(url)!, image]));
+  if (options.logo) namedImages.set("Logo", options.logo);
+  return serializePdf(pages, namedImages);
 }
 
-function serializePdf(pages: Page[], images: Map<string, CatalogImage>, imageNames: Map<string, string>) {
+function serializePdf(pages: Page[], images: Map<string, CatalogImage>) {
   const encoder = new TextEncoder();
   const objects: Uint8Array[] = [];
   const add = (value: string) => objects.push(encoder.encode(value));
   const imageStart = 5 + pages.length * 2;
-  const resources = [...imageNames.values()].map((name, i) => `/${name} ${imageStart + i} 0 R`).join(" ");
+  const resources = [...images.keys()].map((name, i) => `/${name} ${imageStart + i} 0 R`).join(" ");
   add("<< /Type /Catalog /Pages 2 0 R >>");
   add(`<< /Type /Pages /Kids [${pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ")}] /Count ${pages.length} >>`);
   add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");

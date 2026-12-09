@@ -12,6 +12,9 @@ import { crmProduct } from "../lib/product-utils.ts";
 import { invoiceProduct } from "../lib/invoice-links.ts";
 import { buildCatalogPdf } from "../lib/catalog-pdf.ts";
 import * as signatures from "../lib/ai/email-rewrite.ts";
+import * as wholesaleReply from "../lib/ai/wholesale-reply.ts";
+import * as customerAccess from "../lib/ai/customer-access.ts";
+import * as replyWording from "../lib/email-reply-wording.ts";
 
 const require = createRequire(import.meta.url);
 type Row = Record<string, unknown>;
@@ -27,7 +30,8 @@ function fixture() {
   const exports = {} as { hasFlowReplyProvider: () => boolean; generateFlowAiReply: (input: Row) => Promise<{ subject: string; body: string; inReplyTo: string | null; attachments: Array<{ content: Buffer }> }>; prepareFlowAiReply: (input: Row) => Promise<unknown>; prepareFlowTemplateCatalog: () => Promise<Array<{ content: Buffer }>> };
   const reads: Array<{ table: string; filters: Record<string, unknown>; limit?: number }> = [];
   const tables: Record<string, Row[]> = {
-    emails: [], contacts: [{ name: "Synthetic customer", email: "synthetic@example.com" }], companies: [{ name: "Synthetic company" }], workspace_members: [{ display_name: "Synthetic manager" }],
+    emails: [], contacts: [{ name: "Synthetic customer", email: "synthetic@example.com" }], companies: [{ name: "Synthetic company" }],
+    workspace_members: [{ display_name: "Synthetic manager", role: "admin", activated_at: "2026-01-01" }],
     email_reply_knowledge: [{ title: "Business policy", content: "A verified business fact." }], mailbox_sent_messages: [],
   };
   const from = (table: string) => {
@@ -63,6 +67,9 @@ function fixture() {
     } },
     "../ai/flow-reply.ts": replyPolicy,
     "../ai/email-rewrite.ts": signatures,
+    "../ai/wholesale-reply.ts": wholesaleReply,
+    "../ai/customer-access.ts": customerAccess,
+    "../email-reply-wording.ts": replyWording,
   };
   const code = ts.transpileModule(readFileSync(new URL("../lib/data/flow-ai-reply.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(code, { exports, require: (name: string) => policyTestDependency(name) ?? (dependencies[name] ?? require(name)), process: { env }, Buffer, Error, AbortSignal });
@@ -111,7 +118,40 @@ test("original form requirements reach both catalog planning and the email draft
   const inquiry = { source: "shopify", id: "original-form", receivedAt: "2026-11-10T07:00:00Z", fields: { "contact[Materials]": "PLA, PETG", "contact[Monthly volume]": "500–999 kg/month", "contact[Colors]": "black, white" } };
   await app.exports.generateFlowAiReply({ ...baseInput(), inquiry, config: { ...blankStep("ai_auto_reply").config, attachCatalog: true } });
   assert.equal(app.calls.length, 2);
-  for (const call of app.calls) assert.deepEqual(JSON.parse(call.prompt).inquiry, inquiry);
+  assert.deepEqual(JSON.parse(app.calls[0].prompt).inquiry, inquiry);
+  assert.deepEqual(JSON.parse(app.calls[1].prompt).inquiry, { fields: inquiry.fields });
+  assert.ok(app.calls[1].systemInstruction.includes(replyWording.customerReplyWordingInstruction));
+});
+
+test("flow replies omit importer language from their subject and customer-facing body", async () => {
+  const app = fixture();
+  const input = baseInput();
+  input.config.attachCatalog = false;
+  Object.assign(input.messages[0], {
+    subject: "Shopify enquiry from Synthetic company",
+    body: "We are looking for black PLA.\n\nShopify tags: b2b-lead, shopify-contact-form",
+  });
+  app.setBodies(["Thanks for submitting the Shopify B2B enquiry form. I can help with black PLA."]);
+  const result = await app.exports.generateFlowAiReply(input);
+  const prompt = JSON.parse(app.calls[0].prompt);
+  assert.doesNotMatch(prompt.conversation[0].subject, /shopify/i);
+  assert.doesNotMatch(prompt.conversation[0].body, /shopify/i);
+  assert.match(prompt.conversation[0].body, /black PLA/);
+  assert.doesNotMatch(`${result.subject} ${result.body}`, /shopify|enquiry form/i);
+  assert.match(result.body, /black PLA/);
+  assert.equal(result.inReplyTo, input.messages[0].message_id);
+});
+
+test("a wholesale range bypasses the generic lead template and withholds per-variant tier prices", async () => {
+  const app = fixture(); app.setInquiryKind("general");
+  const input = baseInput();
+  input.messages[0].body = "Could you provide wholesale pricing and freight costs for 55–70 spools or 220–280 spools across four stores?";
+  input.config = { ...input.config, leadIntake: true, usePrices: true, attachCatalog: false };
+  await assert.rejects(app.exports.generateFlowAiReply(input), /sales review for wholesale pricing and volume tiers, shipping options and costs/);
+  assert.equal(app.calls.length, 1);
+  const prompt = JSON.parse(app.calls[0].prompt);
+  assert.deepEqual(prompt.wholesaleTopics, ["pricing", "shipping"]);
+  assert.equal(Object.hasOwn(prompt.products[0], "pricing"), false);
 });
 
 test("Gateway authentication errors reach the caller without a direct-provider retry", async () => {
@@ -169,7 +209,9 @@ test("send-catalog flow templates use the shared server export for every active 
   const attachments = await app.exports.prepareFlowTemplateCatalog();
   assert.equal(attachments.length, 1);
   assert.deepEqual(app.catalogRequests.map(products => Array.from(products, product => product.sku)), [["PLA", "PETG", "ABS"]]);
-  assert.match(attachments[0].content.toString(), /cm 0 0 0 rg/);
+  const pdf = attachments[0].content.toString();
+  assert.match(pdf, /^%PDF/);
+  for (const material of ["PLA", "PETG", "ABS"]) assert.ok(pdf.includes(`Synthetic ${material}`));
 });
 
 test("first emails also honor product scope and customer refusal; unknown selections cannot attach everything", async () => {
@@ -277,6 +319,16 @@ test("preparation reads beyond 12 messages, approved facts and actual catalog fi
   app.tables.mailbox_sent_messages.push({ message_id: "<msg-3@example.test>", attachments: [{ filename: "Filazoo-product-catalog.pdf" }] });
   await app.exports.prepareFlowAiReply(args);
   assert.equal(JSON.parse(app.calls.at(-2)!.prompt).previouslyDeliveredCatalogs, 1);
+});
+
+test("an unassigned flow author cannot load conversation evidence through a routed sender", async () => {
+  const app = fixture();
+  app.tables.workspace_members[0].role = "operator";
+  const args = { userId: "synthetic-owner", contextUserId: "workflow-author", contactId: "synthetic-contact", companyId: "synthetic-company", conversationId: "thread-1", config: blankStep("ai_auto_reply").config };
+  await assert.rejects(app.exports.prepareFlowAiReply(args), /not assigned/);
+  assert.equal(app.reads.find(read => read.table === "pipeline")?.filters.owner_id, "workflow-author");
+  assert.equal(app.reads.some(read => read.table === "emails"), false);
+  assert.equal(app.calls.length, 0);
 });
 
 test("new-lead context excludes mail predating enrollment and excessive history never silently drops early requirements", async () => {

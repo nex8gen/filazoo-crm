@@ -8,6 +8,7 @@ import { workspaceHasFeature } from "@/lib/billing/feature-access";
 import { getPortalDesign } from "@/lib/data/portal-design";
 import { connectedPortalOrigin } from "@/lib/data/portal-domain-routing";
 import { workspaceWebsitePath } from "@/lib/data/public-website";
+import { getWorkspaceLogo } from "@/lib/data/workspace-logo";
 import { canManagePortal } from "@/lib/portal-design";
 import { websiteContentSections } from "@/lib/website-content";
 import { isSharedWebsitePage, workspaceWebsiteTheme } from "@/lib/website-shared-content";
@@ -40,10 +41,11 @@ export default async function WebsiteContentPage({ params, searchParams }: PageP
     if (page !== undefined && (typeof page !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(page) || !isSharedWebsitePage({ id: page }))) notFound();
     if (mode === "preview" && page) {
       const { design } = workspaceWebsiteTheme(view);
-      const { portalWebsiteDesign } = await import("@/lib/portal-website-design");
+      const { portalWebsiteDesign, withWorkspaceWebsiteLogo } = await import("@/lib/portal-website-design");
       if (!portalWebsiteDesign(design).pages.some(item => item.id === page)) notFound();
       const { PortalWebsite } = await import("@/components/portal-website");
-      return <div className="h-dvh"><PortalWebsite design={design} page={page === "home" ? "home" : `pages/${page}`} preview /></div>;
+      const workspaceLogo = await withWorkspaceViewer(viewer, () => getWorkspaceLogo(viewer.workspaceId));
+      return <div className="h-dvh"><PortalWebsite design={withWorkspaceWebsiteLogo(design, workspaceLogo)} page={page === "home" ? "home" : `pages/${page}`} preview /></div>;
     }
     if (mode !== undefined && (mode !== "create" || page !== undefined || !canWrite)) notFound();
     return <WebsitePagesManager key={`${viewer.workspaceId}:${mode ? "create" : page === undefined ? "list" : `page:${page}`}`}

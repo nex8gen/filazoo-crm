@@ -14,6 +14,7 @@ import { loadFlowReplyProducts } from "./flow-ai-reply.ts";
 import { listSegmentCompanies } from "./crm.ts";
 import { matchesSegment, segmentRulesSchema } from "../segments.ts";
 import { validateEmailFlowScope } from "./email-flows.ts";
+import { validateDormantAudience } from "./flow-audience.ts";
 import { flowEmailStatus, stepLabels } from "../flows.ts";
 import { workflowErrorMessage } from "../flow-execution-errors.ts";
 import { flowCheckStatus, type FlowCheck, type FlowCheckInput, type FlowCheckResult } from "../flow-check.ts";
@@ -33,6 +34,7 @@ export async function checkFlow(input: FlowCheckInput, viewer: WorkspaceViewer):
     if (viewer.role !== "admin" && data.user_id !== viewer.id) throw new Error("Only the workflow owner or an administrator can test its sender connections.");
     ownerId = data.user_id;
   }
+  await validateDormantAudience(viewer, input.flow, ownerId);
   if (input.flow.triggerConfig.flowScope) await validateEmailFlowScope(input.flow.triggerConfig);
   checks.push({ id: "definition", label: "All actions and branches", status: "passed", detail: `${locations.length} actions checked with the production workflow validator.` });
   const add = async (id: string, label: string, run: () => Promise<Omit<FlowCheck, "id" | "label">>) => {
@@ -89,7 +91,7 @@ export async function checkFlow(input: FlowCheckInput, viewer: WorkspaceViewer):
     return { status: "passed", detail: assignedRouting ? "The team fallback is authenticated. The customer's assignment and available personal mailbox are resolved again before each customer email. No email was sent." : `${senders.size} sender connections authenticated with their mail servers. No email was sent.` };
   }));
   if (hasAi) jobs.push(add("ai", "AI authentication and access", async () => {
-    await requireAiAutomation(["sending", ...(actions.some(step => step.type === "ai_auto_reply" && step.config.attachCatalog) ? ["catalogs"] as const : [])], ["emails", "customers", "team", ...(actions.some(step => step.type === "ai_auto_reply" && (step.config.useProducts || step.config.attachCatalog)) ? ["products"] as const : [])]);
+    await requireAiAutomation(["sending", ...(actions.some(step => step.type === "ai_auto_reply" && step.config.attachCatalog) ? ["catalogs"] as const : [])], ["emails", "customers", "team", ...(actions.some(step => step.type === "ai_auto_reply" && step.config.nurture) ? ["billing"] as const : []), ...(actions.some(step => step.type === "ai_auto_reply" && (step.config.useProducts || step.config.attachCatalog)) ? ["products"] as const : [])]);
     await verifyGatewayAccess({ signal });
     return { status: "passed", detail: "AI Gateway accepted the current credentials. Automation permissions are enabled. Generation is checked by the delivery test." };
   }));

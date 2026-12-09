@@ -30,7 +30,7 @@ async function savedQuotation(id: string, viewer?: WorkspaceViewer) {
   const { readQuotation } = await import("../data/quotations");
   const quotation = await readQuotation(id, viewer);
   const fingerprint = createHash("sha256").update(JSON.stringify(quotation)).digest("hex");
-  return { quotation, snapshot: { id: quotation.id, revision: quotation.quote_revision, fingerprint } };
+  return { quotation, workspaceId: viewer.workspaceId, snapshot: { id: quotation.id, revision: quotation.quote_revision, fingerprint } };
 }
 export async function prepareAgentCatalog<T extends Email>(email: T, viewer?: WorkspaceViewer) {
   if (email.quotationId) {
@@ -53,8 +53,10 @@ export async function agentCatalogAttachments(email: PreparedEmail, viewer?: Wor
     if (JSON.stringify(current.snapshot) !== JSON.stringify(email.quotationSnapshot)) throw new Error("The quotation changed after approval. Prepare a fresh email before sending it.");
     const { quotation } = current;
     const { quotationLabel } = await import("../quotations");
-    const bytes = quotation.quote_document ? Buffer.from(await (await import("../quotation-pdf")).renderQuotationPdf(quotation))
-      : quotation.product_snapshot?.length ? Buffer.from(await (await import("../catalog-pdf-server")).buildServerCatalogPdf(quotation.product_snapshot, { title: "Filazoo quotation" })) : null;
+    const { getWorkspaceLogo } = await import("../data/workspace-logo");
+    const logo = await getWorkspaceLogo(current.workspaceId);
+    const bytes = quotation.quote_document ? Buffer.from(await (await import("../quotation-pdf")).renderQuotationPdf(quotation, logo))
+      : quotation.product_snapshot?.length ? Buffer.from(await (await import("../catalog-pdf-server")).buildServerCatalogPdf(quotation.product_snapshot, { title: "Filazoo quotation", workspaceLogo: logo })) : null;
     if (!bytes || bytes.subarray(0, 5).toString() !== "%PDF-" || bytes.length > 7_500_000) throw new Error("The saved quotation PDF is unavailable or exceeds 7.5 MB.");
     return [{ filename: `${quotationLabel(quotation)}.pdf`, contentType: "application/pdf", content: bytes.toString("base64"), size: bytes.length }];
   }

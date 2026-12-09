@@ -22,6 +22,7 @@ import { variantSwatch } from "../lib/product-variants.ts";
 const require = createRequire(import.meta.url);
 const tenantA = "11111111-1111-4111-8111-111111111111";
 const tenantB = "22222222-2222-4222-8222-222222222222";
+const workspaceLogo = "data:image/webp;base64,d29ya3NwYWNl";
 const publicPost = { id: "news", slug: "company-news", title: "Company news", excerpt: "An update for customers", body: "Visit us <this week>", enabled: true };
 const hiddenPost = { id: "private", slug: "private-news", title: "Private news", excerpt: "Internal update", body: "HIDDEN BLOG POST", enabled: false };
 function load<T>(file: string, dependencies: Record<string, unknown>) {
@@ -34,7 +35,9 @@ function load<T>(file: string, dependencies: Record<string, unknown>) {
 test("public website reader only returns the requested workspace's publication and excludes private data", async () => {
   const a = designTools.defaultPortalDesign("Public A");
   a.heading = "PRIVATE ACCOUNT SETTINGS";
+  a.logoUrl = "https://example.test/theme.png";
   a.website = websiteTools.portalWebsiteDesign(a);
+  a.website.header = { logoUrl: "https://example.test/desktop.png", mobileLogoUrl: "https://example.test/mobile.png" };
   a.website.pages[1].enabled = false;
   a.website.pages[1].sections[0].body = "HIDDEN WEBSITE PAGE";
   a.website.blogPosts = [publicPost, hiddenPost];
@@ -52,6 +55,8 @@ test("public website reader only returns the requested workspace's publication a
   const records = new Map<string, unknown>([[tenantA, a], [tenantB, designTools.defaultPortalDesign("Public B")]]);
   const availableWorkspaces = new Set([tenantA, tenantB]);
   const reads: string[] = [];
+  const logoReads: string[] = [];
+  let tenantALogo: string | null = workspaceLogo;
   let fail = false;
   const { getPublicWebsite, readPublicWebsitePublication, workspaceWebsitePath, readPublishedWebsiteRedirect } = load<{
     getPublicWebsite: (id: string) => Promise<websiteTools.PublicWebsiteDesign | null>;
@@ -62,6 +67,11 @@ test("public website reader only returns the requested workspace's publication a
     "server-only": {}, "../workspaces": { workspaceIdSchema }, "../portal-design": designTools, "../portal-website-design": websiteTools, "../portal-website-routes": websiteRoutes,
     "../billing/feature-access": { workspaceHasFeature: async (id: string, feature: string) => { assert.equal(id, currentWorkspaceContext()?.workspaceId); assert.equal(feature, "website"); return availableWorkspaces.has(id); } },
     "../workspace-context": { withWorkspaceContext },
+    "./workspace-logo": { getWorkspaceLogo: async (id: string) => {
+      assert.equal(id, currentWorkspaceContext()?.workspaceId);
+      logoReads.push(id);
+      return id === tenantA ? tenantALogo : null;
+    } },
     "../supabase/control": { createSupabaseControl: () => { throw new Error("Public requests must never read workspace identities"); } },
     "../supabase/admin": { createSupabaseAdmin: () => ({ from: (table: string) => {
       assert.equal(table, "workspace_portal_designs");
@@ -76,6 +86,10 @@ test("public website reader only returns the requested workspace's publication a
   });
   const [first, second] = await Promise.all([getPublicWebsite(tenantA), getPublicWebsite(tenantB)]);
   assert.equal(first?.brandName, "Public A"); assert.equal(second?.brandName, "Public B");
+  assert.equal(first?.logoUrl, workspaceLogo);
+  assert.equal(first?.website?.header?.logoUrl, undefined);
+  assert.equal(first?.website?.header?.mobileLogoUrl, undefined);
+  assert.equal(second?.logoUrl, designTools.defaultPortalDesign("Public B").logoUrl);
   assert.equal(JSON.stringify(first).includes("PRIVATE ACCOUNT SETTINGS"), false);
   assert.equal(JSON.stringify(first).includes("HIDDEN WEBSITE PAGE"), false);
   assert.equal(JSON.stringify(first).includes("HIDDEN BLOG POST"), false);
@@ -93,13 +107,19 @@ test("public website reader only returns the requested workspace's publication a
   assert.equal(await getPublicWebsite(tenantA), null);
   assert.equal((await getPublicWebsite(tenantB))?.brandName, "Public B");
   availableWorkspaces.add(tenantA);
-  assert.equal((await getPublicWebsite(tenantA))?.brandName, "Public A");
+  tenantALogo = null;
+  const themeFallback = await getPublicWebsite(tenantA);
+  assert.equal(themeFallback?.brandName, "Public A");
+  assert.equal(themeFallback?.logoUrl, a.logoUrl);
+  assert.equal(themeFallback?.website?.header?.logoUrl, a.website.header.logoUrl);
+  assert.equal(themeFallback?.website?.header?.mobileLogoUrl, a.website.header.mobileLogoUrl);
   records.set(tenantA, null); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unpublished");
   records.set(tenantA, { invalid: true }); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unavailable");
   assert.equal(await getPublicWebsite(tenantA), null);
   records.set(tenantA, false); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unavailable");
   records.delete(tenantA); assert.equal((await readPublicWebsitePublication(tenantA)).status, "unpublished");
   fail = true; await assert.rejects(getPublicWebsite(tenantB), /Unable to load/);
+  assert.deepEqual(logoReads.sort(), [tenantA, tenantA, tenantB, tenantB]);
 });
 
 test("public website pages reject unpublished, hidden and invalid pages while account access stays private", async () => {
@@ -216,7 +236,7 @@ test("storefront accounts open published portal pages without any invoice access
     { id: "guide", type: "content", title: "Customer guide", body: "Published account content", enabled: true },
     { id: "hidden", type: "content", title: "Hidden", body: "Disabled account content", enabled: false },
   );
-  const design = websiteTools.publicWebsiteDesign(published);
+  const design = websiteTools.publicWebsiteDesign(websiteTools.withWorkspaceWebsiteLogo(published, workspaceLogo));
   const account = { id: "customer", email: "customer@example.test" };
   let signedIn = false;
   let publishedReads = 0;
@@ -224,7 +244,7 @@ test("storefront accounts open published portal pages without any invoice access
   const { renderToStaticMarkup } = require("react-dom/server") as typeof import("react-dom/server");
   const { WebsiteAccountPage } = load<typeof import("../components/website-account-page.tsx")>("components/website-account-page.tsx", {
     "next/navigation": { redirect: (href: string) => { throw new Error(href); } },
-    "@/components/portal-account-entry-preview": { WebsiteAccountCard: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) },
+    "@/components/portal-account-entry-preview": { WebsiteAccountCard: ({ design, children }: { design: websiteTools.PublicWebsiteDesign; children: React.ReactNode }) => createElement("main", { "data-logo": design.logoUrl }, children) },
     "@/components/website-account-form": { WebsiteAccountForm: ({ mode }: { mode: string }) => createElement("form", { "data-mode": mode }) },
     "@/components/website-account-dashboard": { WebsiteAccountDashboard: "website-account-dashboard" },
     "@/lib/data/website-customer-account": { readWebsiteCustomerAccount: async (id: string) => { assert.equal(id, tenantA); return signedIn ? account : null; } },
@@ -245,6 +265,7 @@ test("storefront accounts open published portal pages without any invoice access
   for (const mode of ["sign-in", "sign-up"] as const) {
     const entry = renderToStaticMarkup(await visit(`account/${mode}`));
     assert.ok(entry.includes(`data-mode="${mode}"`));
+    assert.ok(entry.includes(`data-logo="${workspaceLogo}"`));
     assert.doesNotMatch(entry, /invoice|secure link/i);
   }
   assert.equal(publishedReads, 0);
@@ -256,6 +277,7 @@ test("storefront accounts open published portal pages without any invoice access
     const dashboard = await visit("account", prefix);
     assert.equal(dashboard.type, "website-account-dashboard");
     assert.equal(dashboard.props.email, account.email);
+    assert.equal(dashboard.props.design.logoUrl, workspaceLogo);
     assert.equal(dashboard.props.page, "home");
     assert.equal(dashboard.props.websiteAccount.href, `${prefix}/account`);
     assert.equal(dashboard.props.websiteAccount.catalogHref, `${prefix}/products`);
@@ -461,6 +483,18 @@ test("published storefront headers render both device menus and respect each acc
   assert.match(registrationOnly, /href="https:\/\/example.test\/register"/);
   assert.match(registrationOnly, /href="\/account\/sign-up">Sign up/);
   assert.doesNotMatch(registrationOnly, /href="\/account\/sign-in"|pws-header-search|aria-label="Quote cart/);
+
+  const workspaceDesign = websiteTools.withWorkspaceWebsiteLogo(draft, workspaceLogo);
+  for (const previewDevice of ["desktop", "mobile"] as const) {
+    const preview = renderWebsite({ design: workspaceDesign, catalog, preview: true, previewDevice });
+    assert.ok(preview.includes(workspaceLogo));
+    assert.doesNotMatch(preview, /(?:desktop|mobile)-logo\.png/);
+  }
+  const publishedWorkspace = renderWebsite({ design: websiteTools.publicWebsiteDesign(workspaceDesign), catalog });
+  assert.ok(publishedWorkspace.includes(workspaceLogo));
+  assert.doesNotMatch(publishedWorkspace, /(?:desktop|mobile)-logo\.png/);
+  assert.equal(website.header.logoUrl, "https://example.test/desktop-logo.png");
+  assert.equal(website.header.mobileLogoUrl, "https://example.test/mobile-logo.png");
 
   website.header = { ...website.header, showSignIn: true, showSignUp: false, mobileMenuId: undefined };
   const signInOnly = renderWebsite({ design: publish(), catalog });

@@ -4,6 +4,7 @@ import { requireWorkspaceMember, type WorkspaceViewer } from "../auth.ts";
 import { requireWorkspaceFeature } from "../billing/feature-access.ts";
 import { validateFlowResources, validateFlowSenderAccess } from "./flow-runtime.ts";
 import { validateEmailFlowScope } from "./email-flows.ts";
+import { validateDormantAudience } from "./flow-audience.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import { resolveMemberAvatars } from "./cached-member-avatars.ts";
 import { flowEditorDefinitionSchema, editingDefinition } from "../flow-editor-draft.ts";
@@ -146,7 +147,8 @@ async function loadFlows(userId?: string, flowIds?: string[], scope?: JsonConfig
 export async function getFlowEditingResult(ownerId: string, flowId: string) { return (await loadFlows(ownerId, [flowId]))[0]!; }
 
 export async function createFlow(userId: string, input: FlowInput) {
-  await requireFlowManager(userId);
+  const viewer = await requireFlowManager(userId);
+  await validateDormantAudience(viewer, input);
   const id = await insertFlow(userId, input);
   return (await loadFlows(userId, [id]))[0]!;
 }
@@ -175,6 +177,7 @@ export async function updateFlow(userId: string, flowId: string, input: FlowInpu
   // Authorize the actor above, then save using the existing owner identity so
   // admin edits retain the original sender, notifications, and runtime scope.
   const ownerId = flow.user_id as string;
+  await validateDormantAudience(viewer, input, ownerId);
   await validateFlowSenderAccess(viewer.id, input, ownerId);
   if (input.status === "live") await validateFlowResources(ownerId, input);
   const { error } = await admin.rpc("save_automation_flow", { p_user_id: ownerId, p_flow_id: flowId, p_input: input });

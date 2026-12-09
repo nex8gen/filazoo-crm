@@ -500,6 +500,7 @@ export const zhCNCustomerPortal: Record<string, string> = {
   "Brand name": "品牌名称",
   "Logo URL": "标志图片网址",
   "Theme logo": "主题标志",
+  "The workspace logo is active. Theme logos are used as fallbacks.": "当前使用工作区标志。主题标志用作备用。",
   "Theme logo preview": "主题标志预览",
   "Favicon": "网站图标",
   "Favicon preview": "网站图标预览",

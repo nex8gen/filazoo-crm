@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { InboxEmailItem } from "./email-inbox.ts";
 import { groupEmailsByThread, normalizeMessageId, replyReferences, threadKeyForEmail } from "./email-threading.ts";
+import { customerReplyBody, customerReplyContextMessage, customerReplySubject, customerReplyWordingInstruction } from "./email-reply-wording.ts";
 
 export const followupContextSchema = z.object({
   mailboxId: z.string().min(1).max(200),
@@ -60,7 +61,8 @@ export function followupMailboxFresh(snapshot: { error?: string | null; syncedAt
   return !snapshot.error && Number.isFinite(synced) && synced <= now + 60_000 && synced >= now - 120_000;
 }
 export function followupSubject(subject: string) {
-  return `Re: ${subject.replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, "").replace(/[\r\n]/g, " ").trim() || "Following up"}`.slice(0, 300);
+  const original = subject.replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, "").replace(/[\r\n]/g, " ").trim();
+  return `Re: ${customerReplySubject(original) || "Following up"}`.slice(0, 300);
 }
 /** Preserve early requirements and the last sent email; never silently use a tail. */
 export function followupWritingContext(messages: InboxEmailItem[]) {
@@ -76,7 +78,7 @@ export function followupWritingContext(messages: InboxEmailItem[]) {
     latestMessageDirection: latest.direction,
     latestSentMessageId: latestSent ? followupMessageKey(latestSent) : null,
     latestCustomerMessageId: latestCustomer ? followupMessageKey(latestCustomer) : null,
-    conversation: conversation.map(message => ({
+    conversation: conversation.map(message => customerReplyContextMessage({
       id: followupMessageKey(message), direction: message.direction, subject: message.subject,
       body: message.body, timestamp: message.timestamp,
       attachments: (message.attachments ?? []).map(({ filename }) => ({ filename, contentsAvailable: false })),
@@ -107,13 +109,14 @@ export function parseFollowupDraft(output: string, context: ReturnType<typeof fo
   if (!plan.body) throw new Error("AI could not prepare a follow-up. Review the conversation and write a message manually.");
   // The delivery path adds the user's saved footer. Models occasionally add a
   // sign-off despite the instruction, so keep that out of the reviewed draft.
-  const body = plan.body.replace(/\n(?:best regards|kind regards|warm regards|regards|sincerely),?(?:\s*\n[\s\S]*)?$/i, "").trim();
+  const body = customerReplyBody(plan.body.replace(/\n(?:best regards|kind regards|warm regards|regards|sincerely),?(?:\s*\n[\s\S]*)?$/i, ""));
   if (!body) throw new Error("AI could not prepare a follow-up. Review the conversation and write a message manually.");
   return body;
 }
 
 export const followupInstruction = [
   "You are the assigned Filazoo sales manager preparing a one-time follow-up, not a new inquiry response.",
+  customerReplyWordingInstruction,
   'Return JSON only: {"action":"followup|review|stop","topic":"short factual description of the unresolved topic","pendingFrom":"customer|team|none|unclear","evidenceMessageIds":["supplied message ID"],"body":"email without signature, or empty for review/stop"}.',
   "First assess the actual conversation in chronological order: what the customer wants, what they already supplied, what our team actually sent, what remains unresolved, and who owes the next action. Anchor that assessment in the latest email; include its exact ID in evidenceMessageIds. Use only supplied IDs.",
   "The user is explicitly scheduling a future follow-up, including when the latest email is incoming or no team email has been sent. In that case, you may draft a brief future check-in about the customer's expressed interest with pendingFrom customer. Do not write an immediate inquiry response, pretend a prior team reply or quotation exists, describe their incoming message as silence, or ask for details they already supplied. If a substantive answer or promised team action must happen first, return review instead. Incoming direction alone does not require review.",

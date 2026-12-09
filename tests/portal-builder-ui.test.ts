@@ -1867,6 +1867,7 @@ test("the themed website account works without an invoice and links to its enabl
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const design = designTools.defaultPortalDesign();
+  design.logoUrl = "data:image/webp;base64,fixture";
   design.sections.push({ id: "guide", type: "content", title: "Customer guide", body: "Portal guide content", enabled: true });
   const data = { design, email: "buyer@example.test", customerName: "", needsPassword: false, label: "", reference: "", invoice: null, overview: null, messages: [], shipment: null, order: null };
   const basePath = "/website/test-workspace";
@@ -1874,6 +1875,8 @@ test("the themed website account works without an invoice and links to its enabl
   const show = (page: string) => React.act(async () => root.render(React.createElement(PortalExperience, { data, page, websiteAccount })));
   try {
     await show("home");
+    assert.equal(host.querySelector(".cpa-brand img")?.getAttribute("src"), design.logoUrl);
+    assert.equal(host.querySelector(".cpa-mobile-logo img")?.getAttribute("src"), design.logoUrl);
     assert.ok(host.querySelector(`.cpa-sidebar a[href="${basePath}/account/orders"]`));
     assert.ok(host.querySelector(`.cpa-mobile-nav a[href="${basePath}/account/billing"]`));
     assert.ok(host.querySelector(`.cpa-shortcuts a[href="${basePath}/products"]`));

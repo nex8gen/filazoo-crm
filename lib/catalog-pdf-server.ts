@@ -7,6 +7,7 @@ import { catalogImageCrop } from "./catalog-image-layout.ts";
 import type { Product } from "./types.ts";
 import { privateProductImagePattern, PRODUCT_IMAGE_BUCKET } from "./product-images.ts";
 import { productLibraryMediaPattern } from "./product-media.ts";
+import { workspaceLogoForPdf } from "./workspace-logo-pdf.ts";
 
 export async function loadCatalogImages(products: Product[]) {
   const urls = [...new Set([DEFAULT_CATALOG_IMAGE, ...products.flatMap(product => [catalogVariantImage(product), ...product.variants.map(variant => catalogVariantImage(product, variant))])])];
@@ -54,7 +55,10 @@ export async function loadCatalogImages(products: Product[]) {
 }
 
 /** Shared by every server-side catalog creator, including automated agents. */
-export async function buildServerCatalogPdf(products: Product[], options: Omit<CatalogOptions, "images"> = {}) {
-  const images = await loadCatalogImages(products);
-  return buildCatalogPdf(products, { ...options, images });
+export async function buildServerCatalogPdf(products: Product[], options: Omit<CatalogOptions, "images" | "logo"> & { workspaceLogo?: string | null } = {}) {
+  const { workspaceLogo, ...catalogOptions } = options;
+  const [images, png] = await Promise.all([loadCatalogImages(products), workspaceLogoForPdf(workspaceLogo)]);
+  if (!png) return buildCatalogPdf(products, { ...catalogOptions, images });
+  const { data, info } = await sharp(png.data).flatten({ background: "white" }).jpeg({ quality: 90 }).toBuffer({ resolveWithObject: true });
+  return buildCatalogPdf(products, { ...catalogOptions, images, logo: { bytes: data, width: info.width, height: info.height } });
 }

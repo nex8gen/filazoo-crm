@@ -17,7 +17,7 @@ export async function GET(_request: Request, context: Context) {
   if (!z.uuid().safeParse(id).success)
     return Response.json({ error: "Invalid invoice ID." }, { status: 400 });
   try {
-    const invoice = await getInvoice(id);
+    const invoice = await getInvoice(id, { includeWorkspaceLogo: true });
     return invoice
       ? Response.json({ invoice, invoiceViewer: { id: access.viewer.id, role: access.viewer.role } }, { headers: { "Cache-Control": "no-store" } })
       : Response.json({ error: "Invoice not found." }, { status: 404 });
@@ -65,7 +65,7 @@ export async function PATCH(request: Request, context: Context) {
     revalidatePath("/companies");
     if (existing.company_id) revalidatePath(`/companies/${existing.company_id}`);
     if (invoice?.company_id && invoice.company_id !== existing.company_id) revalidatePath(`/companies/${invoice.company_id}`);
-    return Response.json({ invoice: input.action === "delete" ? invoice : await getInvoice(id) }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ invoice: input.action === "delete" ? invoice : await getInvoice(id, { includeWorkspaceLogo: true }) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return invoiceError(error);
   }

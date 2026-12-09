@@ -11,13 +11,14 @@ import * as summaryResearch from "../lib/ai/email-summary-research.ts";
 import * as summaryCache from "../lib/ai/email-summary-cache.ts";
 import * as summaryMatching from "../lib/ai/email-summary-matching.ts";
 import { emailSummaryStreamType, withEmailSummaryProgress, type EmailSummaryStreamEvent } from "../lib/ai/email-summary-progress.ts";
-import { publicResearchUrl } from "../lib/ai/customer-research.ts";
+import { publicResearchUrl, researchIdentity } from "../lib/ai/customer-research.ts";
 import { aiLanguageSchema } from "../lib/ai/language.ts";
 import { b2bProducts } from "../lib/data/b2b-products.ts";
 import { policyTestDependency } from "./helpers/ai-policy.ts";
 
 function routeDependency(name: string) {
   if (name === "@/lib/ai/email-summary-progress") return { withEmailSummaryProgress };
+  if (name === "@/lib/data/email-analysis-artifacts") return { savedEmailAnalysisArtifact: async () => assert.fail("An unlinked analysis must use its per-user cache") };
   if (name === "next/server") return { after: () => {} };
   return policyTestDependency(name);
 }
@@ -44,7 +45,7 @@ test("reopening an email reuses AI and research while refreshing live prices; ex
       saved.set(key, result);
       return result;
     } },
-    "@/lib/ai/customer-research": { researchCustomer: async () => { researchCalls++; return { status: "no_results", checkedAt: new Date().toISOString(), findings: "", sources: [], queries: [] }; } },
+    "@/lib/ai/customer-research": { publicResearchUrl, researchIdentity, researchCustomer: async () => { researchCalls++; return { status: "no_results", checkedAt: new Date().toISOString(), findings: "", sources: [], queries: [] }; } },
     "@/lib/data/crm": { listProducts: async () => ({ mode: "live", products: b2bProducts.map(saved => saved.sku === product.sku ? { ...product, price } : saved) }) },
     "@/lib/email-translation": {},
     "@/lib/ai/language": { aiLanguageSchema },
@@ -92,11 +93,15 @@ const code = ts.transpileModule(readFileSync(new URL("../app/api/email/assist/ro
 const product = { ...b2bProducts.find(product => product.sku === "PETG-CF")!, imageUrl: "https://cdn.example.com/petg-cf.jpg" };
 const brief = { title: "Shopify lead — material inquiry", summary: "Wilson requests PETG-CF in volumes under 50 kg monthly.", nextStep: "Confirm colors and quantity before quoting.", followUpAt: null, followUpReason: "No explicit commitment.", productSkus: ["PETG-CF", "INVENTED"] };
 
-test("saved conversation analyses survive reloads and replies only update the next step", async () => {
+test("saved conversation analyses survive reloads and replies refresh the email and next step", async () => {
   const policy = defaultAiPolicy();
   const records = new Map<string, { output: string; generatedAt: string }>();
   let aiCalls = 0, researchCalls = 0, catalogReads = 0;
   const nextSteps = ["Wait for the buyer to confirm colors.", "Send the quote for black PETG-CF."];
+  const recaps = [
+    { title: "Color confirmation requested", summary: "Filazoo asked the buyer to confirm colors.", keyPoints: ["Waiting for a color choice."] },
+    { title: "Black PETG-CF quote requested", summary: "The buyer requests a quote for 20 kg of black PETG-CF.", keyPoints: ["Black PETG-CF, 20 kg."] },
+  ];
   const messages = {
     inquiry: { text: "Interested in PETG-CF", messageTimestamp: "2026-11-09T01:00:00Z" },
     "sales-reply": { text: "Please confirm colors.", messageTimestamp: "2026-11-09T02:00:00Z", messageDirection: "outbound" },
@@ -112,12 +117,18 @@ test("saved conversation analyses survive reloads and replies only update the ne
     "@/lib/ai/gateway": { generateGatewayText: async (input: { prompt: string; systemInstruction: string }) => {
       aiCalls++;
       const prompt = JSON.parse(input.prompt);
+      if (input.systemInstruction.startsWith("Summarize only")) {
+        assert.equal(prompt.WEB_RESEARCH, undefined);
+        assert.equal(prompt.productCatalog, undefined);
+        return JSON.stringify(recaps[input.prompt.includes("20 kg") ? 1 : 0]);
+      }
       if (!prompt.savedAnalysis) return JSON.stringify(brief);
       assert.match(input.systemInstruction, /only the suggested next sales step/);
       assert.equal(prompt.WEB_RESEARCH, undefined);
       assert.equal(prompt.productCatalog, undefined);
-      assert.equal(prompt.savedAnalysis.summary, brief.summary);
-      return JSON.stringify({ nextStep: nextSteps[aiCalls - 2], followUpAt: null, followUpReason: "Conversation changed.", summary: "Must not replace the analysis" });
+      const index = input.prompt.includes("20 kg") ? 1 : 0;
+      assert.equal(prompt.savedAnalysis.summary, recaps[index].summary);
+      return JSON.stringify({ nextStep: nextSteps[index], followUpAt: null, followUpReason: "Conversation changed.", summary: "Must not overwrite the refreshed email summary" });
     } },
     "@/lib/ai/email-rewrite": { normalizeSignatureName: () => "Sales" },
     "@/lib/ai/email-summary": summaries,
@@ -134,7 +145,7 @@ test("saved conversation analyses survive reloads and replies only update the ne
       };
       return summaryCache.reuseEmailSummary(store, "test-lease", generate, refresh, update);
     } },
-    "@/lib/ai/customer-research": { researchCustomer: async () => { researchCalls++; return { status: "no_results", sources: [], findings: "", queries: [] }; } },
+    "@/lib/ai/customer-research": { publicResearchUrl, researchIdentity, researchCustomer: async () => { researchCalls++; return { status: "no_results", sources: [], findings: "", queries: [] }; } },
     "@/lib/data/crm": { listProducts: async () => { catalogReads++; return { mode: "live", products: [product] }; } },
     "@/lib/email-translation": {},
     "@/lib/ai/language": { aiLanguageSchema },
@@ -165,14 +176,193 @@ test("saved conversation analyses survive reloads and replies only update the ne
   const outbound = { messageId: "sales-reply", messageTimestamp: "2026-11-09T02:00:00Z", messageDirection: "outbound", text: "Please confirm colors." };
   const sent = await request(outbound);
   assert.equal(sent.cached, false);
-  assert.deepEqual(summaries.parseEmailSummary(sent.output), { ...original, nextStep: nextSteps[0], followUpReason: "Conversation changed." });
+  assert.deepEqual(summaries.parseEmailSummary(sent.output), { ...original, ...recaps[0], nextStep: nextSteps[0], followUpReason: "Conversation changed." });
   assert.equal((await request(outbound)).cached, true);
   const inbound = await request({ messageId: "buyer-reply", messageTimestamp: "2026-11-09T03:00:00Z", messageDirection: "inbound", text: "Please quote 20 kg black PETG-CF." });
-  assert.deepEqual(summaries.parseEmailSummary(inbound.output), { ...original, nextStep: nextSteps[1], followUpReason: "Conversation changed." });
-  assert.equal(aiCalls, 3);
+  assert.deepEqual(summaries.parseEmailSummary(inbound.output), { ...original, ...recaps[1], nextStep: nextSteps[1], followUpReason: "Conversation changed." });
+  assert.equal(aiCalls, 5);
   assert.equal(researchCalls, 1);
   assert.equal(catalogReads, 1);
   assert.equal(records.size, 1, "Replies update the same saved conversation record");
+});
+
+test("authorized users reuse saved email revisions and public company research across threads", async t => {
+  type Artifact = { companyId: string; kind: "summary" | "research" | "company_findings"; scopeKey: string; key: string };
+  type ArtifactRow = { output: string; generatedAt: string };
+  const policy = defaultAiPolicy();
+  const viewer = { id: "first-operator", role: "operator", workspaceId: "workspace" };
+  let owner = viewer.id;
+  let revokeOnCacheHit = false;
+  let artifactReads = 0;
+  let researchCalls = 0;
+  const artifacts = new Map<string, Map<string, ArtifactRow>>();
+  const legacyReads: string[] = [];
+  const phases: string[] = [];
+  const source = { id: "W1", label: "Services", url: "https://print-studio.com/services", recordedAt: "2026-11-09T01:00:00Z" };
+  const companyFindings = [{ text: "Offers prototyping.", sourceIds: [source.id] }];
+  const latestStep = "Send the quote for 20 kg of black PETG-CF.";
+  const updated = { title: "Black PETG-CF quote", summary: "The buyer requests a quote for 20 kg of black PETG-CF.", keyPoints: ["Quantity: 20 kg."] };
+  const oldSummary = { ...brief, title: "Existing private assessment" };
+  const threadMessages = {
+    first: { conversationId: "first-thread", text: "Interested in PETG-CF", messageTimestamp: "2026-11-09T01:00:00Z" },
+    reply: { conversationId: "first-thread", text: "Please quote 20 kg of black PETG-CF.", messageTimestamp: "2026-11-09T02:00:00Z" },
+    other: { conversationId: "second-thread", text: "What colors are available for PETG-CF?", messageTimestamp: "2026-11-09T03:00:00Z" },
+    legacy: { conversationId: "legacy-thread", text: "Interested in PETG-CF", messageTimestamp: "2026-11-09T04:00:00Z" },
+  };
+  const dependencies: Record<string, unknown> = {
+    "@/lib/auth": { requireWorkspaceMember: async () => ({ ...viewer }) },
+    "@/lib/data/ai-settings": { requireAiFeature: async () => policy },
+    "@/lib/data/email-summary-context": { readEmailSummaryContext: async (actor: typeof viewer, { messageId }: { messageId: keyof typeof threadMessages }) => {
+      if (actor.id !== owner || !threadMessages[messageId]) return null;
+      return {
+        input: { ...threadMessages[messageId], messageId, mailboxId: "sales", companyId: "verified-company", messageDirection: "inbound",
+          customerProfile: { companyName: "Print Studio", website: "https://print-studio.com" },
+          conversationHistory: messageId === "reply" ? [{ body: threadMessages.first.text, direction: "inbound", timestamp: threadMessages.first.messageTimestamp }] : [] },
+        accessScope: "verified-scope",
+        assertAccess: async () => { if (actor.id !== owner) throw new Error("Customer reassigned"); },
+      };
+    } },
+    "@/lib/data/email-analysis-artifacts": { savedEmailAnalysisArtifact: async (actor: typeof viewer, artifact: Artifact,
+      generate: (hasPrior: boolean) => Promise<string>, validate: (output: string) => unknown, shouldSave?: (output: string) => boolean) => {
+      artifactReads++;
+      assert.equal(artifact.companyId, "verified-company");
+      assert.ok(artifact.scopeKey);
+      assert.ok(artifact.key);
+      const scope = `${actor.workspaceId}:${artifact.companyId}:${artifact.kind}:${artifact.scopeKey}`;
+      const values = artifacts.get(scope) ?? new Map<string, ArtifactRow>();
+      artifacts.set(scope, values);
+      const existing = values.get(artifact.key);
+      if (existing) {
+        if (revokeOnCacheHit) owner = "another-operator";
+        validate(existing.output);
+        return { ...existing, cached: true };
+      }
+      const output = await generate(values.size > 0);
+      validate(output);
+      const row = { output, generatedAt: "2026-11-09T01:00:00Z" };
+      if (!shouldSave || shouldSave(output)) values.set(artifact.key, row);
+      return { ...row, cached: false };
+    } },
+    "@/lib/data/email-summary-cache": {
+      readOwnedEmailSummary: async (actor: typeof viewer, _key: string, messageId: string) => {
+        if (messageId !== "legacy") return undefined;
+        legacyReads.push(actor.id);
+        return actor.id === "first-operator" ? { output: JSON.stringify({ ...oldSummary, _lastMessage: { id: messageId } }),
+          generatedAt: "2026-11-09T04:01:00Z", cached: true } : undefined;
+      },
+      savedEmailSummary: async () => { throw new Error("An identified company should use shared artifacts"); },
+    },
+    "@/lib/ai/gateway": { generateGatewayText: async ({ systemInstruction, prompt }: { systemInstruction: string; prompt: string }) => {
+      assert.doesNotMatch(prompt, /Spoofed customer or body/);
+      const content = JSON.parse(prompt);
+      if (systemInstruction.startsWith("Summarize only")) {
+        phases.push("email");
+        assert.equal(content.WEB_RESEARCH, undefined);
+        return JSON.stringify(prompt.includes("20 kg") ? updated : { title: brief.title, summary: brief.summary });
+      }
+      if (systemInstruction.startsWith("Extract up to")) {
+        phases.push("company");
+        return JSON.stringify({ companyFindings });
+      }
+      if (systemInstruction.includes("suggested next sales step") || systemInstruction.startsWith("Suggest the next sales step")) {
+        phases.push("next-step");
+        assert.equal(content.WEB_RESEARCH, undefined);
+        if (prompt.includes("20 kg")) assert.equal(content.savedAnalysis.summary, updated.summary);
+        return JSON.stringify({ nextStep: prompt.includes("20 kg") ? latestStep : brief.nextStep, followUpAt: null,
+          followUpReason: brief.followUpReason, companyFindings: [{ text: "Do not replace evidence.", sourceIds: ["W1"] }] });
+      }
+      phases.push("initial");
+      return JSON.stringify({ ...brief, companyFindings });
+    } },
+    "@/lib/ai/customer-research": { publicResearchUrl, researchIdentity, researchCustomer: async () => {
+      researchCalls++;
+      return { status: "complete", checkedAt: source.recordedAt, findings: "Offers prototyping.", sources: [source], queries: [] };
+    } },
+    "@/lib/ai/email-summary": summaries,
+    "@/lib/ai/email-summary-cache": summaryCache,
+    "@/lib/ai/email-summary-products": catalog,
+    "@/lib/ai/email-summary-research": summaryResearch,
+    "@/lib/ai/email-summary-matching": summaryMatching,
+    "@/lib/ai/email-rewrite": {},
+    "@/lib/data/crm": { listProducts: async () => ({ mode: "live", products: [product] }) },
+    "@/lib/email-translation": {},
+    "@/lib/ai/language": { aiLanguageSchema },
+    zod: { z },
+  };
+  const exports = {} as { POST(request: Request): Promise<Response> };
+  const env: Record<string, string | undefined> = { AI_GATEWAY_API_KEY: "test" };
+  vm.runInNewContext(code, { exports, Response, AbortSignal, process: { env }, require: (name: string) => {
+    const dependency = dependencies[name] ?? routeDependency(name);
+    assert.ok(dependency, `Unexpected dependency: ${name}`);
+    return dependency;
+  } });
+  const request = (messageId: keyof typeof threadMessages) => exports.POST(new Request("http://localhost/api/email/assist", { method: "POST", body: JSON.stringify({
+    mode: "summary", messageId, mailboxId: "sales", text: "Spoofed customer or body", customerProfile: { companyName: "Spoofed customer or body" },
+  }) }));
+  const load = async (messageId: keyof typeof threadMessages) => {
+    const response = await request(messageId);
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.match(response.headers.get("Cache-Control") ?? "", /private, no-store/);
+    const result = await response.json();
+    return { cached: result.cached as boolean, summary: summaries.parseEmailSummary(result.output) };
+  };
+
+  const first = await load("first");
+  assert.equal(first.cached, false);
+  assert.equal(researchCalls, 1);
+  assert.deepEqual(first.summary.companyFindings, companyFindings);
+  const firstPhases = phases.length;
+
+  viewer.id = owner = "second-operator";
+  delete env.AI_GATEWAY_API_KEY;
+  assert.deepEqual(await load("first"), { ...first, cached: true });
+  env.AI_GATEWAY_API_KEY = "test";
+  assert.equal(phases.length, firstPhases, "Reopening for an authorized second user must not buy an AI call");
+  assert.equal(researchCalls, 1);
+
+  viewer.id = "first-operator";
+  const reads = artifactReads;
+  assert.equal((await request("first")).status, 403);
+  assert.equal(artifactReads, reads, "A reassigned customer must be denied before any shared cache read");
+
+  viewer.id = "second-operator";
+  const reply = await load("reply");
+  assert.equal(reply.cached, false);
+  assert.equal(reply.summary.summary, updated.summary);
+  assert.equal(reply.summary.nextStep, latestStep);
+  assert.deepEqual(reply.summary.companyFindings, first.summary.companyFindings);
+  assert.deepEqual(reply.summary.research, first.summary.research);
+  assert.deepEqual(phases.slice(firstPhases), ["email", "next-step"]);
+  assert.deepEqual(await load("reply"), { ...reply, cached: true });
+  assert.deepEqual(phases.slice(firstPhases), ["email", "next-step"]);
+  assert.equal(researchCalls, 1);
+
+  const other = await load("other");
+  assert.equal(other.cached, false);
+  assert.deepEqual(other.summary.research, first.summary.research);
+  assert.equal(researchCalls, 1, "Another thread for this company must reuse the same public research");
+
+  revokeOnCacheHit = true;
+  assert.equal((await request("reply")).status, 403, "Assignment lost during cache lookup must prevent serving the result");
+
+  await t.test("a legacy result remains usable by its owner without becoming shared", async () => {
+    revokeOnCacheHit = false;
+    viewer.id = owner = "first-operator";
+    delete env.AI_GATEWAY_API_KEY;
+    const previousCalls = phases.length;
+    const previousReads = artifactReads;
+    assert.deepEqual(await load("legacy"), { cached: true, summary: oldSummary });
+    assert.equal(phases.length, previousCalls, "Reopening an exact legacy revision must not call the model");
+    assert.equal(artifactReads, previousReads, "A legacy result must not seed shared artifacts");
+
+    viewer.id = owner = "second-operator";
+    env.AI_GATEWAY_API_KEY = "test";
+    const transferred = await load("legacy");
+    assert.equal(transferred.cached, false);
+    assert.notEqual(transferred.summary.title, oldSummary.title);
+    assert.deepEqual(legacyReads, ["first-operator", "second-operator"]);
+    assert.equal(researchCalls, 1, "The new owner can still reuse public company research");
+  });
 });
 
 for (const provider of ["gateway", "oidc", "legacy-budget"] as const) {
@@ -197,7 +387,7 @@ for (const provider of ["gateway", "oidc", "legacy-budget"] as const) {
         "@/lib/data/email-summary-cache": { savedEmailSummary: async (_viewer: unknown, _key: string, generate: () => Promise<string>) => ({ output: await generate(), generatedAt: new Date().toISOString(), cached: false }) },
         "@/lib/ai/email-summary-products": catalog,
         "@/lib/ai/email-summary-research": summaryResearch,
-        "@/lib/ai/customer-research": { researchCustomer: async () => { throw new Error("No identity to research"); } },
+        "@/lib/ai/customer-research": { publicResearchUrl, researchIdentity, researchCustomer: async () => { throw new Error("No identity to research"); } },
         "@/lib/email-translation": {},
         "@/lib/ai/language": { aiLanguageSchema },
         "@/lib/data/crm": { listProducts: async (_skus: unknown, options: { requireComplete: boolean }) => {
@@ -270,7 +460,7 @@ for (const scenario of ["complete", "outage", "web-disabled", "customers-disable
       "@/lib/data/email-summary-cache": { savedEmailSummary: async (_viewer: unknown, _key: string, generate: () => Promise<string>) => ({ output: await generate(), generatedAt: new Date().toISOString(), cached: false }) },
       "@/lib/ai/email-summary-products": catalog,
       "@/lib/ai/email-summary-research": summaryResearch,
-      "@/lib/ai/customer-research": { researchCustomer: async (input: { identity: Record<string, unknown>; signal: AbortSignal; usageUserId: string }) => {
+      "@/lib/ai/customer-research": { publicResearchUrl, researchIdentity: (identity: unknown) => identity, researchCustomer: async (input: { identity: Record<string, unknown>; signal: AbortSignal; usageUserId: string }) => {
         researchCalls++;
         assert.deepEqual(JSON.parse(JSON.stringify(input.identity)), { name: "Print Studio", website: "https://print-studio.com", country: "Chile" });
         assert.ok(input.signal instanceof AbortSignal);
@@ -359,7 +549,7 @@ test("identified analysis streams grounded stages and rechecks access to cached 
       await nextStep.promise;
       return JSON.stringify({ nextStep: brief.nextStep, followUpAt: null, followUpReason: brief.followUpReason });
     } },
-    "@/lib/ai/customer-research": { publicResearchUrl, researchCustomer: async ({ onProgress }: { onProgress: (progress: { sources: typeof researched[]; queries: string[] }) => void }) => {
+    "@/lib/ai/customer-research": { publicResearchUrl, researchIdentity, researchCustomer: async ({ onProgress }: { onProgress: (progress: { sources: typeof researched[]; queries: string[] }) => void }) => {
       phases.push("google");
       onProgress({ sources: [researched, invented], queries: searches });
       return { status: "complete", checkedAt: researched.recordedAt, findings: "Offers prototyping.", sources: [researched, invented], queries: searches };

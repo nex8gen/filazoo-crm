@@ -34,6 +34,7 @@ import { FlowReplyNotNeeded, flowCatalogAttached } from "../ai/flow-reply.ts";
 import { flowRecoveryState, flowRunActionId } from "../flow-recovery.ts";
 import { assignedCustomerSender, validateAssignedCustomerSending } from "./flow-sender.ts";
 import { workspaceAllowsFlowRuntime } from "./workflow-access.ts";
+import { isActiveDormantAudienceAdmin } from "./flow-audience.ts";
 
 type RunRow = {
   id: string;
@@ -50,8 +51,43 @@ type RunRow = {
 
 type FlowRow = { id: string; user_id: string; trigger_type: TriggerType; trigger_config: JsonConfig; status: string };
 type ContactRow = { id: string; company_id: string; name: string | null; email: string; unsubscribed: boolean; verification_status: string; consent_source: string | null };
+type DormantRun = Pick<RunRow, "company_id" | "context">;
+class DormantContextRevoked extends Error {}
 
 export { emailTemplates } from "../flow-templates.ts";
+
+async function dormantFlowRunEligible(flow: FlowRow, run: DormantRun) {
+  if (flow.trigger_type !== "dormant_customer") return false;
+  const ownerId = run.context?.dormantOwnerId;
+  const workspaceWide = ownerId === null || typeof ownerId === "string";
+  if (workspaceWide && (flow.trigger_config.dormantAudience !== "workspace" || !await isActiveDormantAudienceAdmin(flow.user_id))) return false;
+  if (!workspaceWide) {
+    const { data: owner } = await createSupabaseAdmin().from("workspace_members").select("role,activated_at")
+      .eq("user_id", flow.user_id).maybeSingle().throwOnError();
+    if (!owner?.activated_at || owner.role === "viewer") return false;
+  }
+  const { dormantRunEligible } = await import("./dormant-customers.ts");
+  return dormantRunEligible(flow.user_id, Number(flow.trigger_config.inactivityMonths || 1), run.company_id,
+    String(run.context?.dormantBaseline || run.context?.replySince || ""), { workspaceWide, ownerId: workspaceWide ? ownerId : undefined });
+}
+
+async function currentDormantFlowRunEligible(flow: FlowRow, run: RunRow) {
+  const db = createSupabaseAdmin();
+  const [{ data: current }, { data: savedRun }, contact] = await Promise.all([
+    db.from("flows").select("id,user_id,trigger_type,trigger_config,status").eq("id", flow.id).maybeSingle().throwOnError(),
+    db.from("flow_runs").select("status").eq("id", run.id).maybeSingle().throwOnError(),
+    getContact(run.contact_id),
+  ]);
+  if (!current || current.user_id !== flow.user_id || savedRun?.status !== "active" || !contact || contact.company_id !== run.company_id) return false;
+  if (current.status !== "live") throw new FlowPreparationRetry("Workflow paused before sending. Resume it to recheck this action.", 60_000, "configuration");
+  return dormantFlowRunEligible(current as FlowRow, run);
+}
+
+async function requireFreshDormantCompanyMail(companyId: string) {
+  const projection = await syncFlowMailboxMessages({ companyId, deadline: Date.now() + 15_000 })
+    .catch(cause => { throw new FlowPreparationRetry(`Incoming mail could not be checked for inactive follow-up: ${workflowErrorMessage(cause)}`, 60_000, "provider"); });
+  if (!projection.fresh) throw new FlowPreparationRetry("The workflow is waiting for fresh receiving mail across the workspace before following up.", 60_000, "provider");
+}
 
 async function resolveCompanyId(contactId?: string | null, companyId?: string | null) {
   if (companyId) return companyId;
@@ -386,11 +422,23 @@ async function executeEmail(run: RunRow, flow: FlowRow, step: FlowStep, facts: F
   if (!mailbox?.smtpHost || !mailbox.smtpUsername || !mailbox.smtpPassword) throw new FlowPreparationRetry("The selected sender mailbox is unavailable or incomplete. Reconnect it to resume this action.", 3_600_000, "configuration");
   const receivingMailboxId = typeof run.context?.receivingMailboxId === "string" ? run.context.receivingMailboxId : mailbox.id;
   const receivingActorId = typeof run.context?.lastSenderUserId === "string" ? run.context.lastSenderUserId : flow.user_id;
+  const dormant = flow.trigger_type === "dormant_customer";
+  const workspaceDormant = dormant && Object.hasOwn(run.context ?? {}, "dormantOwnerId");
   await requireFreshFlowMailbox(receivingMailboxId, receivingActorId);
+  if (workspaceDormant) await requireFreshDormantCompanyMail(contact.company_id);
+  const stillDormant = () => currentDormantFlowRunEligible({ ...flow, user_id: workflowAuthorId }, run);
+  if (dormant && !await stillDormant()) {
+    await logEmail({ action: "cancelled", reason: "Customer is no longer eligible for inactive follow-up." });
+    await finishRun(run.id, "cancelled");
+    return "terminal" as const;
+  }
   const origin = run.context?.inquiryOrigin;
-  const aiReply = step.type === "ai_auto_reply" ? await prepareFlowAiReply({ userId: flow.user_id, contactId: contact.id, companyId: contact.company_id, conversationId: String(run.context?.emailThreadId || run.conversation_id), config: step.config,
+  const aiReply = step.type === "ai_auto_reply" ? await prepareFlowAiReply({ userId: flow.user_id, contextUserId: workflowAuthorId, contactId: contact.id, companyId: contact.company_id, conversationId: String(run.context?.emailThreadId || run.conversation_id), config: step.config,
     onGeneration: generation => logEmail({ action: "ai_usage", ...generation, costUsd: null }),
-    inquiryBefore: run.started_at, inquiryOrigin: origin && typeof origin === "object" && !Array.isArray(origin) && typeof origin.source === "string" && typeof origin.id === "string" ? { source: origin.source, id: origin.id } : undefined }).catch(cause => { throw flowPreparationError(cause); }) : null;
+    authorizeContext: dormant ? async () => {
+      if (!await stillDormant()) throw new DormantContextRevoked("Inactive follow-up authorization changed during preparation.");
+    } : undefined,
+    inquiryBefore: dormant ? undefined : run.started_at, inquiryOrigin: origin && typeof origin === "object" && !Array.isArray(origin) && typeof origin.source === "string" && typeof origin.id === "string" ? { source: origin.source, id: origin.id } : undefined }).catch(cause => { throw flowPreparationError(cause); }) : null;
   let attachments = aiReply?.attachments ?? (step.config.templateId === "send_catalog" ? await prepareFlowTemplateCatalog(flow.user_id) : []);
   // Capture the actual catalog before footer preparation adds inline images.
   const catalogAttached = flowCatalogAttached(attachments);
@@ -423,19 +471,21 @@ async function executeEmail(run: RunRow, flow: FlowRow, step: FlowStep, facts: F
     }
     if (aiReply) await requireAiAutomation(["sending", ...(step.config.attachCatalog ? ["catalogs"] as const : [])], ["emails", "customers", "team", ...(step.config.nurture ? ["billing"] as const : []), ...(step.config.useProducts || step.config.attachCatalog ? ["products"] as const : [])]);
     // Preparation can take minutes. Re-read live restrictions at the final boundary.
-    const { data: currentFlow } = await admin.from("flows").select("status,trigger_config").eq("id", flow.id).maybeSingle().throwOnError();
+    const { data: currentFlow } = await admin.from("flows").select("id,user_id,trigger_type,status,trigger_config").eq("id", flow.id).maybeSingle().throwOnError();
     if (!currentFlow || currentFlow.status !== "live") throw new FlowPreparationRetry("Workflow paused or stopped before sending. Resume it to recheck this action.", 60_000, "configuration");
     if ((currentFlow.trigger_config?.senderRouting ?? "step") !== (flow.trigger_config.senderRouting ?? "step"))
       throw new FlowPreparationRetry("Workflow sender settings changed during preparation. The email will be prepared again using the current sender rule.", 1_000, "data");
-    const projection = await syncFlowMailboxMessages({ mailboxId: receivingMailboxId, contactId: contact.id, deadline: Date.now() + 15_000 })
-      .catch(cause => { throw new FlowPreparationRetry(`Incoming mail could not be checked before sending: ${workflowErrorMessage(cause)}`, 60_000, "provider"); });
-    if (projection && !projection.complete) throw new FlowPreparationRetry("Incoming mail is still being synchronized. This action will recheck before sending.", 60_000, "provider");
+    if (workspaceDormant) await requireFreshDormantCompanyMail(contact.company_id);
+    else {
+      const projection = await syncFlowMailboxMessages({ mailboxId: receivingMailboxId, contactId: contact.id, deadline: Date.now() + 15_000 })
+        .catch(cause => { throw new FlowPreparationRetry(`Incoming mail could not be checked before sending: ${workflowErrorMessage(cause)}`, 60_000, "provider"); });
+      if (projection && !projection.complete) throw new FlowPreparationRetry("Incoming mail is still being synchronized. This action will recheck before sending.", 60_000, "provider");
+    }
     await requireFreshFlowMailbox(receivingMailboxId, receivingActorId);
     const latestContact = await getContact(contact.id);
-    if (flow.trigger_type === "dormant_customer") {
-      const { dormantRunEligible } = await import("./dormant-customers.ts");
+    if (dormant) {
       const { data: currentRun } = await admin.from("flow_runs").select("status").eq("id", run.id).maybeSingle().throwOnError();
-      if (currentRun?.status !== "active" || !await dormantRunEligible(flow.user_id, Number(currentFlow.trigger_config.inactivityMonths || 1), run.company_id, String(run.context?.dormantBaseline || run.context?.replySince || ""))) {
+      if (currentRun?.status !== "active" || currentFlow.user_id !== workflowAuthorId || !await dormantFlowRunEligible(currentFlow as FlowRow, run)) {
         if (uploadPaths.length) await admin.storage.from("mailbox-attachments").remove(uploadPaths);
         await logEmail({ action: "cancelled", reason: "Customer is no longer eligible for inactive follow-up." });
         await finishRun(run.id, "cancelled");
@@ -660,9 +710,8 @@ async function processAllowedFlowRun(runId: string, options: { deadline?: number
   let processed = 0;
   let currentStep: FlowStep | undefined;
   try {
-    if (flow.trigger_type === "dormant_customer") {
-      const { dormantRunEligible } = await import("./dormant-customers.ts");
-      if (!await dormantRunEligible(flow.user_id, Number(flow.trigger_config.inactivityMonths || 1), run.company_id, String(run.context?.dormantBaseline || run.context?.replySince || ""))) {
+    if (flow.trigger_type === "dormant_customer" || run.context?.automationKind === "dormant_customer" || Object.hasOwn(run.context ?? {}, "dormantOwnerId")) {
+      if (!await dormantFlowRunEligible(flow, run)) {
         await logRun(run.id, null, { action: "cancelled", reason: "Customer activity, order, ownership or manual follow-up changed. Inactive follow-up stopped." });
         await finishRun(run.id, "cancelled");
         return { status: "cancelled", processed: 0 };
@@ -768,6 +817,11 @@ async function processAllowedFlowRun(runId: string, options: { deadline?: number
     const message = workflowErrorMessage(error);
     const checkpoint = run.context?.executionCheckpoint;
     const safe = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) && checkpoint.phase === "preparing";
+    if (safe && error instanceof DormantContextRevoked) {
+      await logRun(run.id, currentStep ?? null, { action: "cancelled", reason: message });
+      await finishRun(run.id, "cancelled");
+      return { status: "cancelled", processed };
+    }
     if (safe && error instanceof FlowReplyNotNeeded) {
       await logRun(run.id, currentStep ?? null, { action: "email_skipped", reason: message });
       await finishRun(run.id, "done");
@@ -797,7 +851,7 @@ export async function enrollMatchingFlows(event: TriggerEvent, options: { deferE
   return enrollAllowedFlows(event, options);
 }
 
-async function enrollAllowedFlows(event: TriggerEvent, options: { deferExecution?: boolean } = {}) {
+async function enrollAllowedFlows(event: TriggerEvent, options: { deferExecution?: boolean; dormantWorkspaceOwner?: string | null } = {}) {
   const admin = createSupabaseAdmin();
   let flowQuery = admin.from("flows").select("id,user_id,trigger_type,trigger_config,status").eq("status", "live").eq("trigger_type", event.type);
   if (event.type === "new_lead" || event.type === "lead_added_to_list") {
@@ -822,9 +876,10 @@ async function enrollAllowedFlows(event: TriggerEvent, options: { deferExecution
   const companyId = await resolveCompanyId(event.contactId, event.companyId);
   event = { ...event, companyId };
   const eventKey = event.eventKey || `${event.type}:${event.conversationId}:${randomUUID()}`;
-  const results: Array<{ flowId: string; runId?: string; enrolled: boolean; reason?: string }> = [];
+  const results: Array<{ flowId: string; runId?: string; enrolled: boolean; reason?: string; failed?: boolean }> = [];
   for (const row of (flowRows ?? []) as FlowRow[]) {
     try {
+    if (event.type === "dormant_customer" && (row.trigger_config.dormantAudience === "workspace") !== (options.dormantWorkspaceOwner !== undefined)) continue;
     let contactId = event.contactId;
     // Company changes are emitted with a representative contact. An email-only
     // flow must instead enroll its own saved contact at that same company.
@@ -855,17 +910,21 @@ async function enrollAllowedFlows(event: TriggerEvent, options: { deferExecution
     const enrollmentEventKey = event.type !== "company_segment_changed" ? eventKey
       : row.trigger_config.savedSegmentId ? `saved-segment:${row.trigger_config.savedSegmentId}:${companyId}`
       : row.trigger_config.segmentAudience ? `segment-audience:${row.trigger_config.segment}:${companyId}` : eventKey;
-    const { data: run, error: insertError } = await admin.from("flow_runs").insert({ flow_id: row.id, conversation_id: event.conversationId, event_key: enrollmentEventKey, contact_id: contactId ?? null, company_id: companyId, current_step: 0, status: "active", next_run_at: new Date().toISOString(), context: { triggerAt: event.occurredAt ?? new Date().toISOString(), messageKey: event.messageKey ?? null, category: event.category ?? null, listId: event.listId ?? null, segment: event.segment ?? null, stage: event.stage ?? null, replySince: event.occurredAt ?? new Date().toISOString(), definition: JSON.stringify(definition), ...(event.type === "dormant_customer" ? { automationKind: "dormant_customer", dormantBaseline: event.inactivitySince || event.occurredAt || "" } : {}), ...(event.inquiryId && event.inquirySource ? { inquiryOrigin: { source: event.inquirySource, id: event.inquiryId } } : {}), ...(event.mailboxId ? { receivingMailboxId: event.mailboxId } : {}) } }).select("id").single();
+    const dormantContext = event.type === "dormant_customer" ? {
+      automationKind: "dormant_customer", dormantBaseline: event.inactivitySince || event.occurredAt || "",
+      ...(options.dormantWorkspaceOwner !== undefined ? { dormantOwnerId: options.dormantWorkspaceOwner } : {}),
+    } : {};
+    const { data: run, error: insertError } = await admin.from("flow_runs").insert({ flow_id: row.id, conversation_id: event.conversationId, event_key: enrollmentEventKey, contact_id: contactId ?? null, company_id: companyId, current_step: 0, status: "active", next_run_at: new Date().toISOString(), context: { triggerAt: event.occurredAt ?? new Date().toISOString(), messageKey: event.messageKey ?? null, category: event.category ?? null, listId: event.listId ?? null, segment: event.segment ?? null, stage: event.stage ?? null, replySince: event.occurredAt ?? new Date().toISOString(), definition: JSON.stringify(definition), ...dormantContext, ...(event.inquiryId && event.inquirySource ? { inquiryOrigin: { source: event.inquirySource, id: event.inquiryId } } : {}), ...(event.mailboxId ? { receivingMailboxId: event.mailboxId } : {}) } }).select("id").single();
     if (insertError) {
       if (insertError.code === "23505") results.push({ flowId: row.id, enrolled: false, reason: "Conversation already has an active run" });
-      else results.push({ flowId: row.id, enrolled: false, reason: insertError.message });
+      else results.push({ flowId: row.id, enrolled: false, reason: insertError.message, failed: true });
       continue;
     }
     await logRun(run.id, null, { action: "enrolled", trigger: event.type });
     const execution = options.deferExecution ? { status: "queued" } : await processAllowedFlowRun(run.id);
     results.push({ flowId: row.id, runId: run.id, enrolled: true, reason: execution.status });
     } catch (error) {
-      results.push({ flowId: row.id, enrolled: false, reason: error instanceof Error ? error.message : "Workflow enrollment failed." });
+      results.push({ flowId: row.id, enrolled: false, reason: workflowErrorMessage(error), failed: true });
     }
   }
   return results;
@@ -892,7 +951,7 @@ export async function scanTimeBasedFlowTriggers(flowId?: string, onError?: (fail
   return scanAllowedFlowTriggers(flowId, onError, options);
 }
 
-async function scanAllowedFlowTriggers(flowId?: string, onError?: (failure: { flowId: string; error: string }) => void, options: { deadline?: number; deferExecution?: boolean } = {}) {
+async function scanAllowedFlowTriggers(flowId?: string, onError?: (failure: { flowId: string; error: string }) => void, options: { deadline?: number; deferExecution?: boolean; skipDormant?: boolean; skipWorkspaceDormant?: boolean } = {}) {
   const admin = createSupabaseAdmin();
   let query = admin.from("flows").select("id,user_id,trigger_type,trigger_config,status,lead_enrollment_started_at,email_enrollment_started_at").eq("status", "live").in("trigger_type", ["new_lead", "lead_added_to_list", "email_received", "no_reply", "company_segment_changed", "dormant_customer"]);
   if (flowId) query = query.eq("id", flowId);
@@ -916,7 +975,45 @@ async function scanAllowedFlowTriggers(flowId?: string, onError?: (failure: { fl
     if (expired()) break;
     try {
     if (flow.trigger_type === "dormant_customer") {
-      const { dormantCustomers, dormantRunEligible } = await import("./dormant-customers.ts");
+      if (options.skipDormant) continue;
+      const { dormantCustomers } = await import("./dormant-customers.ts");
+      const workspaceWide = flow.trigger_config.dormantAudience === "workspace";
+      if (workspaceWide && options.skipWorkspaceDormant) continue;
+      const activeAdmin = !workspaceWide || await isActiveDormantAudienceAdmin(flow.user_id);
+      if (activeAdmin) {
+        let after: string | undefined;
+        for (;;) {
+          if (expired()) return enrolled;
+          const customers = await dormantCustomers(flow.user_id, Number(flow.trigger_config.inactivityMonths || 1), { after, workspaceWide });
+          const candidates = customers.filter(customer => customer.eligible && (!workspaceWide || customer.owner_id !== undefined))
+            .map(customer => ({ customer, eventKey: `dormant:${customer.company_id}:${customer.last_activity_at}` }));
+          for (let offset = 0; offset < candidates.length; offset += 25) {
+            if (expired()) return enrolled;
+            const batch = candidates.slice(offset, offset + 25);
+            const { data: existing } = await admin.from("flow_runs").select("event_key").eq("flow_id", flow.id)
+              .in("event_key", batch.map(candidate => candidate.eventKey)).throwOnError();
+            const existingKeys = new Set((existing ?? []).map(run => run.event_key));
+            const pending = batch.filter(candidate => !existingKeys.has(candidate.eventKey));
+            for (let index = 0; index < pending.length; index += 4) {
+              if (expired()) return enrolled;
+              const results = await Promise.all(pending.slice(index, index + 4).map(({ customer, eventKey }) => enrollAllowedFlows({
+                type: "dormant_customer", flowId: flow.id, contactId: customer.contact_id, companyId: customer.company_id,
+                conversationId: `company:${customer.company_id}`, occurredAt: new Date().toISOString(), inactivitySince: customer.last_activity_at, eventKey,
+              }, { deferExecution: options.deferExecution, dormantWorkspaceOwner: workspaceWide ? customer.owner_id : undefined })));
+              for (const result of results.flat()) {
+                if (result.enrolled) enrolled++;
+                if (result.failed) {
+                  const diagnostic = { flowId: flow.id, error: result.reason || "Inactive customer enrollment failed." };
+                  console.error("Workflow enrollment failed:", diagnostic);
+                  onError?.(diagnostic);
+                }
+              }
+            }
+          }
+          if (customers.length < 100) break;
+          after = customers.at(-1)!.company_id;
+        }
+      }
       // Replies and manual takeovers end a cycle even during a months-long wait.
       let waitingAfter: string | undefined;
       for (;;) {
@@ -925,28 +1022,14 @@ async function scanAllowedFlowTriggers(flowId?: string, onError?: (failure: { fl
         const { data: waiting } = await waitingQuery.throwOnError();
         for (const run of waiting || []) {
           if (expired()) return enrolled;
-          if (!await dormantRunEligible(flow.user_id, Number(flow.trigger_config.inactivityMonths || 1), run.company_id, String(run.context?.dormantBaseline || run.context?.replySince || ""))) {
+          const pinnedWorkspace = Object.hasOwn(run.context ?? {}, "dormantOwnerId");
+          if (pinnedWorkspace && !activeAdmin || !await dormantFlowRunEligible(flow, run)) {
             await logRun(run.id, null, { action: "cancelled", reason: "New activity or manual takeover ended inactive follow-up." });
             await finishRun(run.id, "cancelled");
           }
         }
         if (!waiting || waiting.length < 100) break;
         waitingAfter = waiting.at(-1)!.id;
-      }
-      let after: string | undefined;
-      for (;;) {
-        if (expired()) return enrolled;
-        const customers = await dormantCustomers(flow.user_id, Number(flow.trigger_config.inactivityMonths || 1), { after });
-        for (const customer of customers) {
-          if (expired()) return enrolled;
-          if (!customer.eligible) continue;
-          const result = await enroll({ type: "dormant_customer", flowId: flow.id, contactId: customer.contact_id,
-            companyId: customer.company_id, conversationId: `company:${customer.company_id}`, occurredAt: new Date().toISOString(), inactivitySince: customer.last_activity_at,
-            eventKey: `dormant:${customer.company_id}:${customer.last_activity_at}` });
-          enrolled += result.filter(item => item.enrolled).length;
-        }
-        if (customers.length < 100) break;
-        after = customers.at(-1)!.company_id;
       }
     } else if (flow.trigger_type === "company_segment_changed") {
       if (typeof flow.trigger_config.savedSegmentId !== "string" && flow.trigger_config.segmentAudience !== true) continue;
@@ -1062,24 +1145,30 @@ export async function processDueFlowRuns(limit = 50, options: { syncMailbox?: bo
   const admin = createSupabaseAdmin();
   const results: Array<Record<string, unknown>> = [];
   let projectionIncomplete = false;
+  let staleReceiving = false;
   const scanTriggers = async () => {
     if (options.scanTriggers === false) return;
-    try { await scanAllowedFlowTriggers(undefined, failure => results.push({ ...failure, phase: "trigger_scan", status: "error" }), { deadline, deferExecution: deadline !== undefined }); }
+    try { await scanAllowedFlowTriggers(undefined, failure => results.push({ ...failure, phase: "trigger_scan", status: "error" }), { deadline,
+      deferExecution: deadline !== undefined || projectionIncomplete, skipDormant: projectionIncomplete, skipWorkspaceDormant: staleReceiving }); }
     catch (error) { results.push({ phase: "trigger_scan", status: "error", error: error instanceof Error ? error.message : "Unable to scan workflow triggers." }); }
   };
   // Receipts must be visible before a waiting action checks whether somebody replied.
   if (options.syncMailbox !== false) {
     try {
       const projection = await syncFlowMailboxMessages({ deadline: Math.min(deadline ?? Infinity, Date.now() + 20_000) });
+      staleReceiving = projection?.fresh === false;
       if (projection && !projection.complete) {
-        const deferred = { phase: "mailbox_sync", status: "deferred", reason: "Receipt projection has more work; sending waits for fresh facts." };
         projectionIncomplete = true;
         // Intake only creates deferred runs from receipts already persisted.
         // A large import must not prevent those receipts from ever enrolling.
         // Resume/action workers still require complete, fresh facts to send.
-        results.push(deferred);
+        results.push(projection.mailboxError ? { phase: "mailbox_sync", status: "error", error: projection.mailboxError }
+          : { phase: "mailbox_sync", status: "deferred", reason: "Receipt projection has more work; sending waits for fresh facts." });
       }
-    } catch (error) { return [{ phase: "mailbox_sync", status: "error", error: workflowErrorMessage(error) }]; }
+    } catch (error) {
+      projectionIncomplete = true;
+      results.push({ phase: "mailbox_sync", status: "error", error: workflowErrorMessage(error) });
+    }
   }
   // The intake projection also feeds customer email history in the CRM.
   if (!await workspaceAllowsFlowRuntime()) return results;

@@ -22,7 +22,7 @@ import type { EmailPageSnapshot } from "@/lib/email-pagination";
 import type { createPageCache } from "@/lib/page-cache";
 import { useEmailReplyLink } from "@/components/use-email-reply-link";
 import { useEmailReplyOperation } from "@/components/use-email-reply-operation";
-import { EmailReplyStatus } from "@/components/email-reply-status";
+import { EmailAiDraftSkeleton, EmailReplyStatus } from "@/components/email-reply-status";
 import { useEmailCustomerContext } from "@/components/use-email-customer-context";
 import { applyEmailCustomerContext } from "@/lib/email-customer-context";
 import { emailDeepLinkSelection } from "@/lib/email-deep-link";
@@ -35,6 +35,7 @@ import { EmailReaderMessage } from "@/components/email-reader-message";
 import { EmailFormatToolbar } from "@/components/email-format-toolbar";
 import { EmailDraftStatus } from "@/components/email-draft-status";
 import { emailAddresses, emailSubject, replyRecipients } from "@/lib/email-addresses";
+import { customerReplySubject } from "@/lib/email-reply-wording";
 import { hasEmailDraft, type EmailDraft as SavedEmailDraft, type ProviderDraft, type EmailSendInput } from "@/lib/email-workbench";
 import { preparePastedEmailHtml } from "@/lib/email-paste";
 import { sanitizeComposerHtml } from "@/lib/email-composer";
@@ -45,6 +46,7 @@ import type { ProviderFolder } from "@/lib/email-provider";
 import { useLanguage } from "@/components/language-provider";
 
 import { AiIcon } from "@/components/ai-icon";
+import { AiFailure } from "@/components/ui/ai-failure";
 import { ColumnResizeHandle } from "@/components/column-resize-handle";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -90,8 +92,9 @@ import { prepareEmailTranslation } from "@/lib/email-translation-document";
 import { requestEmailTranslation } from "@/lib/email-translation-client";
 import type { Catalog, Product } from "@/lib/types";
 import type { CustomerProfileContext } from "@/lib/ai/email-rewrite";
+import { createAiFailureDiagnostic, readAiFailureDiagnostic, type AiFailureDiagnostic } from "@/lib/ai/failure";
 import type { EmailSummary } from "@/lib/ai/email-summary";
-import { emailReplyPlanSchema, replyCatalogProducts } from "@/lib/ai/email-reply";
+import { emailReplyPlanSchema } from "@/lib/ai/email-reply";
 import { prepareReplyInvoice } from "@/lib/email-reply-client";
 import { filterCompanyEmails, type CompanyEmailScope } from "@/lib/company-email";
 import type { MailboxOption } from "@/lib/mailbox-utils";
@@ -157,6 +160,7 @@ type SourceFilter = "all" | "shopify" | "replies" | "unread";
 type Category = CustomerTag;
 type Automation = { enabled: boolean; queueCount: number; steps: Array<{ id: string; title: string; delay: string; action: string; enabled: boolean }> };
 type ComposerAttachment = { id: string; filename: string; content: string; contentType: string; size: number };
+type AiWritingIssue = { kind: "error"; detail: AiFailureDiagnostic | string } | { kind: "fallback"; detail: AiFailureDiagnostic };
 type MessageState = { category: Category | null; starred: boolean; read: boolean; folder: "inbox" | "archive" | "trash"; followUpAt: string | null };
 
 function messageState(email: EmailWorkspaceItem): MessageState {
@@ -272,6 +276,7 @@ export function EmailInboxWorkspace({
   mailboxes,
   selectedMailboxId,
   defaultSenderId,
+  dataMode,
   products: initialProducts,
   catalogs: initialCatalogs,
   canCreateInvoices = false,
@@ -368,6 +373,7 @@ export function EmailInboxWorkspace({
   const [mobileReading, setMobileReading] = useState(Boolean(initialThreadId));
   const [selectedId, setSelectedId] = useState(initialTarget?.id ?? "");
   const [replyExpanded, setReplyExpanded] = useState(Boolean(companyScope) || Boolean(initialReplyOpen && initialTarget));
+  const [replyAiToolsOpen, setReplyAiToolsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -458,7 +464,7 @@ export function EmailInboxWorkspace({
   const [aiDraft, setAiDraft] = useState("");
   const [aiDraftSource, setAiDraftSource] = useState("");
   const [aiWriting, setAiWriting] = useState(false);
-  const [aiWritingError, setAiWritingError] = useState<string | null>(null);
+  const [aiWritingIssue, setAiWritingIssue] = useState<AiWritingIssue | null>(null);
   const [aiRetryNonce, setAiRetryNonce] = useState(0);
   const [translations, setTranslations] = useState<Record<string, { body: string; html: string | null | undefined }>>({});
   const [translating, setTranslating] = useState<Set<string>>(new Set());
@@ -861,7 +867,7 @@ export function EmailInboxWorkspace({
     setAiDraft("");
     setAiDraftSource("");
     setAiWriting(false);
-    setAiWritingError(null);
+    setAiWritingIssue(null);
     setReplyAttachments(retained?.attachments.map((item) => ({ ...item, contentType: item.contentType || "application/octet-stream" })) || []);
     setAiReplyInvoiceId(null);
     setNotice(null);
@@ -875,11 +881,12 @@ export function EmailInboxWorkspace({
   const automaticRecipients = replyParent ? replyRecipients(replyParent, mailboxes.map((mailbox) => mailbox.email || ""), replyAll) : { to: [], cc: [] };
   const replyRecipient = replyTo ?? (automaticRecipients.to.join(", ") || target?.recipient || selected?.contact || "");
   const effectiveReplyCc = replyCc ?? automaticRecipients.cc.join(", ");
-  const aiReplyOperation = useEmailReplyOperation(JSON.stringify([draftMailboxId, selectedConversation?.id, replyParent?.id, replyDraftId, replyRecipient, replySenderId]));
+  const aiReplyScope = JSON.stringify([draftMailboxId, selectedConversation?.id, selected?.id, replyParent?.id, replyDraftId, replyRecipient, replySenderId]);
+  const aiReplyOperation = useEmailReplyOperation(aiReplyScope);
   const aiReplyBusy = aiReplyOperation.busy;
   useEffect(() => {
     if (!draftsReady || !composerConversationId || !replyDraftId || !draftMailboxId || invoiceViewer?.role === "viewer") return;
-    const value: SavedEmailDraft = { id: replyDraftId, mailboxId: draftMailboxId, senderId: replySenderId, kind: "reply", threadId: composerConversationId, to: replyRecipient, cc: effectiveReplyCc, bcc: replyBcc, subject: selected?.subject || "", text: draft, html: draftHtml, bodyText: replyBodyText, parentId: replyParent?.id, replyAll, attachments: replyAttachments, requestId: replyRequestId, revision: 0 };
+    const value: SavedEmailDraft = { id: replyDraftId, mailboxId: draftMailboxId, senderId: replySenderId, kind: "reply", threadId: composerConversationId, to: replyRecipient, cc: effectiveReplyCc, bcc: replyBcc, subject: customerReplySubject(selected?.subject || ""), text: draft, html: draftHtml, bodyText: replyBodyText, parentId: replyParent?.id, replyAll, attachments: replyAttachments, requestId: replyRequestId, revision: 0 };
     if (hasEmailDraft(value)) saveDraft(value);
   }, [draftsReady, saveDraft, composerConversationId, replyDraftId, draftMailboxId, replySenderId, replyRecipient, effectiveReplyCc, replyBcc, selected?.subject, draft, draftHtml, replyBodyText, replyParent?.id, replyAll, replyAttachments, replyRequestId, invoiceViewer?.role]);
   useEffect(() => {
@@ -931,12 +938,6 @@ export function EmailInboxWorkspace({
   }, [selected, loadMessage, bodyErrors]);
   const selectedCategory = conversationCustomerTag(conversation, visibleCategories);
   const selectedFollowUp = [...conversation].reverse().map((email) => followUps[email.id]).find(Boolean);
-  const conversationContext = useMemo(() => conversation.slice(-8).map((message) => ({
-    direction: message.direction,
-    subject: message.subject,
-    body: message.body.slice(0, 2_000),
-    timestamp: message.timestamp,
-  })), [conversation]);
 
   useEffect(() => {
     if (!translationOn) return;
@@ -985,9 +986,12 @@ export function EmailInboxWorkspace({
     return () => window.clearTimeout(timer);
   }, [conversation, translating, translationErrors, translationOn, translations]);
 
+  const aiRewriteSource = replyBodyText.trim();
+  const { id: rewriteMessageId, mailboxId: rewriteMailboxId, providerFolder: rewriteProviderFolder } =
+    dataMode === "live" && selected && !selected.demo && selected.providerKind !== "drafts" && !/draft|scheduled/i.test(selected.status) ? selected : {};
   useEffect(() => {
     const requestId = ++aiRequestId.current;
-    const source = replyBodyText.trim();
+    const source = aiRewriteSource;
     if (!aiReplyOn || replyHasImages || !aiConfigured || source.length < 2) {
       setAiWriting(false);
       return;
@@ -996,7 +1000,7 @@ export function EmailInboxWorkspace({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setAiWriting(true);
-      setAiWritingError(null);
+      setAiWritingIssue(null);
       void fetch("/api/email/assist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1004,24 +1008,27 @@ export function EmailInboxWorkspace({
           mode: "rewrite",
           language,
           text: source,
-          recipient: selected?.contactName || selected?.customerProfile?.contactName || selected?.contact || "Customer",
-          assignedManagerName: selected?.ownerId ? selected.ownerName : undefined,
-          customerProfile: selected?.customerProfile,
-          conversationHistory: conversationContext,
+          messageId: rewriteMessageId,
+          mailboxId: rewriteMailboxId,
+          providerFolder: rewriteProviderFolder,
         }),
         signal: controller.signal,
       }).then(async (response) => {
-        const result = await response.json().catch(() => ({ ok: false, error: "Unable to write this email." }));
-        if (!response.ok || !result.output) throw new Error(result.error || "Unable to write this email.");
-        if (aiRequestId.current === requestId) {
-          setAiDraft(result.output);
-          setAiDraftSource(source);
+        const result = await response.json().catch(() => null) as { output?: unknown; error?: unknown; diagnostic?: unknown; fallbackDiagnostic?: unknown } | null;
+        if (controller.signal.aborted || aiRequestId.current !== requestId) return;
+        if (!response.ok || typeof result?.output !== "string" || !result.output.trim()) {
+          const detail = readAiFailureDiagnostic(result?.diagnostic)
+            ?? (typeof result?.error === "string" && result.error.trim() ? result.error : createAiFailureDiagnostic(response.ok ? "incomplete_output" : "unknown"));
+          setAiWritingIssue({ kind: "error", detail });
+          return;
         }
-      }).catch((error) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        if (aiRequestId.current === requestId) {
-          setAiWritingError(error instanceof Error ? error.message : "Unable to write this email.");
-        }
+        setAiDraft(result.output);
+        setAiDraftSource(source);
+        const fallback = readAiFailureDiagnostic(result.fallbackDiagnostic);
+        setAiWritingIssue(fallback ? { kind: "fallback", detail: fallback } : null);
+      }).catch(() => {
+        if (controller.signal.aborted || aiRequestId.current !== requestId) return;
+        setAiWritingIssue({ kind: "error", detail: createAiFailureDiagnostic("network") });
       }).finally(() => {
         if (aiRequestId.current === requestId) setAiWriting(false);
         notifyAiCreditsChanged();
@@ -1031,25 +1038,27 @@ export function EmailInboxWorkspace({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [language, aiConfigured, aiReplyOn, replyHasImages, aiRetryNonce, conversationContext, replyBodyText, selectedConversation?.id, selected?.contact, selected?.contactName, selected?.customerProfile, selected?.ownerId, selected?.ownerName]);
+  }, [language, aiConfigured, aiReplyOn, replyHasImages, aiRetryNonce, aiRewriteSource, rewriteMessageId, rewriteMailboxId, rewriteProviderFolder, selectedConversation?.id]);
 
   useEffect(() => {
     replySession.current += 1;
     conversationScroll.current?.scrollTo({ top: 0 });
   }, [selectedConversation?.id]);
 
-  const aiPreviewVisible = aiReplyOn && !replyHasImages && draft.trim().length >= 2 && Boolean(aiWriting || aiDraft || aiWritingError || aiConfigured);
-  const aiUpdating = aiReplyOn && aiConfigured && draft.trim().length >= 2
-    && (aiWriting || (!aiWritingError && aiDraftSource !== draft.trim()));
+  const aiWritingError = aiWritingIssue?.kind === "error" ? aiWritingIssue.detail : null;
+  const aiWritingFallback = aiWritingIssue?.kind === "fallback" && aiDraftSource === aiRewriteSource ? aiWritingIssue.detail : null;
+  const aiPreviewVisible = aiReplyOn && !replyHasImages && aiRewriteSource.length >= 2 && Boolean(aiWriting || aiDraft || aiWritingError || aiConfigured);
+  const aiUpdating = aiPreviewVisible && aiConfigured
+    && (aiWriting || (!aiWritingError && aiDraftSource !== aiRewriteSource));
 
   useEffect(() => {
-    // Reveal once; refreshing the draft must not move the reader.
-    if (!aiPreviewVisible) return;
+    // Reveal the rewrite preview once without scrolling on text updates.
+    if (!reading || !aiPreviewVisible) return;
     conversationScroll.current?.scrollTo({
       top: conversationScroll.current.scrollHeight,
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
     });
-  }, [aiPreviewVisible]);
+  }, [aiPreviewVisible, reading]);
 
   const folderCounts = useMemo(() => {
     const counts: Record<Folder, number> = { inbox: 0, unread: 0, followup: 0, all: 0, drafts: 0, scheduled: scheduledEmails.length, sent: 0, starred: 0, archive: 0, trash: 0, spam: 0 };
@@ -1127,7 +1136,7 @@ export function EmailInboxWorkspace({
     setAiDraft("");
     setAiDraftSource("");
     setAiWriting(false);
-    setAiWritingError(null);
+    setAiWritingIssue(null);
     setReplyAttachments([]);
     setScheduleAt(""); setReplyScheduleOpen(false);
   }
@@ -1136,13 +1145,12 @@ export function EmailInboxWorkspace({
     if (aiReplyOperation.error) aiReplyOperation.cancel();
     if (!replyParentId && replyParent) setReplyParentId(replyParent.id);
     editReply(value, html, bodyText);
-    setAiWritingError(null);
+    setAiWritingIssue(null);
     if (bodyText.trim().length >= 2) return;
     aiRequestId.current += 1;
     setAiDraft("");
     setAiDraftSource("");
     setAiWriting(false);
-    setAiWritingError(null);
   }
 
   function replyToMessage(message: EmailWorkspaceItem, all = false) {
@@ -1191,7 +1199,7 @@ export function EmailInboxWorkspace({
       setAiDraft("");
       setAiDraftSource("");
       setAiWriting(false);
-      setAiWritingError(null);
+      setAiWritingIssue(null);
     }
     setAiReplyOn((value) => !value);
   }
@@ -1368,50 +1376,37 @@ export function EmailInboxWorkspace({
     if (!operation) return;
     const session = replySession.current;
     const isCurrent = () => operation.isCurrent() && replySession.current === session;
+    setReplyExpanded(true);
+    setReplyAiToolsOpen(false);
     setAiReplyOn(false);
     setAiDraft("");
     setAiDraftSource("");
     setAiWriting(false);
-    setAiWritingError(null);
-    startReply();
+    setAiWritingIssue(null);
     try {
-      const { products } = await ensureResources();
-      if (!isCurrent()) return;
-      // IMAP list rows can contain only a preview. Load original bodies first.
-      const history = await Promise.all(conversation.slice(-8).map(async (message) => {
-        if (message.bodyLoaded !== false) return message;
-        if (!message.crmEmailId && (!message.uid || !message.uidValidity || !message.mailboxKey)) throw new Error("Load the conversation messages before generating a reply.");
-        const params = new URLSearchParams({ uid: String(message.uid), validity: String(message.uidValidity), mailbox: message.mailboxKey || "", folder: message.providerFolder || "INBOX" });
-        if (message.companyScopeId) params.set("companyId", message.companyScopeId);
-        const response = await fetch(message.crmEmailId ? `/api/email/crm-message?id=${encodeURIComponent(message.crmEmailId)}` : `/api/email/message?${params}`, { cache: "no-store", signal: operation.signal });
-        const result = await response.json();
-        if (!response.ok || !result.email) throw new Error(result.error || "Unable to read the conversation.");
-        return { ...message, ...result.email } as EmailWorkspaceItem;
-      }));
-      if (!isCurrent()) return;
       const response = await fetch("/api/email/reply", {
         method: "POST", headers: { "Content-Type": "application/json" },
         signal: operation.signal,
         body: JSON.stringify({
           language,
-          recipient: selected.contactName || selected.customerProfile?.contactName || replyRecipient,
-          companyName: selected.company,
-          assignedManagerName: selected.ownerId ? selected.ownerName : undefined,
-          customerProfile: selected.customerProfile,
-          conversationHistory: history.map((message) => ({ direction: message.direction, subject: message.subject, body: message.body.slice(0, 4_000), timestamp: message.timestamp })),
-          products: products.filter(product => product.status === "Active").slice(0, 500).map((product) => ({ sku: product.sku, material: product.material, name: `${product.name} ${product.material} ${product.color} ${product.diameter} ${product.weight}`, variants: product.variants.map(({ id, name }) => ({ id, name })) })),
+          messageId: selected.id,
+          mailboxId: companyScope ? selected.mailboxId ?? selectedMailboxId : selectedMailboxId ?? selected.mailboxId,
+          providerFolder: selected.providerFolder,
         }),
       });
       const result = await response.json();
+      if (!isCurrent()) return;
       if (!response.ok) throw new Error(result.error || "Unable to generate a reply.");
       const plan = emailReplyPlanSchema.parse(result.plan);
-      if (!isCurrent()) return;
       if (replyAttachments.length + Number(plan.attachCatalog) + Number(plan.invoiceItems.length > 0) > 10) throw new Error("Remove some attachments before generating this reply. An email supports up to 10 files.");
       const prepared: ComposerAttachment[] = [];
       if (plan.attachCatalog) {
         operation.update("Preparing the catalog PDF…");
-        const catalogProducts = replyCatalogProducts(plan, products, history);
-        if (!catalogProducts.length) throw new Error("No catalog products are available. Add products before generating a catalog reply.");
+        const { products } = await ensureResources();
+        if (!isCurrent()) return;
+        const selectedSkus = new Set(plan.catalogProductSkus);
+        const catalogProducts = products.filter(product => product.status === "Active" && selectedSkus.has(product.sku));
+        if (!selectedSkus.size || catalogProducts.length !== selectedSkus.size) throw new Error("The selected catalog products changed. Generate the reply again.");
         const { buildCatalogPdfWithImages } = await import("@/lib/catalog-pdf");
         const bytes = await buildCatalogPdfWithImages(catalogProducts, { title: "Filazoo product catalog", customer: selected.company });
         if (!isCurrent()) return;
@@ -1421,7 +1416,7 @@ export function EmailInboxWorkspace({
       if (plan.invoiceItems.length) {
         if (!canCreateInvoices) throw new Error("Your role cannot create invoices. Ask an operator to prepare the invoice.");
         operation.update("Creating a draft invoice with current CRM pricing…");
-        const pdf = await prepareReplyInvoice({ items: plan.invoiceItems, email: replyRecipient, companyId: selected.companyId, threadId: selectedConversation?.id, sourceMessageId: history.filter((message) => message.direction === "inbound").at(-1)?.id || selected.id, customerName: selected.company, cache: aiReplyInvoices.current, isCurrent, signal: operation.signal });
+        const pdf = await prepareReplyInvoice({ items: plan.invoiceItems, email: replyRecipient, companyId: selected.companyId, threadId: selectedConversation?.id, sourceMessageId: target?.parent.id ?? selected.id, customerName: selected.company, cache: aiReplyInvoices.current, isCurrent, signal: operation.signal });
         if (!isCurrent()) return;
         setAiReplyInvoiceId(pdf.invoiceId);
         prepared.push({ id: pdf.id, filename: pdf.filename, content: bytesToBase64(pdf.bytes), contentType: "application/pdf", size: pdf.bytes.byteLength });
@@ -1772,7 +1767,7 @@ export function EmailInboxWorkspace({
             <div className="flex shrink-0 items-center gap-2 border-b bg-muted/20 px-5 py-2 text-xs text-muted-foreground"><Languages className="size-3.5" /><span>Auto-translate to Chinese</span><Toggle checked={translationOn} onChange={() => setTranslationOn((value) => !value)} label="Toggle email translation" /></div>
 
 </>}
-            <div ref={conversationScroll} className="mail-conversation min-h-0 flex-1 overflow-y-auto overscroll-y-contain scroll-smooth px-5 py-5"><div className="mx-auto max-w-3xl space-y-6">{conversation.map((message, index) => <EmailReaderMessage key={message.id}
+            <div ref={conversationScroll} className="mail-conversation min-h-0 flex-1 overflow-y-auto overscroll-y-contain scroll-smooth px-5 py-5 motion-reduce:scroll-auto"><div className="mx-auto max-w-3xl space-y-6">{conversation.map((message, index) => <EmailReaderMessage key={message.id}
   email={translationOn && message.direction === "inbound" && translations[message.id] ? { ...message, ...translations[message.id] } : message}
   expanded={expandedMessages.has(message.id) || (index === conversation.length - 1 && !expandedMessages.has("closed:" + message.id))}
   starred={starred.has(message.id)} loading={loadingBodies.has(message.id)} error={bodyErrors[message.id]}
@@ -1791,12 +1786,13 @@ export function EmailInboxWorkspace({
                     <p className="mt-0.5 text-xs text-muted-foreground">{language === "zh-CN" ? "Your professional Chinese reply" : "Your professional English reply"}</p>
                     <div className="mt-4">
                       <div className="flex flex-col gap-1">
-                        <EmailAiTypewriter text={aiDraft} updating={aiUpdating} />
+                        {aiUpdating && !aiDraft ? <div className="min-h-24 max-w-lg"><EmailAiDraftSkeleton /></div> : <EmailAiTypewriter text={aiDraft} updating={aiUpdating} />}
                         <div className="mt-5 flex min-h-5 items-center gap-2 text-xs text-ai-foreground dark:text-ai-foreground" role="status" aria-live="polite">
                           <AiIcon className="size-3.5" state={aiUpdating ? "thinking" : "idle"} />
                           <span>{aiUpdating ? (aiDraft ? "Refining your latest changes…" : "Crafting your reply…") : aiWritingError ? "Couldn't update this draft" : "Ready to send · Updates as you type"}</span>
                         </div>
-                        {aiWritingError ? <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-300/70 bg-amber-50/50 p-3 text-xs dark:bg-amber-500/10"><p role="alert" className="min-w-0 flex-1 break-words text-muted-foreground">{aiWritingError}</p><button type="button" onClick={() => setAiRetryNonce((value) => value + 1)} className="rounded-md border border-amber-300/70 bg-background px-2.5 py-1.5 font-semibold hover:bg-amber-50 dark:hover:bg-amber-500/10">Try again</button></div> : null}
+                        {typeof aiWritingError === "string" ? <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-300/70 bg-amber-50/50 p-3 text-xs dark:bg-amber-500/10"><p role="alert" className="min-w-0 flex-1 break-words text-muted-foreground">{aiWritingError}</p><button type="button" onClick={() => setAiRetryNonce((value) => value + 1)} className="rounded-md border border-amber-300/70 bg-background px-2.5 py-1.5 font-semibold hover:bg-amber-50 dark:hover:bg-amber-500/10">Try again</button></div> : aiWritingError ? <AiFailure diagnostic={aiWritingError} className="mt-2" onRetry={() => setAiRetryNonce((value) => value + 1)} /> : null}
+                        {aiWritingFallback ? <AiFailure diagnostic={aiWritingFallback} className="mt-2" note={language === "zh-CN" ? "备用 AI 模型已完成此草稿。" : "A backup AI model completed this draft."} /> : null}
                       </div>
                     </div>
                   </div>
@@ -1806,9 +1802,12 @@ export function EmailInboxWorkspace({
             <div className="mail-reply-panel shrink-0 border-t bg-background" data-expanded={replyExpanded} role="region" aria-label="Reply composer">
               <ColumnResizeHandle label="Reply area height" variable="--mail-reply-height" container=".mail-reader" panel=".mail-reply-panel" min={360} max={700} reverse orientation="horizontal" className={replyExpanded ? "mail-reply-resize" : "hidden"} />
               <div className="mail-reply-content min-h-0 flex-1 overflow-y-auto p-3">
-              {!replyExpanded ? <div className="flex items-center gap-2"><button type="button" onClick={startReply} className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border bg-muted/20 px-3 text-left text-xs text-muted-foreground"><Reply className="size-4 shrink-0" /><span className="truncate">Quick reply to {replyRecipient}</span></button><button type="button" onClick={() => void generateAiReply()} disabled={aiReplyDisabled} className="inline-flex h-11 items-center gap-2 rounded-md border px-3 text-xs text-ai-foreground disabled:opacity-40"><AiIcon className="size-4" />AI reply</button></div> : <>
+              {!replyExpanded ? <div className="flex items-center gap-2">
+                <button type="button" onClick={() => void generateAiReply()} disabled={aiReplyDisabled} className="inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-md border px-3 text-xs text-ai-foreground enabled:hover:bg-ai-soft disabled:opacity-40"><AiIcon className="size-4" state={aiReplyBusy ? "thinking" : "idle"} />AI reply</button>
+                <button type="button" onClick={startReply} disabled={aiReplyBusy} className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border bg-muted/20 px-3 text-left text-xs text-muted-foreground enabled:hover:bg-muted disabled:opacity-40"><Reply className="size-4 shrink-0" /><span className="truncate">Quick reply to {replyRecipient}</span></button>
+              </div> : <>
               <div className="mb-2 flex shrink-0 items-center justify-between gap-2 text-xs"><span className="font-semibold">{replyAll ? "Reply all" : "Reply"}</span><div className="flex items-center gap-1">
-                <Popover><PopoverTrigger aria-label="AI reply options" className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-ai-foreground hover:bg-muted"><AiIcon className="size-3.5" state={aiReplyBusy || aiUpdating ? "thinking" : "idle"} />AI tools<ChevronRight className="size-3 rotate-90" /></PopoverTrigger>
+                <Popover open={replyAiToolsOpen} onOpenChange={setReplyAiToolsOpen}><PopoverTrigger aria-label="AI reply options" disabled={aiReplyBusy} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-ai-foreground hover:bg-muted"><AiIcon className="size-3.5" state={aiReplyBusy || aiUpdating ? "thinking" : "idle"} />AI tools<ChevronRight className="size-3 rotate-90" /></PopoverTrigger>
                   <PopoverContent align="end" side="top" className="mail-ai-tools w-80 max-w-[calc(100vw-2rem)] max-h-[min(28rem,var(--available-height))] overflow-y-auto p-3">
                     <PopoverTitle>AI reply tools</PopoverTitle>
                     {invoiceViewer?.role !== "viewer" ? <EmailAutoReplyControl key={`${target?.parent.mailboxId ?? selectedMailboxId}:${target?.parent.messageId}`} mailboxId={target?.parent.mailboxId ?? selectedMailboxId} senderId={target?.parent.mailboxId ?? selectedMailboxId ?? undefined} messageId={target?.parent.messageId} references={[...new Set(conversation.flatMap(replyReferences))].slice(0, 100)} onManualReply={startReply} /> : null}
@@ -1822,13 +1821,15 @@ export function EmailInboxWorkspace({
                 </Popover>
                 <button type="button" aria-label="Collapse reply" title="Collapse reply" disabled={sending || aiReplyBusy} onClick={() => setReplyExpanded(false)} className="flex size-8 items-center justify-center rounded-md hover:bg-muted disabled:opacity-40"><X className="size-4" /></button>
               </div></div>
-              <EmailReplyStatus progress={aiReplyOperation.progress} error={aiReplyOperation.error} onCancel={aiReplyOperation.cancel} onRetry={() => void generateAiReply()} onDismiss={aiReplyOperation.cancel} />
               <div className="mail-reply-editor overflow-hidden rounded-lg border bg-background">
                 <div className="mail-reply-scroll px-3 sm:px-4">
                   <div className="mail-reply-recipient-header">
                     <EmailRecipientFields key={`recipients:${replyDraftId}`} to={replyRecipient} cc={effectiveReplyCc} bcc={replyBcc} onTo={setReplyTo} onCc={setReplyCc} onBcc={setReplyBcc} disabled={sending || aiReplyBusy} prefix="Reply " sender={<div className="mail-reply-sender flex min-w-0 items-center gap-2 py-1.5"><span className="shrink-0 text-xs text-muted-foreground">From</span><div className="min-w-0"><SenderSelect mailboxes={mailboxes} value={replySenderId} onChange={setReplySenderId} disabled={sending || aiReplyBusy} label="Reply sender email" /></div></div>} />
                   </div>
-                  <EmailBodyEditor key={replyDraftId} ref={replyInput} value={draft} html={draftHtml} signature={preferences.emailSignature} footer={personalFooter} onChange={updateDraft} onError={setNotice} onBusyChange={setReplyMediaBusy} attachmentCount={replyAttachments.length} disabled={replyEditorDisabled} bodyEmpty={personalFooter?.html ? !replyBodyText.trim() && !replyHasImages : undefined} compactSignature label="Reply message" placeholder="Write your reply…" className="min-h-40 py-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" />
+                  <EmailReplyStatus progress={aiReplyOperation.progress} error={aiReplyOperation.error} onCancel={aiReplyOperation.cancel} onRetry={() => void generateAiReply()} onDismiss={aiReplyOperation.cancel} />
+                  <div className="mail-reply-text" hidden={aiReplyBusy}>
+                    <EmailBodyEditor key={replyDraftId} ref={replyInput} value={draft} html={draftHtml} signature={preferences.emailSignature} footer={personalFooter} onChange={updateDraft} onError={setNotice} onBusyChange={setReplyMediaBusy} attachmentCount={replyAttachments.length} disabled={replyEditorDisabled} bodyEmpty={personalFooter?.html ? !replyBodyText.trim() && !replyHasImages : undefined} compactSignature label="Reply message" placeholder="Write your reply…" className="min-h-40 py-3 focus-visible:bg-muted/40" />
+                  </div>
                   <AttachmentChips disabled={replyEditorDisabled} attachments={replyAttachments} onRemove={(id) => setReplyAttachments((current) => current.filter((item) => item.id !== id))} />
                 </div>
                 <div className="mail-reply-footer shrink-0 border-t bg-muted/20 px-3 py-2">

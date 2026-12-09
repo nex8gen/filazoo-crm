@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { customerReplySubject } from "./email-reply-wording.ts";
 
 export type EmailAddress = { address: string; name?: string };
 
@@ -21,5 +22,6 @@ export function replyRecipients(message: { direction: string; contact: string; f
 }
 
 export function emailSubject(subject: string, mode: "reply" | "forward") {
-  return `${mode === "reply" ? "Re" : "Fwd"}: ${subject.replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, "")}`;
+  const original = subject.replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, "");
+  return mode === "reply" ? `Re: ${customerReplySubject(original)}` : `Fwd: ${original}`;
 }

@@ -11,14 +11,19 @@ const stamp = "2026-11-17T00:00:00Z";
 function request(ready = false) {
   return { flowId: id, create: false, revision: 0, baseUpdatedAt: stamp, flow: { ...structuredClone(flows.defaultFlowInput), status: "live", steps: [flows.blankStep(ready ? "wait" : "send_email")] } };
 }
-function fixture(role = "operator", owner = "actor") {
+function fixture(role = "operator", owner = "actor", ownerRole = role) {
   const calls: Array<{ name: string; args?: Record<string, unknown> }> = [];
   let providerFailure = false;
   let race = false;
   let saved = { ...structuredClone(flows.defaultFlowInput), id, status: "live", createdBy: owner, updatedAt: stamp, steps: [flows.blankStep("stop")] } as flows.AutomationFlow;
   const db = { from: (table: string) => {
     const filters: Record<string, unknown> = {};
-    const query = { select: () => query, eq: (key: string, value: unknown) => { filters[key] = value; return query; }, update: (data: Record<string, unknown>) => { calls.push({ name: `update:${table}`, args: data }); return query; }, throwOnError: async () => ({ error: null }), maybeSingle: async () => ({ data: table === "flows" && (!filters.user_id || filters.user_id === owner) ? { user_id: owner, trigger_config: {} } : null, error: null }) };
+    const query = { select: () => query, eq: (key: string, value: unknown) => { filters[key] = value; return query; }, update: (data: Record<string, unknown>) => { calls.push({ name: `update:${table}`, args: data }); return query; }, throwOnError: async () => ({ error: null }), maybeSingle: () => {
+      const data = table === "flows" && (!filters.user_id || filters.user_id === owner) ? { user_id: owner, trigger_config: {} }
+        : table === "workspace_members" && filters.user_id === owner ? { role: ownerRole, activated_at: stamp } : null;
+      const result = { data, error: null };
+      return Object.assign(Promise.resolve(result), { throwOnError: async () => result });
+    } };
     return query;
   }, rpc: async (name: string, args: Record<string, unknown>) => {
     calls.push({ name, args });
@@ -33,6 +38,10 @@ function fixture(role = "operator", owner = "actor") {
     "./flow-runtime.ts": { validateFlowSenderAccess: async () => {}, validateFlowResources: async () => { calls.push({ name: "validate" }); if (providerFailure) throw new Error("Email provider unavailable"); } },
     "../flow-execution-errors.ts": { workflowErrorMessage: (cause: Error) => cause.message },
   };
+  const audience = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../lib/data/flow-audience.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+    { exports: audience, Error, require: (name: string) => { assert.ok(name in dependencies, name); return dependencies[name]; } });
+  dependencies["./flow-audience.ts"] = audience;
   const output = {} as { saveFlowEditingCopy: (viewer: unknown, input: unknown) => Promise<flows.AutomationFlow> };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../lib/data/flow-editor-draft.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
     { exports: output, Error, require: (name: string) => { assert.ok(name in dependencies, name); return dependencies[name]; } });
@@ -81,6 +90,20 @@ test("viewers and other creators cannot autosave or impersonate a workflow owner
   const admin = fixture("admin", "other"); await admin.save(request()); assert.equal(admin.calls[0].args?.p_user_id, "other");
 });
 
+test("workspace inactivity autosave requires both an administrator and an active administrator owner", async () => {
+  const base = request(true);
+  const input = { ...base, flow: { ...base.flow, triggerType: "dormant_customer", triggerConfig: { dormantAudience: "workspace", inactivityMonths: 1 } } };
+  const operator = fixture();
+  await assert.rejects(operator.save(input), /Only a workspace administrator/);
+  assert.equal(operator.calls.length, 0);
+  const nonAdminOwner = fixture("admin", "other", "operator");
+  await assert.rejects(nonAdminOwner.save(input), /owned by an active workspace administrator/);
+  assert.equal(nonAdminOwner.calls.length, 0);
+  const adminOwner = fixture("admin");
+  assert.equal((await adminOwner.save(input)).triggerConfig.dormantAudience, "workspace");
+  assert.ok(adminOwner.calls.some(call => call.name === "publish_flow_editor_draft"));
+});
+
 function routeFixture() {
   let saved = 0, conflict = false, denied = false;
   const dependencies: Record<string, unknown> = {
@@ -89,6 +112,7 @@ function routeFixture() {
     "@/lib/workspace-context": { withWorkspaceViewer: async (_viewer: unknown, run: () => Promise<unknown>) => run() },
     "@/lib/flow-editor-draft": { flowEditorSaveSchema },
     "@/lib/data/flow-editor-draft": { saveFlowEditingCopy: async () => { saved++; if (conflict) throw new Error("Workflow changed. Reload before saving."); return { id }; } },
+    "@/lib/data/flow-audience": { DormantAudienceAccessError: class extends Error {} },
   };
   const output = {} as { POST: (request: Request) => Promise<Response> };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../app/api/flows/editor-draft/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: output, Error, Response, TextEncoder, require: (name: string) => { assert.ok(name in dependencies, name); return dependencies[name]; } });

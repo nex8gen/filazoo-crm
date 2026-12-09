@@ -10,7 +10,8 @@ import { autoReplyConversation, autoReplyInstruction, autoReplyPlanSchema, lates
 import { authorizeAutoReply, hydrateAutoReplyHistory, mailboxHistory, type AutoReplyRow } from "./email-auto-reply";
 import { loadFlowReplyProducts } from "./flow-ai-reply";
 import { invoiceProduct } from "../invoice-links";
-import { replyInvoiceLines, replyCatalogProducts } from "../ai/email-reply";
+import { replyInvoiceLines, replyCatalogProducts, completeWholesaleReply } from "../ai/email-reply";
+import { wholesaleInquiryTopics, wholesaleReplyProductFacts } from "../ai/wholesale-reply.ts";
 import { generateGatewayText } from "../ai/gateway";
 import { applyEmailSignature, DEFAULT_EMAIL_COMPANY, DEFAULT_EMAIL_TITLE } from "../ai/email-rewrite";
 import { crmProduct } from "../product-utils";
@@ -30,6 +31,7 @@ import { evaluateSend } from "../outreach-policy";
 import { commerceDefaults } from "../company-commerce";
 import { env } from "../env";
 import type { InboxEmailItem } from "../email-inbox";
+import { customerReplyBody, customerReplyContextMessage, customerReplySubject } from "../email-reply-wording.ts";
 
 type Attachment = { filename: string; contentType: string; content: Buffer };
 
@@ -69,6 +71,7 @@ async function handoff(row: AutoReplyRow, reason: string, history: InboxEmailIte
 
 async function planReply(row: AutoReplyRow, history: InboxEmailItem[]) {
   const policy = await requireAiAutomation(["sending"], ["emails", "customers", "products", "billing", "knowledge", "team", "settings"]);
+  const wholesaleTopics = wholesaleInquiryTopics(latestCustomerMessage(history, row.recipient)?.body ?? "");
   const db = createSupabaseAdmin();
   const [profile, products, knowledge, bootstrap] = await Promise.all([
     customer(row), loadFlowReplyProducts({ useProducts: true }, row.user_id),
@@ -77,10 +80,11 @@ async function planReply(row: AutoReplyRow, history: InboxEmailItem[]) {
   ]);
   const prompt = JSON.stringify({
     recipient: row.recipient, customer: profile.company, contactName: profile.contact?.name,
+    wholesaleTopics,
     savedBilling: bootstrap.document, savedDelivery: bootstrap.billing?.profile,
-    conversation: history.map(({ direction, subject, body, timestamp, attachments }) => ({ direction, subject, body, timestamp,
+    conversation: history.map(({ direction, subject, body, timestamp, attachments }) => ({ ...customerReplyContextMessage({ direction, subject, body, timestamp }),
       attachments: attachments?.map(({ filename }) => ({ filename, contentsAvailable: false })) })),
-    products: products.map((product) => ({ ...invoiceProduct({ ...product, tags: product.tags ?? [] }), material: product.material, diameter: product.diameter,
+    products: wholesaleTopics.length ? wholesaleReplyProductFacts(products, false) : products.map((product) => ({ ...invoiceProduct({ ...product, tags: product.tags ?? [] }), material: product.material, diameter: product.diameter,
       weight: product.weight, leadTime: product.lead_time })),
     approvedBusinessFacts: knowledge.data ?? [],
   });
@@ -88,12 +92,17 @@ async function planReply(row: AutoReplyRow, history: InboxEmailItem[]) {
   if (prompt.length > 300_000) throw new Error("The conversation or business context is too large for automatic review. A person must review this reply.");
   const token = resolveGatewayToken(process.env);
   const options = { prompt, systemInstruction: autoReplyInstruction + aiBehaviorInstruction(policy, true), maxOutputTokens: 8192 };
-  const gateway = () => {
+  const gateway = async () => {
     if (!token) throw new Error("AI auto-reply is not configured.");
+    await owner(row);
     return generateGatewayText({ usageUserId: row.user_id, ...options, token, model: process.env.AI_GATEWAY_EMAIL_MODEL?.trim(), task: "reply" });
   };
   const output = await gateway();
   const plan = autoReplyPlanSchema.parse(JSON.parse(output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")));
+  if (plan.action === "reply") {
+    plan.body = customerReplyBody(completeWholesaleReply(plan.body, wholesaleTopics, plan.wholesaleAnswers, true));
+    if (!plan.body) throw new Error("AI returned an empty reply. No email was sent.");
+  }
   if (plan.attachCatalog) {
     const selected = replyCatalogProducts({ ...plan, catalogProductSkus: plan.catalogSkus }, products, history);
     plan.catalogScope = "selected";
@@ -203,7 +212,7 @@ async function deliver(row: AutoReplyRow, history: InboxEmailItem[], latest: Inb
     const emailContent = await prepareUserEmail(row.user_id, { text: body, attachments });
     body = emailContent.text;
     attachments = emailContent.attachments as Attachment[];
-    const subject = `Re: ${latest.subject.replace(/^(re:\s*)+/i, "")}`.replace(/[\r\n]/g, " ").slice(0, 300);
+    const subject = customerReplySubject(`Re: ${latest.subject.replace(/^(re:\s*)+/i, "")}`.replace(/[\r\n]/g, " ").slice(0, 300));
     const references = replyReferences(latest);
     const sentId = randomUUID();
     const stored = [];

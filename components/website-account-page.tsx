@@ -50,7 +50,7 @@ export async function WebsiteAccountPage({ design, workspaceId, basePath = "", p
   const section = contact?.sectionId ? `#section-${encodeURIComponent(contact.sectionId)}` : "";
   const salesEmail = design.supportEmail || website.footer?.supportEmail;
   return <WebsiteAccountDashboard workspaceId={workspaceId} page={accountPage} email={account.email}
-    design={{ ...theme, sections: theme.sections.filter(item => item.enabled), website: { appearance: publishedWebsite?.appearance } }}
+    design={{ ...theme, logoUrl: design.logoUrl, sections: theme.sections.filter(item => item.enabled), website: { appearance: publishedWebsite?.appearance } }}
     websiteAccount={{
       href: accountHref,
       websiteHref: basePath || "/",

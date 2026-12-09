@@ -17,7 +17,7 @@ import { listInboxCompanies } from "./inbox-companies.ts";
 import { getViewerMailboxes, type WorkspaceMailboxRecord } from "./mailboxes.ts";
 import { loadMailboxMessageContent, mailboxSyncKey } from "./mailbox-sync.ts";
 
-type SummaryIdentifiers = { messageId: string; mailboxId?: string | null; providerFolder?: string };
+type SummaryIdentifiers = { messageId: string; mailboxId?: string | null; providerFolder?: string; purpose?: "reply" };
 type SummaryPolicy = { customers: boolean; billing: boolean };
 type Database = ReturnType<typeof createSupabaseAdmin>;
 
@@ -136,10 +136,16 @@ export function readEmailSummaryContext(viewer: WorkspaceViewer, identifiers: Su
     if (storedConflicts && emailParticipantAddresses(selected).some(email => storedConflicts.has(email))) return null;
     const visible = recent.filter(message => !storedConflicts || !emailParticipantAddresses(message).some(email => storedConflicts.has(email)));
     const selectedIndex = visible.findIndex(message => message.id === selected.id);
-    const window = visible.slice(Math.max(0, selectedIndex - 7), selectedIndex + 1);
+    const recentHistory = visible.slice(Math.max(0, selectedIndex - 7), selectedIndex);
+    // A later outbound message can move the buyer's request outside the normal analysis window.
+    const latestInbound = identifiers.purpose === "reply"
+      ? visible.findLast((message, index) => index <= selectedIndex && message.direction === "inbound")
+      : undefined;
+    if (latestInbound && latestInbound.id !== selected.id && !recentHistory.some(message => message.id === latestInbound.id))
+      recentHistory.unshift(latestInbound);
     const [latest, history, company] = await Promise.all([
       readSummaryBody(viewer, mailbox, selected),
-      Promise.all(window.filter(message => message.id !== selected.id).map(async message => ({ message, content: await readSummaryBody(viewer, mailbox, message).catch(() => null) }))),
+      Promise.all(recentHistory.map(async message => ({ message, content: await readSummaryBody(viewer, mailbox, message).catch(() => null) }))),
       policy.customers && companyId ? listInboxCompanies([selected], new Map([[address, companyId]]), signal).then(result => result.companies.find(company => company.id === companyId)) : undefined,
     ]);
     if (!latest?.body) return null;
@@ -147,6 +153,10 @@ export function readEmailSummaryContext(viewer: WorkspaceViewer, identifiers: Su
       .filter(email => !permitted?.has(email));
     const conflicts = permitted && companyId ? conflictingParticipants(await contactOwners(db, participants, signal), companyId) : null;
     if (conflicts && latest.participants.some(email => conflicts.has(email))) return null;
+    if (latestInbound && latestInbound.id !== selected.id) {
+      const inbound = history.find(({ message }) => message.id === latestInbound.id)?.content;
+      if (!inbound?.body || inbound.participants.some(email => conflicts?.has(email))) return null;
+    }
     const conflictScope = JSON.stringify(conflicts ? [...conflicts] : null);
     // CRM copies can acquire header participants only when the original is hydrated.
     // A cache entry using those addresses cannot be reused after they leave the checked window.
@@ -169,7 +179,8 @@ export function readEmailSummaryContext(viewer: WorkspaceViewer, identifiers: Su
     });
 
     await assertAccess();
-    const profile = policy.customers ? emailCustomerContext(company).customerProfile ?? { companyName: selected.company, contactName: selected.contactName } : undefined;
+    const customer = emailCustomerContext(company);
+    const profile = policy.customers ? customer.customerProfile ?? { companyName: selected.company, contactName: selected.contactName } : undefined;
     const authorizedHistory = history.flatMap(({ message, content }) => content?.body && !content.participants.some(email => conflicts?.has(email))
       ? [{ message, body: content.body }] : []);
     return {
@@ -179,8 +190,10 @@ export function readEmailSummaryContext(viewer: WorkspaceViewer, identifiers: Su
         messageDirection: selected.direction, text: latest.body.slice(0, 20_000), recipient: address.slice(0, 200),
         customerProfile: profile ? { ...profile, ...(policy.billing ? {} : { currency: undefined }) } : undefined,
         currentFollowUpAt: selected.followUpAt ?? authorizedHistory.findLast(({ message }) => message.followUpAt)?.message.followUpAt,
-        conversationHistory: authorizedHistory.map(({ message, body }) => ({ direction: message.direction, subject: message.subject.slice(0, 500), body: body.slice(0, 2_000), timestamp: message.timestamp })),
+        conversationHistory: authorizedHistory.map(({ message, body }) => ({ direction: message.direction, subject: message.subject.slice(0, 500), body: body.slice(0, message.id === latestInbound?.id ? 20_000 : 2_000), timestamp: message.timestamp })),
       },
+      recipientName: selected.contactName,
+      assignedManagerName: customer.ownerId ? customer.ownerName : undefined,
       accessScope,
       assertAccess,
     };

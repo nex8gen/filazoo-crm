@@ -28,7 +28,7 @@ import { portalPreviewData } from "@/lib/portal-preview";
 import { portalDesignSchema, portalWebsiteRegularPageCount, portalWebsiteRegularPageLimit, websiteContentPageTemplateLimit, websiteContentPageTemplateNameLimit, websiteContentPageTemplates, websiteDefaultProductTemplateName, websiteImageUrlSchema, websiteProductTemplateLimit, websiteProductTemplateNameLimit, type PortalDesign, type PortalDesignView, type PortalSection, type PortalWebsite as PortalWebsiteSettings, type PortalWebsiteBlock, type PortalWebsitePage, type PortalWebsiteSection, type WebsiteAppearance } from "@/lib/portal-design";
 import { portalAccountEntryPage, portalEditorCatalogPage, portalEditorCatalogPageLabel, portalEditorChatPage, portalEditorPageSections, portalEditorPageTemplate, portalEditorPageTemplateId, portalEditorPageTemplatePreview, portalEditorPreviewPage, portalEditorProduct, portalEditorProductTemplate, portalEditorProductTemplateId, portalEditorProductTemplateLabel, portalEditorProductTemplatePreview, portalEditorWebsitePage } from "@/lib/portal-editor-pages";
 import { livePortalThemeId, portalLibraryThemes, portalPages } from "@/lib/portal-themes";
-import { createWebsiteSection, portalWebsiteAppearance, portalWebsiteDesign, portalWebsiteEditorDesign, portalWebsiteEditorPages, websiteCatalogLanding, websiteProductTemplate, websiteSectionTypes } from "@/lib/portal-website-design";
+import { createWebsiteSection, portalWebsiteAppearance, portalWebsiteDesign, portalWebsiteEditorDesign, portalWebsiteEditorPages, websiteCatalogLanding, websiteProductTemplate, websiteSectionTypes, withWorkspaceWebsiteLogo } from "@/lib/portal-website-design";
 import { websiteRoutePattern } from "@/lib/portal-website-routes";
 import { blockCanContainChildren, changeWebsiteBlock, changeWebsiteSiblings, countWebsiteBlocks, createWebsiteBlock, duplicateWebsiteBlock, updateWebsiteSectionContent, websiteBlockAt, websiteBlockPath, websiteBinding, websiteSectionBlocks } from "@/lib/portal-website-blocks";
 import type { AppLanguage } from "@/lib/app-language";
@@ -118,7 +118,7 @@ function WebsiteImageUploadField({ target, value, uploading, error, onUpload, on
   </div>;
 }
 
-export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWrite, themeId = "current", themeName = "My website", withAi = false, catalog: initialCatalog }: { initial: PortalDesignView; initialPageId?: string; initialTemplateId?: string; canWrite: boolean; workspaceName: string; themeId?: string; themeName?: string; withAi?: boolean; catalog?: WebsiteCatalogPage }) {
+export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWrite, workspaceLogo, themeId = "current", themeName = "My website", withAi = false, catalog: initialCatalog }: { initial: PortalDesignView; initialPageId?: string; initialTemplateId?: string; canWrite: boolean; workspaceName: string; workspaceLogo?: string | null; themeId?: string; themeName?: string; withAi?: boolean; catalog?: WebsiteCatalogPage }) {
   const [saved, setSaved] = useState(initial);
   const [design, setDesign] = useState(initial.draft);
   const [name, setName] = useState(themeName);
@@ -165,6 +165,8 @@ export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWr
   const unpublished = !isLive || JSON.stringify(design) !== JSON.stringify(saved.published);
   const pages = portalPages(design, true);
   const website = portalWebsiteDesign(design);
+  const previewDesign = withWorkspaceWebsiteLogo(design, workspaceLogo);
+  const workspaceLogoNotice = workspaceLogo && <p className="pb-help">The workspace logo is active. Theme logos are used as fallbacks. <Link className="pb-text-link" href="/settings/workspace">Workspace settings</Link></p>;
   const websiteDraft = { ...design, website };
   const catalogSource = websiteCatalogLanding(website);
   const editorWebsite = portalWebsiteEditorDesign(websiteDraft);
@@ -891,6 +893,7 @@ export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWr
         }} /><small>Leave empty to hide the announcement bar.</small></Label>}
         {panel === "section" && blockArea !== "page" && (block === "header" || block.startsWith("header/")) && (hasWebsiteChrome ? <>
           <EditorSettingsGroup title="Logo">
+            {workspaceLogoNotice}
             <WebsiteImageUploadField target="desktop" value={websiteHeader?.logoUrl ?? design.logoUrl} uploading={busy === "desktop-upload"} error={imageUploadError("desktop")}
               onUpload={file => void uploadWebsiteImage("desktop", file)} onRemove={() => updateHeader({ logoUrl: "" })} />
             <EditorRange label="Desktop logo width" min={40} max={240} value={desktopLogoWidth}
@@ -932,6 +935,7 @@ export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWr
           </EditorSettingsGroup>
         </> : <>
           <Label className="pb-field">Brand name<Input value={design.brandName} maxLength={80} onChange={event => update("brandName", event.target.value)} /></Label>
+          {workspaceLogoNotice}
           <Label className="pb-field">Logo URL<Input type="url" value={design.logoUrl} maxLength={2000} onChange={event => update("logoUrl", event.target.value)} /></Label>
           <Button variant="outline" size="sm" onClick={() => setPanel("pages")}><LayoutTemplate />Manage pages</Button>
         </>)}
@@ -1004,6 +1008,7 @@ export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWr
             {themeFieldError?.field === "name" && <span id={fieldErrorId} className="pb-action-error" role="alert">{themeFieldError.message}</span>}
           </Label>
           <Label className="pb-field">Brand name<Input value={design.brandName} maxLength={80} onChange={event => update("brandName", event.target.value)} /></Label>
+          {workspaceLogoNotice}
           <WebsiteImageUploadField target="theme" value={design.logoUrl} uploading={busy === "theme-upload"} error={imageUploadError("theme")}
             onUpload={file => void uploadWebsiteImage("theme", file)} />
           <Label className="pb-field">Logo URL<Input inputMode="url" value={design.logoUrl} placeholder="https://yourbrand.com/logo.png" maxLength={2000} onChange={event => update("logoUrl", event.target.value)} /></Label>
@@ -1041,14 +1046,14 @@ export function PortalBuilder({ initial, initialPageId, initialTemplateId, canWr
       </aside>}
       <section className="pb-preview" aria-label="Portal preview"><div className={`pb-browser pb-device-${device}`}>
         {catalogStatus === "error" && <p className="pb-action-error px-4 py-2" role="status">Unable to load website products. Try again.</p>}
-        <div className="pb-portal-frame">{hasWebsiteChrome || isBlog ? <PortalWebsite design={design} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} product={previewProduct} productTemplateId={previewProductTemplateId} catalogSearch={catalogSearch} catalogSkuOnly={catalogSkuOnly} catalogLoading={catalogStatus === "loading"} onCatalogPageChange={number => void loadCatalogPage(number)}
+        <div className="pb-portal-frame">{hasWebsiteChrome || isBlog ? <PortalWebsite design={previewDesign} catalog={catalog} preview previewDevice={device} page={previewPage} starterPage={starterPage} product={previewProduct} productTemplateId={previewProductTemplateId} catalogSearch={catalogSearch} catalogSkuOnly={catalogSkuOnly} catalogLoading={catalogStatus === "loading"} onCatalogPageChange={number => void loadCatalogPage(number)}
         onCatalogSearch={(query, skuOnly) => { selectPage(portalEditorCatalogPage); void searchCatalog(query, skuOnly); }}
         selectedSection={canvasSection} selectedSectionArea={canvasSectionArea} selectedElement={canvasElement}
         onSectionSelect={interacting || isBlog || isCatalog ? undefined : (id, area) => selectBlock(id, area, true)}
         onElementSelect={interacting || !isWebsite ? undefined : (id, path) => selectElement(id, path, true)}
         onPageChange={next => selectPage(portalEditorWebsitePage(next, website), next === "account/sign-up" ? "sign-up" : "sign-in")} /> : isAccountEntry
-          ? <PortalAccountEntryPreview design={design} initialMode={accountMode} onWebsiteHome={() => selectPage("website/home")} />
-          : <PortalExperience data={portalPreviewData(design)} preview page={selectedPage.id} onPageChange={selectPage} onWebsiteHome={() => selectPage("website/home")} />}</div></div>
+          ? <PortalAccountEntryPreview design={previewDesign} initialMode={accountMode} onWebsiteHome={() => selectPage("website/home")} />
+          : <PortalExperience data={portalPreviewData(previewDesign, workspaceLogo)} preview page={selectedPage.id} onPageChange={selectPage} onWebsiteHome={() => selectPage("website/home")} />}</div></div>
       </section>
     </div>
   </div>;

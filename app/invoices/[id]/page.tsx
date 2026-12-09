@@ -7,7 +7,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   await requireWorkspaceMember(["admin","operator","bd_manager","viewer"]);
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
-  const invoice = await getInvoice(id);
+  const invoice = await getInvoice(id, { includeWorkspaceLogo: true });
   if (!invoice) notFound();
   if (invoice.document.purchaseOrderId) redirect(`/purchase-orders/${invoice.document.purchaseOrderId}`);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());

@@ -12,7 +12,9 @@ import * as defaults from "../lib/invoice-defaults.ts";
 import * as permissions from "../lib/invoice-permissions.ts";
 import * as commerce from "../lib/company-commerce.ts";
 import * as reply from "../lib/ai/email-reply.ts";
+import * as wholesaleReply from "../lib/ai/wholesale-reply.ts";
 import * as policy from "../lib/outreach-policy.ts";
+import * as replyWording from "../lib/email-reply-wording.ts";
 import type { InboxEmailItem } from "../lib/email-inbox.ts";
 
 const message = (id: string, extra: Partial<InboxEmailItem> = {}): InboxEmailItem => ({
@@ -58,6 +60,7 @@ function workerFixture() {
     contacts: [], companies: [], suppression: [], crm_tasks: [],
   };
   const calls = { provider: 0, smtp: 0, invoice: 0, issue: 0, handoff: 0, uploads: 0 };
+  const prompts: { prompt: string; systemInstruction: string }[] = [];
   let plan: autoReply.AutoReplyPlan = { action: "reply", reason: "", body: "Hello, our minimum is 10 units.", attachCatalog: false,
     catalogSkus: [], invoiceItems: [], billingName: "", billingAddress: "", shippingAddress: "", shippingRecipient: "", shippingPhone: "" };
   let fresh = [first, next];
@@ -113,7 +116,9 @@ function workerFixture() {
       mailboxHistory: async () => ({ mailbox: { id: "mailbox" }, messages: fresh }), hydrateAutoReplyHistory: async (_box: unknown, history: unknown) => history },
     "./flow-ai-reply": { loadFlowReplyProducts: async () => [{ sku: "PLA", name: "PLA", currency: "USD", price: 10, moq: 10, tags: [], color: null, active: true }] },
     "../invoice-links": invoiceLinks, "../ai/email-reply": reply,
-    "../ai/gateway": { generateGatewayText: async () => { calls.provider++; onProvider?.(); return JSON.stringify(plan); } },
+    "../ai/wholesale-reply.ts": wholesaleReply,
+    "../email-reply-wording.ts": replyWording,
+    "../ai/gateway": { generateGatewayText: async (input: typeof prompts[number]) => { prompts.push(input); calls.provider++; onProvider?.(); return JSON.stringify(plan); } },
     "../ai/email-rewrite": { applyEmailSignature: (body: string) => body, DEFAULT_EMAIL_COMPANY: "Filazoo", DEFAULT_EMAIL_TITLE: "Manager" },
     "../product-utils": { crmProduct: (product: unknown) => product }, "../catalog-pdf-server": { buildServerCatalogPdf: async () => Buffer.from("%PDF-synthetic-catalog") },
     "./catalog-pdfs": { ensureCompanyCatalogPdf: async (catalog: Row) => { renderedCatalogs.push(catalog); return Buffer.from("%PDF-current-template"); } },
@@ -133,8 +138,8 @@ function workerFixture() {
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../lib/data/email-auto-reply-worker.ts", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, require: (name: string) => { const aiDependency = policyTestDependency(name); if (aiDependency) return aiDependency;  assert.ok(name in dependencies, name); return dependencies[name]; },
-    Buffer, process: { env: { AI_GATEWAY_API_KEY: "synthetic" } }, console });
-  return { row, calls, tables, document, savedInvoices, renderedCatalogs, first, next, run: () => exports.processEmailAutoReply!("automation"),
+    Buffer, Error, process: { env: { AI_GATEWAY_API_KEY: "synthetic" } }, console });
+  return { row, calls, prompts, tables, document, savedInvoices, renderedCatalogs, first, next, run: () => exports.processEmailAutoReply!("automation"),
     setPlan: (value: Partial<autoReply.AutoReplyPlan>) => { plan = { ...plan, ...value }; },
     setFresh: (messages: InboxEmailItem[]) => { fresh = messages; }, setFailSmtp: () => { failSmtp = true; },
     onProvider: (fn: () => void) => { onProvider = fn; } };
@@ -159,6 +164,33 @@ test("new customer replies are sent once across repeated background runs", async
   assert.equal(fixture.calls.smtp, 1);
   assert.equal(fixture.tables.email_auto_reply_deliveries.length, 1);
   assert.equal(fixture.row.status, "active");
+});
+
+test("automatic replies keep buyer details and omit named enquiry sources", async () => {
+  const fixture = workerFixture();
+  fixture.setFresh([fixture.first, { ...fixture.next, subject: "Shopify enquiry from Buyer", body: "We are looking for black PLA.\n\nShopify tags: b2b-lead" }]);
+  fixture.setPlan({ body: "Thanks for submitting the Shopify B2B enquiry form. I can help with black PLA." });
+  await fixture.run();
+  assert.equal(fixture.calls.smtp, 1);
+  const call = fixture.prompts[0];
+  assert.ok(call.systemInstruction.includes(replyWording.customerReplyWordingInstruction));
+  const prompt = JSON.parse(call.prompt);
+  assert.match(prompt.conversation.at(-1).body, /black PLA/);
+  assert.doesNotMatch(JSON.stringify(prompt.conversation), /shopify/i);
+  const outgoing = fixture.tables.mailbox_sent_messages[0];
+  assert.match(String(outgoing.body), /black PLA/);
+  assert.doesNotMatch(`${outgoing.subject} ${outgoing.body}`, /shopify|enquiry form/i);
+});
+
+test("an automatic wholesale reply with missing answers goes to review before attachment or delivery", async () => {
+  const fixture = workerFixture();
+  fixture.setFresh([fixture.first, { ...fixture.next, body: "Please share your wholesale pricing, order minimum, payment terms and sample availability." }]);
+  fixture.setPlan({ attachCatalog: true, catalogScope: "selected", catalogSkus: ["PLA"], body: "Your catalog is attached." });
+  await fixture.run();
+  assert.equal(fixture.row.status, "needs_review");
+  assert.match(String(fixture.row.last_error), /pricing.*minimum.*payment.*sample/);
+  assert.equal(fixture.calls.smtp, 0);
+  assert.equal(fixture.calls.uploads, 0);
 });
 
 test("invoice request pauses for shipping without replying or creating an invoice", async () => {

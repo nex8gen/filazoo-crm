@@ -3,8 +3,23 @@ import type { WorkspaceViewer } from "../auth.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import { withWorkspaceViewer } from "../workspace-context.ts";
 import { reuseEmailSummary, type SavedEmailSummary, type EmailSummaryStore, type EmailSummaryUpdate } from "../ai/email-summary-cache.ts";
+import { parseEmailSummary } from "../ai/email-summary.ts";
 
 const pending = new Map<string, Promise<SavedEmailSummary>>();
+
+/** Keep an existing private brief available without copying it into the shared cache. */
+export function readOwnedEmailSummary(viewer: WorkspaceViewer, key: string, messageId: string): Promise<SavedEmailSummary | undefined> {
+  return withWorkspaceViewer(viewer, async () => {
+    const { data, error } = await createSupabaseAdmin().from("email_summary_cache").select("output,generated_at")
+      .eq("workspace_id", viewer.workspaceId).eq("user_id", viewer.id).eq("input_hash", key).maybeSingle();
+    if (error) throw new Error("Unable to read your previous email analysis.");
+    if (!data?.output || !data.generated_at) return undefined;
+    try {
+      if (JSON.parse(data.output)._lastMessage?.id !== messageId) return undefined;
+      return { output: JSON.stringify(parseEmailSummary(data.output)), generatedAt: data.generated_at, cached: true };
+    } catch { return undefined; }
+  });
+}
 
 export function savedEmailSummary(viewer: WorkspaceViewer, key: string, generate: () => Promise<string>, refresh = false, update?: EmailSummaryUpdate) {
   const scope = `${viewer.workspaceId}:${viewer.id}:${key}:${update?.messageId ?? ""}`;

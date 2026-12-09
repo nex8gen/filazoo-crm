@@ -6,8 +6,9 @@ import { createSupabaseControl } from "../supabase/control";
 import { withWorkspaceContext } from "../workspace-context";
 import { workspaceIdSchema } from "../workspaces";
 import { portalDesignSchema, type PortalWebsite } from "../portal-design";
-import { portalWebsiteDesign, publicWebsiteDesign, visibleWebsiteRoute, type PublicWebsiteDesign } from "../portal-website-design";
+import { portalWebsiteDesign, publicWebsiteDesign, visibleWebsiteRoute, withWorkspaceWebsiteLogo, type PublicWebsiteDesign } from "../portal-website-design";
 import { websiteProductRouteSegment } from "../portal-website-routes";
+import { getWorkspaceLogo } from "./workspace-logo";
 
 type PublicWebsitePublication =
   | { status: "published"; design: PublicWebsiteDesign; productTemplateAssignments?: PortalWebsite["productTemplateAssignments"] }
@@ -25,7 +26,7 @@ export async function workspaceWebsitePath(workspaceId: string): Promise<string 
   return parsed.success ? `/website/${parsed.data}` : undefined;
 }
 
-/** Read only publication and plan access, with the tenant's website under scoped RLS.
+/** Read the publication, plan access, and workspace branding under scoped RLS.
  * No auth cookies, drafts, invoices or conversations are read.
  */
 export const readPublicWebsitePublication = cache(async (workspaceId: string): Promise<PublicWebsitePublication> => {
@@ -38,7 +39,9 @@ export const readPublicWebsitePublication = cache(async (workspaceId: string): P
     if (data?.published == null) return { status: "unpublished" };
     if (!await workspaceHasFeature(parsedId.data, "website")) return { status: "unavailable" };
     const design = portalDesignSchema.safeParse(data.published);
-    return design.success ? { status: "published", design: publicWebsiteDesign(design.data), productTemplateAssignments: design.data.website?.productTemplateAssignments } : { status: "unavailable" };
+    if (!design.success) return { status: "unavailable" };
+    const workspaceLogo = await getWorkspaceLogo(parsedId.data).catch(() => null);
+    return { status: "published", design: publicWebsiteDesign(withWorkspaceWebsiteLogo(design.data, workspaceLogo)), productTemplateAssignments: design.data.website?.productTemplateAssignments };
   });
 });
 

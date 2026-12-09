@@ -77,8 +77,11 @@ test("flow catalog validation also rejects a model's unrelated selection before 
 
 test("inbox attachment preparation uses validated SKUs rather than saved or full-catalog defaults", () => {
   const source = readFileSync(new URL("../components/email-inbox.tsx", import.meta.url), "utf8");
-  const generate = source.slice(source.indexOf("async function generateAiReply()"), source.indexOf("async function saveReply()"));
-  assert.match(generate, /replyCatalogProducts\(plan, products, history\)/);
+  const generate = source.slice(source.indexOf("async function generateAiReply("), source.indexOf("async function saveReply()"));
+  const route = readFileSync(new URL("../app/api/email/reply/route.ts", import.meta.url), "utf8");
+  assert.match(route, /replyCatalogProducts\(plan, products, conversationHistory\)/);
+  assert.match(generate, /new Set\(plan\.catalogProductSkus\)/);
+  assert.match(generate, /selectedSkus\.has\(product\.sku\)/);
   assert.doesNotMatch(generate, /saved\.productSkus|catalogs\.filter/);
   assert.match(buildEmailReplyInstruction(), /does not require exact quantities/);
   assert.match(buildEmailReplyInstruction(), /do not assume PLA\+ means PLA Pro/i);

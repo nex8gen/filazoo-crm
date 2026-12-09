@@ -8,7 +8,8 @@ import * as threading from "../lib/email-threading.ts";
 
 type Row = Record<string, unknown>;
 const require = createRequire(import.meta.url);
-function setup({ messages = [] as Row[], contacts = [] as Row[], emails = [] as Row[], sent = [] as Row[], personalOwner = "owner", live = true, onContactRead = async () => {} } = {}) {
+function setup({ messages = [] as Row[], contacts = [] as Row[], emails = [] as Row[], sent = [] as Row[], personalOwner = "owner", live = true, onContactRead = async () => {},
+  syncedAt = new Date().toISOString(), mailboxErrors = {} as Record<string, string> } = {}) {
   const mailbox = { id: "mailbox", userId: personalOwner, type: "personal", email: "sales@example.com", is_active: true, imapHost: "imap.test", imapUsername: "sales", imapPassword: "fixture" };
   const tables: Record<string, Row[]> = { flows: live ? [{ user_id: "owner", status: "live" }] : [], contacts, emails, mailbox_message_content: [{ mailbox_key: "fixture", uid_validity: 1, uid: 2, content: { body: "Full customer message" } }], mailbox_sent_messages: sent, workspace_mailboxes: [mailbox] };
   const lookups: Array<{ table: string; column: string; values: unknown[] }> = [];
@@ -19,12 +20,13 @@ function setup({ messages = [] as Row[], contacts = [] as Row[], emails = [] as 
     const query = {
       select() { return query; },
       eq(column: string, value: unknown) { filters.push(row => row[column] === value); return query; },
+      not(column: string, _operator: string, value: unknown) { filters.push(row => (row[column] ?? null) !== value); return query; },
       in(column: string, values: unknown[]) {
         lookups.push({ table, column, values });
         filters.push(row => values.includes(column === "email" ? String(row[column]).toLowerCase() : row[column]));
         return query;
       },
-      order() { return query; }, limit() { return query; },
+      order() { return query; }, limit() { return query; }, range() { return query; },
       or() { return query; },
       maybeSingle() { single = true; return query; }, throwOnError() { return query; },
       upsert(input: Row | Row[]) { for (const row of Array.isArray(input) ? input : [input]) { const old = tables[table].find(existing => existing.id === row.id); if (old) Object.assign(old, row); else tables[table].push(row); } return query; },
@@ -36,7 +38,7 @@ function setup({ messages = [] as Row[], contacts = [] as Row[], emails = [] as 
     };
     return query;
   }
-  const exports = {} as { syncFlowMailboxMessages: (options?: { mailboxId?: string; contactId?: string }) => Promise<void> };
+  const exports = {} as { syncFlowMailboxMessages: (options?: { mailboxId?: string; contactId?: string; companyId?: string }) => Promise<{ complete: boolean; fresh: boolean; mailboxError?: string }> };
   const code = ts.transpileModule(readFileSync(new URL("../lib/data/flow-mail-projection.ts", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -47,9 +49,9 @@ function setup({ messages = [] as Row[], contacts = [] as Row[], emails = [] as 
     "../email-threading.ts": threading,
     "./mailbox-sync.ts": {
       mailboxSyncKey: () => "fixture",
-      loadSyncedMailbox: async (_mailbox: Row, options: { includeContent: boolean }) => {
+      loadSyncedMailbox: async (mailbox: Row, options: { includeContent: boolean }) => {
         assert.equal(options.includeContent, false, "background scans must read headers only");
-        return { messages, error: null };
+        return { messages, error: mailboxErrors[String(mailbox.id)] ?? null, syncedAt };
       },
       loadMailboxMessageContent: async (_mailbox: Row, uid: number) => { bodyReads.push(uid); return { body: "Full customer message", bodyLoaded: true }; },
     },
@@ -134,4 +136,29 @@ test("personal receipts are ingested even without an authored live flow and reta
     assert.equal(app.tables.emails[0].body_loaded, false);
     assert.equal(app.bodyReads.length, 0);
   }
+});
+
+test("a broken mailbox leaves coverage incomplete while other receiving mailboxes still project receipts", async () => {
+  const app = setup({ contacts: [{ id: "contact", email: "buyer@example.com" }], messages: [message(1, "buyer@example.com")],
+    mailboxErrors: { broken: "cache unavailable", smtp: "sending only" } });
+  app.tables.workspace_mailboxes.push({ ...app.tables.workspace_mailboxes[0], id: "broken", email: "broken@example.com" },
+    { id: "smtp", type: "workspace", email: "outbound@example.com", is_active: true });
+  const result = await app.run();
+  assert.equal(result.complete, false);
+  assert.equal(result.fresh, false);
+  assert.match(result.mailboxError ?? "", /cache unavailable/);
+  assert.equal(app.tables.emails.length, 1);
+  await assert.rejects(app.run({ mailboxId: "broken" }), /cache unavailable/);
+  assert.equal((await app.run({ mailboxId: "mailbox" })).fresh, true);
+});
+
+test("company receipt projection checks every company contact and detects stale receiving snapshots", async () => {
+  const app = setup({ contacts: [{ id: "first", company_id: "company", email: "first@example.com" }, { id: "second", company_id: "company", email: "second@example.com" },
+    { id: "other", company_id: "other", email: "other@example.com" }],
+  messages: [message(1, "first@example.com"), message(2, "second@example.com"), message(3, "other@example.com")],
+  syncedAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+  const result = await app.run({ companyId: "company" });
+  assert.equal(result.complete, true);
+  assert.equal(result.fresh, false);
+  assert.deepEqual(app.tables.emails.map(row => row.contact_id).sort(), ["first", "second"]);
 });

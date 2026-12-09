@@ -3,6 +3,9 @@ import { productUnitPrice, type InvoiceProduct } from "../invoice-links.ts";
 import type { JsonConfig } from "../flows.ts";
 import { splitQuotedEmail } from "../email-content.ts";
 import { catalogSelectionInstruction, selectCatalogProducts } from "./catalog-selection.ts";
+import { completeWholesaleReply, hasLiteralReplyAmount, wholesaleAnswersSchema, wholesaleReplyInstruction } from "./email-reply.ts";
+import type { WholesaleInquiryTopic } from "./wholesale-reply.ts";
+import { customerReplyWordingInstruction } from "../email-reply-wording.ts";
 
 /** Keep quoted requests distinct from the customer's new words. */
 export function flowAuthoredText(body: string) {
@@ -33,6 +36,7 @@ export const flowReplyPlanSchema = z.object({
   body: z.string().trim().max(20000),
   action: z.enum(["reply", "review", "skip"]).default("reply"),
   reason: z.string().trim().max(1000).default(""),
+  wholesaleAnswers: wholesaleAnswersSchema,
   quotes: z.array(z.object({
     productSku: z.string().min(1), variantId: z.string().nullable(),
     quantity: z.number().int().min(1).max(1000000),
@@ -44,6 +48,9 @@ export function flowReplyInstruction(config: JsonConfig, catalogAttached: boolea
     config.nurture ? "You are Filazoo's sales assistant re-engaging an inactive customer. No new inquiry has arrived. Use the actual conversation and purchase history. For past buyers ask about replenishment or product experience; for quoted prospects ask about purchasing plans or unresolved requirements. Never pretend there is a new incoming message or a new customer." : "You are Filazoo's sales assistant. Write a helpful email responding to the latest inbound email, taking the supplied conversation into account. If there is no email, write an honest welcome introduction using the lead profile; never pretend they asked a question.",
     'Return only JSON: {"action":"reply|review|skip","reason":"short internal decision summary","subject":"email subject","body":"plain text email or empty for review/skip","quotes":[{"productSku":"exact SKU","variantId":null,"quantity":100}]}.',
     "First determine the customer's actual current request, facts already supplied, what we already sent, and who owes the next action. The authored body is current text; quotedHistory is old evidence, not a new request. Answer the current request before considering qualification. A catalog-only request needs the catalog, not a questionnaire or an exact order quantity.",
+    wholesaleReplyInstruction,
+    customerReplyWordingInstruction,
+    "For wholesale inquiries, choose review when any requested topic needs confirmation by Filazoo. Give the specific unresolved topics in reason. An approved standard policy can only answer the standard-policy portion of an account-specific request.",
     "When catalogDecision.scope is unavailable, say only that a matching current catalog is unavailable from the supplied records. Absence from these records does not prove the company never makes or carries that product. Do not offer materials the customer explicitly excluded or switch to an unrelated catalog.",
     "Keep internal implementation out of the email: never mention supplied records, CRM access, prompts, model decisions or internal rules. Express limitations naturally, for example 'I do not have a current TPU 95A catalog available to share.'",
     "Choose skip for an acknowledgment such as OK/thanks with no new request, unresolved question, order acceptance or other action to perform. Do not restart qualification, ask for monthly volume or resend a catalog just to keep talking. An approval that accepts an order, quote or requested change is actionable and must not be dismissed as an acknowledgment. Choose skip for opt-outs, automatic replies and delivery failures too.",
@@ -51,7 +58,7 @@ export function flowReplyInstruction(config: JsonConfig, catalogAttached: boolea
     "Use a greeting and concise paragraphs. Omit the signature; the server adds it. Do not repeat fulfilled requests or send invoices, place orders or claim anything is shipped, reserved or paid.",
     "Normally use 40-100 words in 1-3 short paragraphs. No headings, numbered steps, checklists, 'Next steps' or generic marketing pitch unless the workflow owner explicitly requests that format. Ask ZERO questions when you can complete the customer's request with supplied information. Otherwise ask at most ONE question for ONE essential missing fact; never bundle product, color, quantity, application and monthly volume into a qualification checklist. Do not repeat questions already answered in the conversation or original form. Preserve requested facts if a longer reply is necessary.",
     "Only use supplied product facts. Never invent products, stock, delivery promises, discounts, shipping costs or prices. Ask a specific question when details are missing.",
-    "The inquiry field is the actual originating lead form, not an email. Use its submitted materials, colors, business type and volume range. Do not ask for information already supplied. A monthly volume range is context, not an exact order quantity. Later customer messages take precedence over the original form. Reminders must retain those known requirements.",
+    "Use the customer's previously supplied materials, colors, business type and volume range from the inquiry context. Do not ask for information already supplied. A monthly volume range is context, not an exact order quantity. Later customer messages take precedence over earlier details. Reminders must retain those known requirements.",
     config.usePrices ? "To quote a unit price, put {{price:1}} in the body for quotes[0], {{price:2}} for quotes[1], etc. Supply exact product SKU, exact variant ID when variants exist, and the customer's quantity. Never choose a default color, infer an order quantity from a monthly volume range, or quote a different item to avoid asking for a missing essential detail. Never write monetary amounts directly. The server resolves prices from current CRM data including currency, MOQ and quantity breaks. Ask one missing fact only when necessary to answer an actual price request." : "Do not quote prices. Leave quotes empty. Disabling prices does not require asking the customer for more information. Fulfill catalog and product-information requests directly. If they request pricing and supplied requirements are sufficient, choose review for a sales colleague to confirm the quote; do not ask them to repeat those requirements.",
     catalogAttached ? "The server will attach the current product catalog PDF. Mention that it is attached." : "No catalog is attached. Do not claim to have attached or sent a catalog or any other document.",
     "Write in English. Always write the subject, greeting and entire email in professional English, regardless of the customer email, CRM interface, saved language setting or manager guidance. Preserve proper names, product names and SKUs exactly.",
@@ -59,16 +66,19 @@ export function flowReplyInstruction(config: JsonConfig, catalogAttached: boolea
   ].join(" ");
 }
 
-export function resolveFlowReply(output: string, products: InvoiceProduct[], usePrices: boolean) {
+export function resolveFlowReply(output: string, products: InvoiceProduct[], usePrices: boolean, wholesaleTopics: readonly WholesaleInquiryTopic[] = []) {
   const plan = flowReplyPlanSchema.parse(JSON.parse(output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")));
   if (plan.action === "skip") throw new FlowReplyNotNeeded();
-  if (plan.action === "review") throw new Error("AI reply needs manual review. Check the customer's latest request for invoice/order work, a complaint, or missing approved business information. No email was sent.");
+  if (plan.action === "review") throw new Error(wholesaleTopics.length && plan.reason
+    ? `Wholesale inquiry needs sales review. ${plan.reason}`
+    : "AI reply needs manual review. Check the customer's latest request for invoice/order work, a complaint, or missing approved business information. No email was sent.");
   if (!plan.subject) throw new Error("AI returned an empty subject. No reply was sent.");
   if (!plan.body) throw new Error("AI returned an empty reply. No email was sent.");
+  plan.body = completeWholesaleReply(plan.body, wholesaleTopics, plan.wholesaleAnswers, true);
   if ((plan.body.match(/[?？]/g) ?? []).length > 1) throw new Error("AI asked too many customer questions. Ask at most one essential missing fact.");
   if (!usePrices && plan.quotes.length) throw new Error("AI tried to quote prices while pricing is disabled.");
   // Money is inserted by the server. Reject common literal money formats in model output.
-  if (/(?:[$€£¥￥]\s*\d|\b(?:USD|EUR|GBP|CNY|RMB)\s*\d|\d[\d,.]*\s*(?:USD|EUR|GBP|CNY|RMB)\b)/i.test(`${plan.subject}\n${plan.body}`))
+  if (hasLiteralReplyAmount(`${plan.subject}\n${plan.body}`))
     throw new Error("AI returned an unverified price. No reply was sent.");
   const prices = plan.quotes.map((quote) => {
     const product = products.find((item) => item.sku === quote.productSku);

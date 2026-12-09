@@ -1,4 +1,4 @@
-export type AiTask = "chat" | "agent" | "email" | "reply" | "tagging" | "workflow" | "research";
+export type AiTask = "chat" | "agent" | "email" | "rewrite" | "reply" | "tagging" | "workflow" | "research";
 export type ModelRoutingInput = { task?: AiTask; userText?: string; complex?: boolean; standard?: boolean; prompt?: string; model?: string; hasImages?: boolean; visionModel?: string };
 
 // Live Gateway catalog and bounded synthetic CRM evaluations, 2026-11-05.
@@ -6,6 +6,7 @@ export const SIMPLE_AI_MODEL = "google/gemini-2.5-flash-lite";
 export const STANDARD_AI_MODEL = "anthropic/claude-haiku-5.5";
 export const COMPLEX_AI_MODEL = "google/gemini-3.5-flash-lite";
 export const RESEARCH_AI_MODEL = "openai/gpt-4.1-mini";
+export const EMAIL_REWRITE_AI_MODEL = "alibaba/qwen3.7-flash";
 export const TAGGING_AI_MODEL = STANDARD_AI_MODEL;
 // Same Responses/tool/JSON interfaces at half Sol's base token price (2026-12-07).
 export const EXPERT_AI_MODEL = "openai/gpt-6.1-terra";
@@ -15,6 +16,7 @@ export const AI_MODEL_PROFILES = {
   [STANDARD_AI_MODEL]: { reasoningEffort: "none" },
   [COMPLEX_AI_MODEL]: { reasoningEffort: "low" },
   [RESEARCH_AI_MODEL]: { reasoningEffort: undefined },
+  [EMAIL_REWRITE_AI_MODEL]: { reasoningEffort: "none" },
   [TAGGING_REVIEW_AI_MODEL]: { reasoningEffort: "low" },
 } as const;
 export const ROUTED_AI_MODELS = Object.keys(AI_MODEL_PROFILES) as Array<keyof typeof AI_MODEL_PROFILES>;
@@ -36,6 +38,7 @@ export function selectAiModel(input: ModelRoutingInput, env: Record<string, stri
   const configured = input.task === "tagging" ? env[input.complex ? "AI_GATEWAY_TAGGING_REVIEW_MODEL" : "AI_GATEWAY_TAGGING_MODEL"] : input.hasImages ? input.visionModel ?? env.AI_GATEWAY_VISION_MODEL : tier === "complex" ? env.AI_GATEWAY_COMPLEX_MODEL : tier === "expert" ? env.AI_GATEWAY_EXPERT_MODEL : input.model ?? env[`AI_GATEWAY_${tier.toUpperCase()}_MODEL`];
   // Old nano-only environment values are intentionally ignored. All selected
   // models must have live pricing and a matching database reservation policy.
-  const model = supported(configured) ? configured : defaults[tier];
+  const allowed = supported(configured) && (configured !== EMAIL_REWRITE_AI_MODEL || (input.task === "rewrite" && tier === "simple"));
+  const model = allowed ? configured : defaults[tier];
   return { model, tier, reasoningEffort: AI_MODEL_PROFILES[model].reasoningEffort };
 }

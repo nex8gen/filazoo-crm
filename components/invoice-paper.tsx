@@ -38,13 +38,11 @@ export function InvoicePaper({ invoice, today, customerView = false }: { invoice
           <span className="invoice-paper-status">{status === "issued" ? "Issued invoice" : status}</span>
         </div>
         <div className="invoice-paper-brand">
-        <BrandMark
-          className="invoice-paper-logo"
-          style={{ width: 145, height: "auto" }}
-          role="img"
-          aria-label="NewAI"
-          aria-hidden={false}
-        />
+          {invoice.workspace_logo_data_url ? (
+            <Image src={invoice.workspace_logo_data_url} alt={`${doc.sellerName} logo`} width={145} height={48} className="invoice-paper-logo invoice-paper-workspace-logo" unoptimized />
+          ) : (
+            <BrandMark className="invoice-paper-logo" style={{ width: 145, height: "auto" }} role="img" aria-label="NewAI" aria-hidden={false} />
+          )}
         </div>
       </header>
 

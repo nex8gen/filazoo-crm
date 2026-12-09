@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectAiModel, needsExpertCrmReasoning, SIMPLE_AI_MODEL, STANDARD_AI_MODEL, COMPLEX_AI_MODEL, EXPERT_AI_MODEL, RESEARCH_AI_MODEL, TAGGING_REVIEW_AI_MODEL } from "../lib/ai/model-routing.ts";
+import { selectAiModel, needsExpertCrmReasoning, SIMPLE_AI_MODEL, STANDARD_AI_MODEL, COMPLEX_AI_MODEL, EXPERT_AI_MODEL, RESEARCH_AI_MODEL, TAGGING_REVIEW_AI_MODEL, EMAIL_REWRITE_AI_MODEL } from "../lib/ai/model-routing.ts";
+
+test("the Qwen override is available only to plain email rewrites", () => {
+  assert.deepEqual(selectAiModel({ task: "rewrite", model: EMAIL_REWRITE_AI_MODEL }, {}), {
+    model: EMAIL_REWRITE_AI_MODEL, tier: "simple", reasoningEffort: "none",
+  });
+  assert.equal(selectAiModel({ task: "email", model: EMAIL_REWRITE_AI_MODEL }, {}).model, SIMPLE_AI_MODEL);
+  assert.equal(selectAiModel({ task: "reply" }, { AI_GATEWAY_COMPLEX_MODEL: EMAIL_REWRITE_AI_MODEL }).model, COMPLEX_AI_MODEL);
+  assert.equal(selectAiModel({ task: "rewrite", model: EMAIL_REWRITE_AI_MODEL, hasImages: true }, {}).model, STANDARD_AI_MODEL);
+});
 import { generateGatewayText } from "../lib/ai/gateway.ts";
 import { classifyAiFailure } from "../lib/ai/failure-server.ts";
 import { parseAiUsage, trackAiUsage } from "../lib/ai/chat-usage.ts";

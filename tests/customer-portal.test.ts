@@ -87,8 +87,11 @@ test("customer passwords use salted scrypt and reject wrong credentials", async 
 });
 test("customer invoice DTO excludes CRM identifiers and payment internals", () => {
   const invoice: Invoice = { id: "id", number: 8, status: "issued", total_minor: 100, paid_minor: 50, revision: 1, created_at: "", updated_at: "", created_by: "staff", source_thread_id: "secret-thread", company_id: "secret-company", customer_portal_url: "secret-key", invoice_payments: [{ id: "payment", amount_minor: 50, paid_on: "2026-10-26", method: "bank", reference: "internal-ref", created_at: "" }], document: { ...blankInvoiceDocument("2026-10-26"), companyId: "secret-company", contactId: "secret-contact", purchaseOrderId: "secret-order", sourceThreadId: "secret-thread", bankAccountId: "secret-bank" } };
-  const text = JSON.stringify(customerInvoice(invoice));
-  for (const secret of ["secret-company", "secret-contact", "secret-order", "secret-thread", "secret-key", "internal-ref", "secret-bank"]) assert.equal(text.includes(secret), false);
+  const logo = "data:image/webp;base64,fixture";
+  const customerView = customerInvoice({ ...invoice, workspace_id: "secret-workspace" }, logo);
+  const text = JSON.stringify(customerView);
+  for (const secret of ["secret-company", "secret-contact", "secret-order", "secret-thread", "secret-key", "internal-ref", "secret-bank", "secret-workspace"]) assert.equal(text.includes(secret), false);
+  assert.equal(customerView.workspace_logo_data_url, logo);
   assert.equal(customerInvoice(invoice).paid_minor, 50);
 });
 test("tracking links accept blanks or HTTPS and reject malformed, executable and insecure URLs without throwing", () => {

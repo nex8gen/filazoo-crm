@@ -4,6 +4,7 @@ import * as requestContext from "../../lib/ai/request-context.ts";
 import * as researchProgress from "../../lib/ai/research-progress.ts";
 import * as providerError from "../../lib/ai/assistant-provider-error.ts";
 import * as aiFailure from "../../lib/ai/failure-server.ts";
+import * as modelRouting from "../../lib/ai/model-routing.ts";
 import { withWorkspaceViewer } from "../../lib/workspace-context.ts";
 import * as credentials from "../../lib/ai/provider-credentials.ts";
 import * as recordPresentation from "../../lib/ai/record-presentation.ts";
@@ -31,6 +32,7 @@ export function policyTestDependency(name: string) {
   if (name === "@/lib/workspace-context") return { withWorkspaceViewer: (viewer: { id: string; workspaceId?: string }, work: () => unknown) => withWorkspaceViewer({ ...viewer, workspaceId: viewer.workspaceId ?? "legacy" }, work) };
   if (name === "@/lib/ai/assistant-provider-error") return providerError;
   if (name === "@/lib/ai/failure-server") return aiFailure;
+  if (name === "@/lib/ai/model-routing") return modelRouting;
   if (/^(?:@\/lib\/|\.\.\/|\.\/)(?:ai-policy)(?:\.ts)?$/.test(name)) return policy;
   if (/^(?:@\/lib\/data\/|\.\.\/data\/|\.\/)(?:ai-settings)(?:\.ts)?$/.test(name)) {
     const allowed = policy.defaultAiPolicy();

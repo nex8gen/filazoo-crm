@@ -7,6 +7,7 @@ import ts from "typescript";
 import * as selection from "../lib/ai/quotation-selection.ts";
 import * as actions from "../lib/ai/agent-actions.ts";
 import * as emailContent from "../lib/email-content.ts";
+import { selectCatalogProducts } from "../lib/ai/catalog-selection.ts";
 import type { WorkspaceAction } from "../lib/ai/workspace-assistant.ts";
 const require = createRequire(import.meta.url);
 const companyId = "15693adc-0bdf-4617-b214-71b1861764a9";
@@ -45,6 +46,19 @@ test("unavailable names and ambiguous grades require clarification rather than s
   assert.ok(!result.productSkus.includes("PLA-PRO"));
   assert.ok(!result.productSkus.includes("PC"));
   assert.ok(!result.productSkus.includes("PA6-CF"));
+});
+
+test("a PLA Pro alias cannot substitute for a requested Plus grade in quotations or catalogs", () => {
+  const inquiry = "Standard PLA+ and/or Tough Pro PLA+ Pro PETG";
+  assert.deepEqual(selection.matchQuotationProducts(inquiry, products), {
+    productSkus: [], ambiguous: [{ term: "PLA Plus", options: [] }, { term: "PETG PRO", options: [] }],
+    excludedSkus: [], excludedTerms: [],
+  });
+  assert.throws(() => selectCatalogProducts({ scope: "selected", productSkus: ["PLA-PRO"] }, products, inquiry), /requested product type is unavailable/);
+  assert.deepEqual(selection.matchQuotationProducts("Please quote Tough Pro PLA+ and separate PLA Pro.", products).productSkus, ["PLA-PRO"]);
+
+  const exactPlus = { sku: "PLA-TOUGH-PRO-PLUS", name: "Tough Pro PLA Plus", material: "PLA", active: true };
+  assert.deepEqual(selection.matchQuotationProducts("Please quote Tough Pro PLA+.", [...products, exactPlus]).productSkus, [exactPlus.sku]);
 });
 
 test("only an explicit user request authorizes the full catalogue, including follow-up corrections", () => {

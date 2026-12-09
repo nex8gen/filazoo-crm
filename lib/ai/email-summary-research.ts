@@ -1,10 +1,27 @@
 import { publicResearchUrl, type CustomerResearch, type ResearchIdentity } from "./customer-research.ts";
 import { parseEmailSummary, type EmailSummary } from "./email-summary.ts";
 import { aiFailure } from "./failure-server.ts";
+import { readAiFailureDiagnostic } from "./failure.ts";
+import { z } from "zod";
 
 export type SummaryResearch = Omit<CustomerResearch, "status"> & {
   status: NonNullable<EmailSummary["research"]>["status"];
 };
+
+const savedResearchSchema = z.object({
+  status: z.enum(["complete", "no_results", "unavailable", "disabled", "no_identity"]),
+  checkedAt: z.string().datetime({ offset: true }),
+  findings: z.string(),
+  sources: z.array(z.object({ id: z.string(), label: z.string(), url: z.string(), recordedAt: z.string() })),
+  queries: z.array(z.string()),
+  warning: z.string().optional(),
+  diagnostic: z.unknown().transform(readAiFailureDiagnostic).optional(),
+});
+
+export function parseSavedEmailResearch(output: string): SummaryResearch {
+  const research = savedResearchSchema.parse(JSON.parse(output));
+  return { ...research, sources: research.sources.filter(source => publicResearchUrl(source.url)) };
+}
 
 export function summaryResearchEvidence(research: SummaryResearch, companyFindings: EmailSummary["companyFindings"]): Pick<EmailSummary, "research" | "companyFindings"> {
   const sources = research.status === "complete" ? research.sources : [];

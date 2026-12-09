@@ -16,14 +16,15 @@ export const shipmentSchema = z.object({
 });
 export type PortalShipment = z.infer<typeof shipmentSchema> & { updated_at?: string };
 export type PortalMessage = { id: string; sender: "customer" | "staff"; body: string; created_at: string };
-export type PortalInvoice = Pick<Invoice, "id" | "number" | "status" | "paid_minor" | "total_minor" | "document" | "creator_name" | "revision" | "created_at" | "updated_at">;
+export type PortalInvoice = Pick<Invoice, "id" | "number" | "status" | "paid_minor" | "total_minor" | "document" | "creator_name" | "revision" | "created_at" | "updated_at" | "workspace_logo_data_url">;
 export type PortalData = ReturnType<typeof import("./portal-design.ts").projectPortalData>;
 export type PortalEntryDesign = Pick<PortalDesign, "accent" | "brandName" | "logoUrl" | "theme"> & {
   website?: Pick<PortalWebsite, "appearance">;
 };
 // Explicitly exclude CRM IDs, source email threads, staff IDs and payment references.
-export function customerInvoice(invoice: Invoice): PortalInvoice {
+export function customerInvoice(invoice: Invoice, workspaceLogo?: string | null): PortalInvoice {
   const { companyId: _company, contactId: _contact, purchaseOrderId: _order, sourceThreadId: _thread, bankAccountId: _bank, ...document } = invoice.document;
   void [_company, _contact, _order, _thread, _bank];
-  return { id: invoice.id, number: invoice.number, status: invoice.status, paid_minor: invoice.paid_minor, total_minor: invoice.total_minor, document, creator_name: invoice.creator_name, revision: invoice.revision, created_at: invoice.created_at, updated_at: invoice.updated_at };
+  return { id: invoice.id, number: invoice.number, status: invoice.status, paid_minor: invoice.paid_minor, total_minor: invoice.total_minor, document, creator_name: invoice.creator_name, revision: invoice.revision, created_at: invoice.created_at, updated_at: invoice.updated_at,
+    ...(workspaceLogo && { workspace_logo_data_url: workspaceLogo }) };
 }
