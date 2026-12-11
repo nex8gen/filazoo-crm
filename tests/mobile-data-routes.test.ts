@@ -25,7 +25,11 @@ const stub = {
     export function mailboxHasSmtp(mailbox) { return Boolean(mailbox); } export function mailboxHasImap(mailbox) { return Boolean(mailbox); }`,
   "@/lib/data/email-state": "export async function patchEmailInboxState(userId, item, change) { state.emailChanges.push([userId, item.id, change]); }",
   "@/lib/data/email-provider-state": "export async function syncProviderState(viewer, id, change) { state.providerChanges.push([viewer.id, id, change]); }",
-  "@/lib/data/manual-email-send": `export async function deliverEmail(_viewer, payload) { state.sent.push(payload); return Response.json({ok: true, saved: true}); }`,
+  "@/lib/data/manual-email-send": `import { emailSendSchema } from "@/lib/email-workbench";
+    export async function deliverEmail(_viewer, payload) {
+      if (!emailSendSchema.safeParse(payload).success) return Response.json({error: "Invalid send payload."}, {status: 400});
+      state.sent.push(payload); return Response.json({ok: true, saved: true});
+    }`,
   "@/lib/data/crm-email-content": `export async function readCrmReceivedEmail(_viewer, id) {
     state.originals.push(id);
     return id === "cached" ? { email: { body: "", html: "<p>Fetched <b>original</b></p>", from: "sender@example.org", to: [{ address: "alias@example.org" }], cc: [{name: "Jo", address: "copy@example.org"}], replyTo: "reply@example.org" } } : null;
@@ -254,6 +258,46 @@ test("compose and reply deliver cleaned formatting with their plain alternative"
     assert.equal(delivery.html, expected);
   }
   assert.equal((await inbox.POST(request("inbox", "POST", { ...compose, html: "x".repeat(300_001) }))).status, 400);
+  assert.equal(state.sent.length, 2);
+});
+
+test("mobile compose and replies send repeated pasted images as stable inline MIME parts", async () => {
+  const gif = "R0lGODlhAQABAAAAACwAAAAAAQABAAA=";
+  const image = `<img src='data:image/gif;base64,${gif}' alt='Logo' onerror='unsafe()'>`;
+  const html = `<p><b>First</b>${image}Then${image}</p><img src="https://example.org/photo.png">`;
+  const body = { mailboxId, text: "First Logo Then Logo", html, requestId };
+  const compose = { ...body, to: "customer@example.org", subject: "Picture" };
+  const reply = { ...body, threadId: messages[0].listConversationKey, messageId: "sender" };
+  for (const payload of [compose, compose, reply]) assert.equal((await inbox.POST(request("inbox", "POST", payload))).status, 200);
+  const cid = `image-${requestId}-0@filazoo.com`;
+  for (const delivery of state.sent as Array<{ text: string; html: string; requestId: string; attachments: unknown[] }>) {
+    assert.equal(delivery.requestId, requestId);
+    assert.equal(delivery.text, body.text);
+    assert.deepEqual(delivery.attachments, [{ content: gif, contentType: "image/gif", filename: "image-1.gif", cid }]);
+    assert.equal(delivery.html.split(`src="cid:${cid}"`).length - 1, 2);
+    assert.match(delivery.html, /<b>First<\/b><img[^>]*>Then<img/);
+    assert.match(delivery.html, /src="https:\/\/example\.org\/photo\.png"/);
+    assert.doesNotMatch(delivery.html, /data:image|onerror/);
+  }
+});
+
+test("mobile paste verifies raster bytes and retains the shared attachment limit", async () => {
+  const types = [
+    ["image/bmp", "424d5a0d000000000000360000002800000001000000010000000100"],
+    ["image/avif", "0000001866747970617669660000000061766966"],
+    ["image/x-icon", "000001000100"],
+    ["image/vnd.microsoft.icon", "000001000100"],
+  ];
+  const image = (mime: string, bytes: string) => `<img src="data:${mime};base64,${Buffer.from(bytes, "hex").toString("base64")}">`;
+  const compose = { mailboxId, text: "Images", requestId, to: "customer@example.org", subject: "Images" };
+  const post = (html: string) => inbox.POST(request("inbox", "POST", { ...compose, html }));
+  assert.equal((await post(types.map(([mime, bytes]) => image(mime, bytes)).join(""))).status, 200);
+  const [sent] = state.sent as Array<{ attachments: Array<{ contentType: string; content: string }> }>;
+  assert.deepEqual(sent.attachments.map((file) => [file.contentType, Buffer.from(file.content, "base64").toString("hex")]), types);
+  assert.equal((await post(image("image/avif", "3c7376673e"))).status, 400);
+  const icons = Array.from({ length: 11 }, (_, i) => image("image/x-icon", "000001000100" + i.toString(16).padStart(2, "0")));
+  assert.equal((await post(icons.slice(0, 10).join(""))).status, 200);
+  assert.equal((await post(icons.join(""))).status, 400);
   assert.equal(state.sent.length, 2);
 });
 

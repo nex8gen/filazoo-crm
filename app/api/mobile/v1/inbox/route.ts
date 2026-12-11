@@ -11,6 +11,8 @@ import { getViewerMailboxes, mailboxHasImap, mailboxHasSmtp, type WorkspaceMailb
 import { deliverEmail } from "@/lib/data/manual-email-send";
 import type { AssignedEmailContacts } from "@/lib/email-access";
 import { emailSubject, replyRecipients, type EmailAddress } from "@/lib/email-addresses";
+import { inlineImageTypes, prepareComposerMessage } from "@/lib/email-composer";
+import { detectEmailFileType } from "@/lib/email-files";
 import { cleanEmailFooter } from "@/lib/email-footer-html";
 import type { InboxEmailItem } from "@/lib/email-inbox";
 import { validProviderFolder } from "@/lib/email-provider";
@@ -276,6 +278,18 @@ export async function PATCH(request: Request) {
   });
 }
 
+function allowComposerDataImage(src: string) {
+  const data = /^data:(image\/[a-z\d.+-]+);base64,([a-z\d+/]+={0,2})$/i.exec(src);
+  if (!data) return false;
+  const type = data[1].toLowerCase();
+  if (!inlineImageTypes.has(type)) return false;
+  const detected = detectEmailFileType(Buffer.from(data[2].slice(0, 88), "base64"));
+  if (detected !== (type === "image/vnd.microsoft.icon" ? "image/x-icon" : type)) {
+    throw new Error("Invalid inline image.");
+  }
+  return true;
+}
+
 export async function POST(request: Request) {
   return withMobileWorkspace(request, async (viewer) => {
     const input = mailWriteInput.safeParse(await request.json().catch(() => null));
@@ -284,8 +298,13 @@ export async function POST(request: Request) {
     try {
       const mailboxes = await getViewerMailboxes(viewer.id);
       if (!mailboxHasSmtp(mailboxes.find((item) => item.id === mailboxId))) return mobileJson({ error: "Mailbox unavailable for sending." }, 404);
-      const html = input.data.html ? cleanEmailFooter(input.data.html).html : undefined;
-      const content = html ? { text, html } : { text };
+      let content;
+      try {
+        const html = input.data.html ? cleanEmailFooter(input.data.html, allowComposerDataImage).html : "";
+        content = html ? prepareComposerMessage(text, html, "", undefined, requestId) : { text };
+      } catch {
+        return mobileJson({ error: "The pasted image is invalid or too large. Choose another image." }, 400);
+      }
       let delivery;
       if ("to" in input.data) {
         delivery = { to: [input.data.to], subject: input.data.subject, ...content, mailboxId, requestId };

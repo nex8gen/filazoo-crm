@@ -3,7 +3,7 @@ import { emailTextHtml, emailSafeStyle, escapeEmailHtml } from "./email-markup.t
 import { footerAssetPattern } from "./email-footer.ts";
 
 /** Rebuild saved footer markup from parsed tokens, never from raw attributes. */
-export function cleanEmailFooter(input: string) {
+export function cleanEmailFooter(input: string, allowDataImage = (src: string) => /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/.test(src)) {
   const allowed = new Set(["div", "p", "br", "b", "strong", "i", "em", "u", "s", "span", "a", "ul", "ol", "li", "table", "tbody", "thead", "tr", "td", "th", "blockquote", "img"]);
   const discard = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "form", "template"]);
   const blocks = new Set(["div", "p", "li", "tr", "blockquote"]);
@@ -17,7 +17,7 @@ export function cleanEmailFooter(input: string) {
       if (!emit) return;
       if (name === "img") {
         const src = attrs.src || "";
-        if (!footerAssetPattern.test(src) && !/^https?:\/\/[^\s]+$/i.test(src) && !/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/.test(src)) return;
+        if (!footerAssetPattern.test(src) && !/^https?:\/\/[^\s]+$/i.test(src) && !allowDataImage(src)) return;
         const width = Number(attrs.width || attrs.style?.match(/(?:^|;)\s*width:\s*(\d+)px/i)?.[1]);
         html += `<img src="${emailTextHtml(src)}" alt="${emailTextHtml(attrs.alt || "Image")}"${width > 0 ? ` width="${Math.min(1200, Math.round(width))}"` : ""} style="max-width:100%;height:auto">`;
         return;
