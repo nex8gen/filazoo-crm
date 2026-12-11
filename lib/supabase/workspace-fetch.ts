@@ -27,6 +27,12 @@ export function workspaceFetch(resolve: () => Promise<Scope | null>, fetcher: ty
     if (["GET", "HEAD"].includes(method.toUpperCase())) {
       return fetchRead(input instanceof Request ? new Request(url, input) : url, options, fetcher);
     }
+    // The stable inbox reader accepts JSON folder descriptors through a POST.
+    // Its serialized arguments can be replayed after a dropped response.
+    if (method.toUpperCase() === "POST" && url.pathname === "/rest/v1/rpc/crm_email_list_page" && typeof init?.body === "string") {
+      return fetchRead(url, { ...options, method, signal: options.signal ?? (input instanceof Request ? input.signal : undefined) }, fetcher,
+        { attemptTimeout: 30_000 });
+    }
     const legacyConflict = (!scope || scope.workspaceId === "legacy") && method.toUpperCase() === "POST"
       && conflict && !conflict.split(",").includes("workspace_id");
     const retryInput = legacyConflict && input instanceof Request ? input.clone() : input;

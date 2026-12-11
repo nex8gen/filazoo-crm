@@ -1,12 +1,13 @@
 import { after } from "next/server";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { WorkspaceViewer } from "@/lib/auth";
 import { getAssignedEmailContacts } from "@/lib/data/email-access";
-import { getEmailInboxPageData } from "@/lib/data/email-pagination";
+import { emailPageRevision, getEmailInboxPageData } from "@/lib/data/email-pagination";
 import { syncProviderState } from "@/lib/data/email-provider-state";
 import { patchEmailInboxState } from "@/lib/data/email-state";
 import { enqueueMailboxSync, runMailSyncWorker, withMailSyncWorkerLease } from "@/lib/data/mail-sync-worker";
-import { mailboxSyncKey } from "@/lib/data/mailbox-sync";
+import { mailboxSyncKey, savedProviderFolders } from "@/lib/data/mailbox-sync";
 import { getViewerMailboxes, mailboxHasImap, mailboxHasSmtp, type WorkspaceMailboxRecord } from "@/lib/data/mailboxes";
 import { deliverEmail } from "@/lib/data/manual-email-send";
 import type { AssignedEmailContacts } from "@/lib/email-access";
@@ -199,8 +200,30 @@ export async function GET(request: Request) {
       const folder = emailFolder.parse(params.get("source"));
       const status = emailStatus.parse(params.get("status"));
       const query = params.get("q")?.trim().slice(0, 300) ?? "";
+      const selected = mailboxes.find((box) => box.id === requestedMailbox.data) ?? defaultViewerMailbox(mailboxes);
+      let revision: string | undefined;
+      let providerFolders: Awaited<ReturnType<typeof savedProviderFolders>> | undefined;
+      // A restricted shared mailbox must re-evaluate contact assignments when it reads a page.
+      if (params.get("conditional") === "1" && selected && (selected.type === "personal" || viewer.role !== "bd_manager")) {
+        providerFolders = await savedProviderFolders(selected);
+        const folders = providerFolders.filter((f) => f.kind !== "inbox").map((f) => [mailboxSyncKey(selected, f.path), f.kind]);
+        const keys = [mailboxSyncKey(selected), ...folders.map(([key]) => key)];
+        try {
+          // Read the revision before the page. A concurrent change can then cause an extra read,
+          // but an older response can never be labeled with the newer revision.
+          const version = await emailPageRevision(viewer, selected, keys);
+          const directory = mailboxes.map((box) => [box.id, box.email, box.type, mailboxHasSmtp(box)]);
+          revision = createHash("sha256").update(JSON.stringify(["mobile-list-v1", viewer.workspaceId, viewer.id, viewer.role,
+            selected.id, directory, keys[0], folders, page, folder, status, query, version])).digest("hex");
+        } catch {
+          // Revision checks are optional. The normal authorized page read can still succeed.
+        }
+        if (revision && params.get("refresh") !== "1" && params.get("revision") === revision) {
+          return mobileJson({ unchanged: true, revision });
+        }
+      }
       const result = await getEmailInboxPageData({ viewer, mailboxes, mailboxId: requestedMailbox.data, mobile: true,
-        request: { page, folder, query, source: status === "unread" ? "unread" : "all" } });
+        providerFolders, request: { page, folder, query, source: status === "unread" ? "unread" : "all" } });
       if (page === 1 && params.get("refresh") === "1") {
         const mailbox = mailboxes.find((item) => item.id === result.selectedMailboxId);
         if (mailbox && mailboxHasImap(mailbox)) after(() => withWorkspaceViewer(viewer, async () => {
@@ -224,6 +247,7 @@ export async function GET(request: Request) {
       }
       return mobileJson({
         canFormatEmail: true,
+        ...(revision ? { revision } : {}),
         mailboxes: result.mailboxes.map(({ id, email, sendConfigured }) => ({ id, email, canSend: viewer.role !== "viewer" && sendConfigured })),
         mailboxId: result.selectedMailboxId,
         messages: [...byThread].filter(([key]) => status === "all" || unread.has(key) === (status === "unread"))

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createClient } from "@supabase/supabase-js";
 import { workspaceFetch } from "../lib/supabase/workspace-fetch.ts";
 
 const url = "https://test.supabase.co/rest/v1/flows?select=id";
@@ -27,6 +28,38 @@ test("a connection lost after headers retries the complete workspace read", asyn
   const response = await request(url);
   assert.deepEqual(await response.json(), [{ id: "complete-flow" }]);
   assert.equal(response.headers.get("Content-Range"), "0-0/1");
+  assert.equal(calls, 2);
+});
+
+test("mailbox page RPC replays the same scoped query once after a gateway or body failure", async () => {
+  const endpoint = "https://test.supabase.co/rest/v1/rpc/crm_email_list_page";
+  const args = { p_mailbox: "test-mailbox", p_thread: null, p_folders: [{ key: "inbox", path: "INBOX" }] };
+  for (const failure of ["gateway", "body"]) {
+    let calls = 0;
+    const read = workspaceFetch(scope, async (input, init) => {
+      assert.equal(String(input), endpoint);
+      assert.equal(init?.method, "POST");
+      assert.equal(init.body, JSON.stringify(args));
+      assert.equal(new Headers(init.headers).get("x-crm-workspace-id"), "workspace-a");
+      assert.equal(new Headers(init.headers).get("x-crm-user-id"), "user-a");
+      if (++calls === 1) return failure === "gateway" ? new Response(null, { status: 503 })
+        : new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("terminated")); } }));
+      return Response.json({ emails: [{ id: "test-message" }] });
+    });
+    const db = createClient("https://test.supabase.co", "test-key", { global: { fetch: read }, db: { retry: false },
+      auth: { persistSession: false, autoRefreshToken: false } });
+    const { data, error } = await db.rpc("crm_email_list_page", args);
+    assert.equal(error, null);
+    assert.deepEqual(data, { emails: [{ id: "test-message" }] });
+    assert.equal(calls, 2);
+  }
+  const caller = new AbortController();
+  let calls = 0;
+  const interrupted = workspaceFetch(scope, async () => { calls++; caller.abort(); throw new TypeError("connection lost"); });
+  await assert.rejects(interrupted(endpoint, { method: "POST", body: JSON.stringify(args), signal: caller.signal }));
+  assert.equal(calls, 1);
+  const write = workspaceFetch(scope, async () => { calls++; return new Response(null, { status: 503 }); });
+  assert.equal((await write(endpoint + "_write", { method: "POST", body: JSON.stringify(args) })).status, 503);
   assert.equal(calls, 2);
 });
 

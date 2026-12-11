@@ -6,7 +6,7 @@ const mailboxId = "a7143cc2-5e09-41d6-8b77-a1d7452f62ec";
 const taskId = "ca45ad17-dd4f-45ff-830d-5dc155df7d9d";
 const requestId = "cfa4615d-4d82-4684-b9e7-83e359f138fc";
 const timestamp = "2026-12-08T12:00:00.000Z";
-const state = { role: "operator", sent: [] as unknown[], taskStatus: "open", taskChanges: [] as unknown[],
+const state = { role: "operator", mailboxType: "personal", dbRevision: "first", sent: [] as unknown[], taskStatus: "open", taskChanges: [] as unknown[],
   providerChanges: [] as unknown[], emailChanges: [] as unknown[], pages: 0, originals: [] as string[],
   sentFilters: [] as unknown[], storedSent: { body: "Sent text", body_html: "<p><b>Sent text</b></p>" } };
 const thread = (id: string, key: string, contact: string, html: string | null = null) => ({ id, listConversationKey: key,
@@ -20,8 +20,9 @@ const stub = {
   "@/lib/mobile/auth": `export function mobileJson(body, status=200) { return Response.json(body, { status, headers: {"Cache-Control":"private, no-store"} }); }
     export async function withMobileWorkspace(_request, handle, roles) { const viewer = {role: state.role, id: "staff"};
       return roles && !roles.includes(viewer.role) ? mobileJson({ error: "Forbidden" }, 403) : handle(viewer); }`,
-  "@/lib/data/email-pagination": `export async function getEmailInboxPageData() { state.pages++; return { emails: messages, mailboxes: [{ id: mailboxId, email: "staff@example.org", sendConfigured: true }], selectedMailboxId: mailboxId }; }`,
-  "@/lib/data/mailboxes": `export async function getViewerMailboxes() { return [{ id: mailboxId, email: "staff@example.org", type: "personal", userId: "staff", isDefault: true }]; }
+  "@/lib/data/email-pagination": `export async function emailPageRevision() { if (!state.dbRevision) throw Error("Unavailable"); return state.dbRevision; }
+    export async function getEmailInboxPageData() { state.pages++; return { emails: messages, mailboxes: [{ id: mailboxId, email: "staff@example.org", sendConfigured: true }], selectedMailboxId: mailboxId }; }`,
+  "@/lib/data/mailboxes": `export async function getViewerMailboxes() { return [{ id: mailboxId, email: "staff@example.org", type: state.mailboxType, userId: "staff", isDefault: true }]; }
     export function mailboxHasSmtp(mailbox) { return Boolean(mailbox); } export function mailboxHasImap(mailbox) { return Boolean(mailbox); }`,
   "@/lib/data/email-state": "export async function patchEmailInboxState(userId, item, change) { state.emailChanges.push([userId, item.id, change]); }",
   "@/lib/data/email-provider-state": "export async function syncProviderState(viewer, id, change) { state.providerChanges.push([viewer.id, id, change]); }",
@@ -36,7 +37,7 @@ const stub = {
   }`,
   "@/lib/data/email-access": "export async function getAssignedEmailContacts() { return null; }",
   "@/lib/data/mail-sync-worker": "export function enqueueMailboxSync() {} export function runMailSyncWorker() {} export function withMailSyncWorkerLease() {}",
-  "@/lib/data/mailbox-sync": "export function loadMailboxMessageContent() {} export function mailboxSyncKey() { return 'inbox-key'; }",
+  "@/lib/data/mailbox-sync": "export function loadMailboxMessageContent() {} export function mailboxSyncKey() { return 'inbox-key'; } export async function savedProviderFolders(){ return []; }",
   "@/lib/data/agent-tasks": "export function createAgentTask() {} export function updateAgentTask(...args) { state.taskChanges.push(args); }",
   "@/lib/data/company-interactions": "export function saveCompanyFollowup() {}",
   "@/lib/data/crm": "export function getCompanyProfile() {}",
@@ -84,6 +85,40 @@ test("inbox signals rich compose support while keeping full message content out 
   assert.equal(canFormatEmail, true);
   assert.equal(previews.length, 2);
   assert.ok(previews.every((item: object) => !("html" in item) && !("body" in item)));
+});
+
+test("conditional polls skip mailbox grouping only for an unchanged, authorized inbox page", async () => {
+  const path = "inbox?conditional=1&mailboxId=" + mailboxId;
+  const read = async (suffix = "") => (await inbox.GET(request(path + suffix))).json();
+  try {
+    const page = await read();
+    assert.match(page.revision, /^[a-f0-9]{64}$/);
+    const same = "&revision=" + page.revision;
+    assert.deepEqual(await read(same), { unchanged: true, revision: page.revision });
+    assert.equal(state.pages, 1);
+    for (const different of ["&page=2", "&q=second", "&source=sent", "&status=unread", "&refresh=1"]) {
+      assert.ok(Array.isArray((await read(same + different)).messages));
+    }
+    state.dbRevision = "changed";
+    assert.notEqual((await read(same)).revision, page.revision);
+    state.dbRevision = "first";
+    state.role = "viewer";
+    assert.notEqual((await read(same)).revision, page.revision);
+    state.role = "bd_manager";
+    state.mailboxType = "workspace";
+    const restricted = await read(same);
+    assert.ok(Array.isArray(restricted.messages));
+    assert.equal(restricted.revision, undefined);
+    state.mailboxType = "personal";
+    state.dbRevision = "";
+    const fallback = await read(same);
+    assert.ok(Array.isArray(fallback.messages));
+    assert.equal(fallback.revision, undefined);
+  } finally {
+    state.dbRevision = "first";
+    state.mailboxType = "personal";
+    state.role = "operator";
+  }
 });
 
 test("plain and oversized messages keep their readable text", async () => {

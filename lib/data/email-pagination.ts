@@ -13,6 +13,7 @@ import { listFollowupActions } from "./email-followup-status";
 import { resolveEmailContentIds } from "../email-content.ts";
 import { getInitials } from "../crm-model.ts";
 import { memberAvatarUrl } from "../member-avatar-url.ts";
+import type { ProviderFolder } from "../email-provider.ts";
 
 export async function emailPageRevision(viewer: WorkspaceViewer, mailbox: WorkspaceMailboxRecord, keys: string[]) {
   const { data, error } = await createSupabaseAdmin().rpc("crm_email_page_revision", { p_actor: viewer.id, p_mailbox: mailbox.id, p_keys: keys, p_personal: mailbox.type === "personal" });
@@ -20,15 +21,16 @@ export async function emailPageRevision(viewer: WorkspaceViewer, mailbox: Worksp
   return String(data);
 }
 
-export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, request: input, thread, mobile = false }: {
+export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, request: input, thread, mobile = false, providerFolders }: {
   viewer: WorkspaceViewer; mailboxes: WorkspaceMailboxRecord[]; mailboxId?: string; request?: Partial<EmailPageRequest>; thread?: string; mobile?: boolean;
+  providerFolders?: ProviderFolder[];
 }): Promise<EmailInboxBackendData> {
   const request = emailPageRequestSchema.parse(input ?? {});
   const sender = defaultViewerMailbox(mailboxes);
   const mailbox = mailboxId ? mailboxes.find(value => value.id === mailboxId) : sender;
   if (mailboxId && !mailbox) throw new Error("Mailbox unavailable.");
   const [folders, actions, automation] = await Promise.all([
-    mailbox ? savedProviderFolders(mailbox) : Promise.resolve([]),
+    providerFolders ?? (mailbox ? savedProviderFolders(mailbox) : []),
     mailbox && !mobile ? listFollowupActions(viewer, mailbox.id, { mailboxes }) : [],
     mobile ? { enabled: false, steps: [] } : getEmailAutomationSettings(viewer, 0),
   ]);
