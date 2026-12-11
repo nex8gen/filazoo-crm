@@ -32,7 +32,7 @@ test("a connection lost after headers retries the complete workspace read", asyn
 });
 
 test("mailbox page RPC replays the same scoped query once after a gateway or body failure", async () => {
-  const endpoint = "https://test.supabase.co/rest/v1/rpc/crm_email_list_page";
+  const endpoint = "https://test.supabase.co/rest/v1/rpc/crm_mobile_email_page";
   const args = { p_mailbox: "test-mailbox", p_thread: null, p_folders: [{ key: "inbox", path: "INBOX" }] };
   for (const failure of ["gateway", "body"]) {
     let calls = 0;
@@ -48,7 +48,7 @@ test("mailbox page RPC replays the same scoped query once after a gateway or bod
     });
     const db = createClient("https://test.supabase.co", "test-key", { global: { fetch: read }, db: { retry: false },
       auth: { persistSession: false, autoRefreshToken: false } });
-    const { data, error } = await db.rpc("crm_email_list_page", args);
+    const { data, error } = await db.rpc("crm_mobile_email_page", args);
     assert.equal(error, null);
     assert.deepEqual(data, { emails: [{ id: "test-message" }] });
     assert.equal(calls, 2);
@@ -70,6 +70,18 @@ test("persistent outages are bounded and never become an empty successful worksp
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { code: "PGRST002" });
   assert.equal(calls, 2);
+});
+
+test("a database-cancelled email page is returned without an immediate replay", async () => {
+  const error = { code: "57014", message: "canceling statement due to statement timeout" };
+  for (const name of ["crm_email_list_page", "crm_mobile_email_page"]) {
+    let calls = 0;
+    const read = workspaceFetch(scope, async () => { calls++; return Response.json(error, { status: 500 }); });
+    const result = await read("https://test.supabase.co/rest/v1/rpc/" + name, { method: "POST", body: "{}" });
+    assert.equal(result.status, 500);
+    assert.deepEqual(await result.json(), error);
+    assert.equal(calls, 1);
+  }
 });
 
 test("permissions, missing relations and invalid requests fail without retrying", async () => {

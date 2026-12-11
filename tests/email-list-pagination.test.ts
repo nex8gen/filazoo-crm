@@ -22,7 +22,7 @@ const box = mailboxes.normalizeMailboxRow({ id: "team", type: "workspace", email
 
 test("email backend pages in PostgreSQL and enriches only returned correspondents", async () => {
   let contextComplete = false;
-  let followupReads = 0, automationReads = 0;
+  let followupReads = 0, automationReads = 0, mobileRpcError = "";
   const calls: Array<[string, Record<string, unknown>]> = [], enriched: unknown[][] = [];
   const items = [{ id: "sent-order", direction: "outbound", subject: "Order", contact: "buyer@example.test", company: "Buyer", companyId: "owned-company", body: "Order body", timestamp: "2026-11-27T00:00:00Z", attachments: [{ filename: "quote.pdf", contentType: "application/pdf", size: 10, content: "PRIVATE_ATTACHMENT_CONTENT" }] }];
   const api = load("../lib/data/email-pagination.ts", {
@@ -30,6 +30,7 @@ test("email backend pages in PostgreSQL and enriches only returned correspondent
     "../email-pagination.ts": pagination, "../lead-inquiries.ts": leads,
     "../supabase/admin.ts": { createSupabaseAdmin: () => ({ rpc: async (name: string, args: Record<string, unknown>) => {
       calls.push([name, args]);
+      if (name === "crm_mobile_email_page" && mobileRpcError) return { data: null, error: { code: mobileRpcError, message: "RPC error" } };
       return { data: { emails: items, revision: "revision", contextComplete, page: 2, total: 61, pageSize: 30, folderCounts: { inbox: 61 }, followupCounts: { all: 0, ai: 0, manual: 0, completed: 0, nurture: 0 } }, error: null };
     } }) },
     "./mailboxes.ts": { mailboxHasImap: () => true, mailboxHasSmtp: () => true },
@@ -54,11 +55,18 @@ test("email backend pages in PostgreSQL and enriches only returned correspondent
   contextComplete = false;
   await api.getEmailInboxPageData({ viewer, mailboxes: [box], mailboxId: "team", mobile: true, thread: "selected-thread" });
   const [name, mobile] = calls.at(-1)!;
-  assert.equal(name, "crm_email_list_page");
+  assert.equal(name, "crm_mobile_email_page");
   assert.equal(mobile.p_thread, "selected-thread");
   assert.equal(mobile.p_actor, "actor");
   assert.equal(mobile.p_owner, "actor");
   assert.deepEqual([followupReads, automationReads, enriched.length], [2, 2, 1], "Mobile skips follow-up, automation and profile lookups");
+  mobileRpcError = "PGRST202";
+  await api.getEmailInboxPageData({ viewer, mailboxes: [box], mailboxId: "team", mobile: true, thread: "selected-thread" });
+  assert.deepEqual(calls.slice(-2).map(([name]) => name), ["crm_mobile_email_page", "crm_email_list_page"]);
+  assert.deepEqual(calls.at(-1)![1], mobile);
+  mobileRpcError = "42501";
+  await assert.rejects(api.getEmailInboxPageData({ viewer, mailboxes: [box], mailboxId: "team", mobile: true }), /RPC error/);
+  assert.equal(calls.at(-1)![0], "crm_mobile_email_page");
 });
 
 test("page API rechecks mailbox access and skips all message reads when the revision is unchanged", async () => {

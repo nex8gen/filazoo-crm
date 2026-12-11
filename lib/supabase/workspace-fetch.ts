@@ -3,6 +3,14 @@ import { fetchTableWrite } from "./write-fetch.ts";
 
 type Scope = { workspaceId: string; userId?: string };
 
+async function retryInboxResponse(response: Response) {
+  if (!response.headers.get("content-type")?.includes("json")) return true;
+  // PostgreSQL already spent the statement budget. Leave the next attempt to
+  // the app's backoff instead of immediately repeating a saturated query.
+  const failure: unknown = await response.clone().json().catch(() => null);
+  return !(failure && typeof failure === "object" && "code" in failure && failure.code === "57014");
+}
+
 /** Database RLS enforces the header; this also adapts legacy upsert conflict targets. */
 export function workspaceFetch(resolve: () => Promise<Scope | null>, fetcher: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
@@ -29,9 +37,9 @@ export function workspaceFetch(resolve: () => Promise<Scope | null>, fetcher: ty
     }
     // The stable inbox reader accepts JSON folder descriptors through a POST.
     // Its serialized arguments can be replayed after a dropped response.
-    if (method.toUpperCase() === "POST" && url.pathname === "/rest/v1/rpc/crm_email_list_page" && typeof init?.body === "string") {
+    if (method.toUpperCase() === "POST" && ["/rest/v1/rpc/crm_mobile_email_page", "/rest/v1/rpc/crm_email_list_page"].includes(url.pathname) && typeof init?.body === "string") {
       return fetchRead(url, { ...options, method, signal: options.signal ?? (input instanceof Request ? input.signal : undefined) }, fetcher,
-        { attemptTimeout: 30_000 });
+        { attemptTimeout: 30_000, retryResponse: retryInboxResponse });
     }
     const legacyConflict = (!scope || scope.workspaceId === "legacy") && method.toUpperCase() === "POST"
       && conflict && !conflict.split(",").includes("workspace_id");

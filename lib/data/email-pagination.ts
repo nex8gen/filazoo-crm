@@ -35,12 +35,22 @@ export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, requ
     mobile ? { enabled: false, steps: [] } : getEmailAutomationSettings(viewer, 0),
   ]);
   const keys = mailbox ? [{ key: mailboxSyncKey(mailbox), path: "INBOX", kind: "inbox" }, ...folders.filter(folder => folder.kind !== "inbox").map(folder => ({ key: mailboxSyncKey(mailbox, folder.path), path: folder.path, kind: folder.kind }))] : [];
-  const { data, error } = mailbox ? await createSupabaseAdmin().rpc(mobile ? "crm_email_list_page" : "crm_email_list_page_snapshot", {
+  const args = mailbox && {
     p_actor: viewer.id, p_mailbox: mailbox.id, p_folders: keys, p_personal: mailbox.type === "personal",
     p_owner: mailbox.type !== "personal" && viewer.role === "bd_manager" ? viewer.id : null,
     p_folder: request.folder, p_query: request.query, p_source: request.source, p_tag: request.tag,
     p_followup: request.followup, p_actions: actions, p_page: request.page, p_thread: thread ?? null,
-    }) : { data: { emails: [], revision: "empty", contextComplete: true, total: 0, page: 1, pageSize: 30, folderCounts: {}, followupCounts: { all: 0, ai: 0, manual: 0, completed: 0, nurture: 0 } }, error: null };
+  };
+  const admin = args && createSupabaseAdmin();
+  const mobilePage = mobile && ["inbox", "all", "sent"].includes(request.folder) && ["all", "unread"].includes(request.source)
+    && !request.tag && request.followup === "all";
+  const rpc = mobilePage ? "crm_mobile_email_page" : mobile ? "crm_email_list_page" : "crm_email_list_page_snapshot";
+  let { data, error } = admin && args ? await admin.rpc(rpc, args)
+    : { data: { emails: [], revision: "empty", contextComplete: true, total: 0, page: 1, pageSize: 30, folderCounts: {}, followupCounts: { all: 0, ai: 0, manual: 0, completed: 0, nurture: 0 } }, error: null };
+  // An environment still applying the migration can serve the same authorized data.
+  if (mobilePage && admin && args && error?.code === "PGRST202") {
+    ({ data, error } = await admin.rpc("crm_email_list_page", args));
+  }
   if (error) throw new Error(`Unable to load saved emails: ${error.message}`);
   const result = data as { emails: Array<InboxEmailItem & { leadRow?: ShopifyInquiryRow | MetaInquiryRow }>; revision: string; contextComplete?: boolean; total: number; page: number; pageSize: number; folderCounts: Record<string, number>; followupCounts: EmailPageInfo["followupCounts"]; syncedAt?: string; inboxError?: string };
   let emails = result.emails.map(item => {
