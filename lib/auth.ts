@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { env, hasSupabaseAuthConfig, hasSupabaseConfig } from "./env.ts";
@@ -86,7 +87,19 @@ export async function readVerifiedWorkspaceSession(claims: VerifiedWorkspaceClai
   return { viewer, member: toMember(viewer, row), requiresMfa: row.mfa_required && !claims.hasSecondFactor };
 }
 
-const getAuthSnapshot = cache(async (): Promise<AuthSnapshot | null> => {
+// Only server code that has verified the bearer session, membership, MFA and
+// subscription may bind a member here. Workspace-only job contexts grant no identity.
+const verifiedMember = new AsyncLocalStorage<WorkspaceViewer>();
+export function withVerifiedMobileMember<T>(member: WorkspaceViewer, read: () => T): T {
+  return verifiedMember.run(member, read);
+}
+
+function getAuthSnapshot(): Promise<AuthSnapshot | null> {
+  const member = verifiedMember.getStore();
+  return member ? Promise.resolve({ member, viewer: member, requiresMfa: false }) : getCookieAuthSnapshot();
+}
+
+const getCookieAuthSnapshot = cache(async (): Promise<AuthSnapshot | null> => {
   if (!hasSupabaseAuthConfig()) return null;
   // Supabase validates JWT expiry against the current time. Explicitly defer
   // that work to the incoming request when Cache Components prerenders a shell.
@@ -101,11 +114,11 @@ const getAuthSnapshot = cache(async (): Promise<AuthSnapshot | null> => {
   return readVerifiedWorkspaceSession(claims, selected.success ? selected.data : null);
 });
 
-export const isMfaPending = cache(async () => (await getAuthSnapshot())?.requiresMfa === true);
-export const getViewer = cache(async (): Promise<AuthViewer | null> => {
+export async function isMfaPending() { return (await getAuthSnapshot())?.requiresMfa === true; }
+export async function getViewer(): Promise<AuthViewer | null> {
   const snapshot = await getAuthSnapshot();
   return snapshot && !snapshot.requiresMfa ? snapshot.viewer : null;
-});
+}
 
 export async function requireViewer(): Promise<AuthViewer> {
   const snapshot = await getAuthSnapshot();
@@ -124,12 +137,12 @@ function assertWorkspaceConfig() {
   }
 }
 
-export const getWorkspaceViewer = cache(async (): Promise<WorkspaceViewer | null> => {
+export async function getWorkspaceViewer(): Promise<WorkspaceViewer | null> {
   const snapshot = await getAuthSnapshot();
   if (!snapshot) return null;
   assertWorkspaceConfig();
   return snapshot.requiresMfa ? null : snapshot.member;
-});
+}
 
 export async function requireWorkspaceMember(allowedRoles?: readonly WorkspaceRole[]): Promise<WorkspaceViewer> {
   const snapshot = await getAuthSnapshot();

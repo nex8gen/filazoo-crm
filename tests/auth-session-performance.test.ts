@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -20,6 +21,7 @@ function load(options: Options = {}) {
   const state = { claims: "claims" in options ? options.claims : claims, row: "row" in options ? options.row : member };
   const exports: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
   const deps: Record<string, unknown> = {
+    "node:async_hooks": { AsyncLocalStorage },
     react: { cache: (fn: () => unknown) => { let value: unknown; let called = false; return () => { if (!options.cache) return fn(); if (!called) { value = fn(); called = true; } return value; }; } },
     "./env.ts": { env: { NEXT_PUBLIC_SUPABASE_URL: "https://test.supabase.co" }, hasSupabaseAuthConfig: () => true, hasSupabaseConfig: () => true },
     "./profile-avatar.ts": { isAvatarPreset }, "./user-preferences.ts": { readUserPreferences },

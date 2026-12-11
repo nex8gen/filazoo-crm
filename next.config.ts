@@ -49,6 +49,8 @@ const nextConfig: NextConfig = {
     "/api/invoices/*/send": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
     "/api/tasks/*/work": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
     "/api/ai/assistant": ["./public/fonts/*.woff", "./public/fonts/noto-sans-sc-regular.otf"],
+    "/api/mobile/v1/ai/chat": ["./public/fonts/*.woff", "./public/fonts/noto-sans-sc-regular.otf"],
+    "/api/mobile/v1/ai/library/*": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
     "/api/ai/assistant/action": ["./public/fonts/*.woff", "./public/fonts/allison-regular.ttf", "./public/fonts/noto-sans-sc-regular.otf", "./public/paid-stamp.png", "./public/catalog-default-product.jpg"],
     "/api/ai/history/*/files": ["./public/fonts/*.woff", "./public/fonts/noto-sans-sc-regular.otf"],
   },
