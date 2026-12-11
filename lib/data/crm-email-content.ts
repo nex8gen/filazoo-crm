@@ -11,7 +11,7 @@ import type { InboxEmailItem } from "../email-inbox.ts";
 
 /** A shared CRM copy grants access only to that exact received Message-ID and sender.
  * No caller-supplied mailbox, UID, owner, or contact can select personal mail. */
-export async function readCrmReceivedEmail(viewer: WorkspaceViewer, id: string, options: { includeContent?: boolean } = {}) {
+export async function readCrmReceivedEmail(viewer: WorkspaceViewer, id: string, options: { includeContent?: boolean; preferOriginalHtml?: boolean; defer?: (work: () => Promise<void>) => void } = {}) {
   const db = createSupabaseAdmin();
   const { data: row } = await db.from("emails").select("id,message_id,owner_id,subject,body,thread_id,created_at,contacts!inner(email)")
     .eq("id", id).eq("direction", "received").maybeSingle().throwOnError();
@@ -48,7 +48,7 @@ export async function readCrmReceivedEmail(viewer: WorkspaceViewer, id: string, 
     const folder = byKey.get(location.mailbox_key)!;
     const original = options.includeContent === false
       ? location.content || { ...fallback, contact: location.contact!, direction: location.direction as "inbound" | "outbound", messageId: location.message_id, attachments: location.attachments }
-      : await loadMailboxMessageContent(mailbox, location.uid, location.uid_validity, folder);
+      : await loadMailboxMessageContent(mailbox, location.uid, location.uid_validity, folder, options);
     if (original.direction !== "inbound" || normalizeMessageId(original.messageId) !== normalizeMessageId(row.message_id) || original.contact.trim().toLowerCase() !== contact.trim().toLowerCase()) continue;
     // Retain the CRM identity/access context. Never expose private mailbox download URLs.
     let html = original.html;
@@ -58,7 +58,7 @@ export async function readCrmReceivedEmail(viewer: WorkspaceViewer, id: string, 
       return { ...attachment, url };
     }) || [];
     html = html ? resolveEmailContentIds(html, attachments) : plainEmailContentHtml(original.body, attachments);
-    return { email: { ...fallback, from: original.from, to: original.to, cc: original.cc, replyTo: original.replyTo, body: original.body, preview: original.preview, html, attachments, inReplyTo: original.inReplyTo, references: original.references },
+    return { email: { ...fallback, bodyLoaded: original.bodyLoaded !== false, from: original.from, to: original.to, cc: original.cc, replyTo: original.replyTo, body: original.body, preview: original.preview, html, attachments, inReplyTo: original.inReplyTo, references: original.references },
       source: { mailbox, folder, uid: location.uid, validity: location.uid_validity } };
   }
   return { email: fallback, source: null };

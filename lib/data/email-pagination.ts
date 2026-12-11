@@ -20,8 +20,8 @@ export async function emailPageRevision(viewer: WorkspaceViewer, mailbox: Worksp
   return String(data);
 }
 
-export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, request: input, thread }: {
-  viewer: WorkspaceViewer; mailboxes: WorkspaceMailboxRecord[]; mailboxId?: string; request?: Partial<EmailPageRequest>; thread?: string;
+export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, request: input, thread, mobile = false }: {
+  viewer: WorkspaceViewer; mailboxes: WorkspaceMailboxRecord[]; mailboxId?: string; request?: Partial<EmailPageRequest>; thread?: string; mobile?: boolean;
 }): Promise<EmailInboxBackendData> {
   const request = emailPageRequestSchema.parse(input ?? {});
   const sender = defaultViewerMailbox(mailboxes);
@@ -29,11 +29,11 @@ export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, requ
   if (mailboxId && !mailbox) throw new Error("Mailbox unavailable.");
   const [folders, actions, automation] = await Promise.all([
     mailbox ? savedProviderFolders(mailbox) : Promise.resolve([]),
-    mailbox ? listFollowupActions(viewer, mailbox.id, { mailboxes }) : Promise.resolve([]),
-    getEmailAutomationSettings(viewer, 0),
+    mailbox && !mobile ? listFollowupActions(viewer, mailbox.id, { mailboxes }) : [],
+    mobile ? { enabled: false, steps: [] } : getEmailAutomationSettings(viewer, 0),
   ]);
   const keys = mailbox ? [{ key: mailboxSyncKey(mailbox), path: "INBOX", kind: "inbox" }, ...folders.filter(folder => folder.kind !== "inbox").map(folder => ({ key: mailboxSyncKey(mailbox, folder.path), path: folder.path, kind: folder.kind }))] : [];
-  const { data, error } = mailbox ? await createSupabaseAdmin().rpc("crm_email_list_page_snapshot", {
+  const { data, error } = mailbox ? await createSupabaseAdmin().rpc(mobile ? "crm_email_list_page" : "crm_email_list_page_snapshot", {
     p_actor: viewer.id, p_mailbox: mailbox.id, p_folders: keys, p_personal: mailbox.type === "personal",
     p_owner: mailbox.type !== "personal" && viewer.role === "bd_manager" ? viewer.id : null,
     p_folder: request.folder, p_query: request.query, p_source: request.source, p_tag: request.tag,
@@ -44,18 +44,18 @@ export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, requ
   let emails = result.emails.map(item => {
     const { leadRow, ...message } = item;
     if (leadRow) return { ...message, ...(item.id.startsWith("shopify-") ? buildShopifyFormInboxItems([leadRow as ShopifyInquiryRow])[0] : buildMetaLeadInboxItems([leadRow as MetaInquiryRow])[0]), company: message.company, companyId: message.companyId };
-    if (message.mailboxKey && message.source === "mailbox") return presentMailboxMessage(message, message.mailboxKey);
+    if (message.mailboxKey && message.source === "mailbox") return mobile ? message : presentMailboxMessage(message, message.mailboxKey);
     // Sent attachments use authorized download endpoints, never raw payload data.
     if (message.id.startsWith("sent-")) {
       message.attachments = message.attachments?.map((attachment, index) => ({ filename: attachment.filename, contentType: attachment.contentType, size: attachment.size, cid: attachment.cid, url: `/api/email/attachments/${message.id.slice(5)}/${index}` }));
-      if (message.html) message.html = resolveEmailContentIds(message.html, message.attachments ?? []);
+      if (!mobile && message.html) message.html = resolveEmailContentIds(message.html, message.attachments ?? []);
     }
     return message;
   });
   const assigned = mailbox?.type !== "personal" && viewer.role === "bd_manager" ? new Map(emails.flatMap(email => email.companyId ? [[email.contact.toLowerCase(), email.companyId] as const] : [])) : null;
   // Older database versions retain the bounded compatibility read. The current
   // RPC already returns visible company/owner fields in the same request.
-  const { companies } = !result.contextComplete && emails.length ? await listInboxCompanies(emails, assigned) : { companies: [] };
+  const { companies } = !mobile && !result.contextComplete && emails.length ? await listInboxCompanies(emails, assigned) : { companies: [] };
   const byEmail = new Map(companies.map(company => [company.email.toLowerCase(), company]));
   emails = emails.map(email => { const company = byEmail.get(email.contact.toLowerCase()); return { ...email, company: company?.name || email.company,
     companyId: company?.id ?? email.companyId, ownerId: company?.ownerId ?? email.ownerId, ownerName: company?.ownerName ?? email.ownerName ?? "Unassigned", ownerInitials: company?.ownerInitials ?? (email.ownerId ? getInitials(email.ownerName ?? "BD Sales Manager") : "—"), ownerAvatarUrl: result.contextComplete && email.ownerId ? memberAvatarUrl(email.ownerId) : company?.ownerAvatarUrl,
@@ -69,6 +69,6 @@ export async function getEmailInboxPageData({ viewer, mailboxes, mailboxId, requ
     mailboxes: mailboxes.map(mailbox => ({ id: mailbox.id, email: mailbox.email, type: mailbox.type, sendConfigured: mailboxHasSmtp(mailbox), inboxConfigured: mailboxHasImap(mailbox) })),
     selectedMailboxId: mailbox?.id ?? null, defaultSenderId: sender?.id ?? null, assignedCustomersOnly: mailbox?.type !== "personal" && viewer.role === "bd_manager",
     emails, providerFolders: folders, automation: { ...automation, queueCount: result.total },
-    pagination: { request: { ...request, page: result.page }, total: result.total, pageSize: result.pageSize, folderCounts: result.folderCounts, followupCounts: result.followupCounts, revision: result.revision },
+    pagination: { request: { ...request, page: result.page }, total: result.total, pageSize: result.pageSize, folderCounts: result.folderCounts, followupCounts: result.followupCounts, revision: result.revision ?? "" },
   };
 }

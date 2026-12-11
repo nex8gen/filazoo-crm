@@ -65,6 +65,18 @@ export async function saveEmailInboxState(userId: string, state: Omit<EmailInbox
     : { categoryChanged: false, previousCategory: null };
 }
 
+export async function patchEmailInboxState(userId: string, email: InboxEmailItem, change: { starred: boolean } | { is_read: boolean } | { folder: EmailFolderState }) {
+  const admin = createSupabaseAdmin();
+  // On the first change, seed flags from the visible message. For an existing
+  // row, update only the chosen field so concurrent edits and reminders survive.
+  await admin.from("email_inbox_state").upsert({
+    user_id: userId, message_key: email.id, starred: email.starred ?? false,
+    is_read: email.read ?? false, folder: email.folder ?? "inbox", follow_up_at: email.followUpAt ?? null,
+  }, { onConflict: "user_id,message_key", ignoreDuplicates: true }).throwOnError();
+  await admin.from("email_inbox_state").update({ ...change, updated_at: new Date().toISOString() })
+    .eq("user_id", userId).eq("message_key", email.id).throwOnError();
+}
+
 export async function getEmailAutomationSettings(viewer: Pick<WorkspaceViewer, "id" | "workspaceId">, queueCount: number, signal?: AbortSignal) {
   // A billing lookup failure must not stop the inbox from opening.
   const { workspaceHasFeature } = await import("../billing/feature-access.ts");

@@ -21,7 +21,7 @@ export function presentMailboxMessage(message: InboxEmailItem, key: string): Inb
   return { ...message, html, attachments, mailboxKey: key };
 }
 
-export async function loadMailboxMessageContent(mailbox: WorkspaceMailboxRecord, uid: number, uidValidity: number, folder = "INBOX", options: { defer?: (work: () => Promise<void>) => void } = {}): Promise<InboxEmailItem> {
+export async function loadMailboxMessageContent(mailbox: WorkspaceMailboxRecord, uid: number, uidValidity: number, folder = "INBOX", options: { defer?: (work: () => Promise<void>) => void; preferOriginalHtml?: boolean } = {}): Promise<InboxEmailItem> {
   const admin = createSupabaseAdmin();
   const key = mailboxSyncKey(mailbox, folder);
   let cached: (InboxEmailItem & { mimeVersion?: number }) | undefined;
@@ -33,8 +33,9 @@ export async function loadMailboxMessageContent(mailbox: WorkspaceMailboxRecord,
   };
   try { cached = options.defer ? await withInboxReadBudget(read) : await read(); }
   catch (error) { if (!options.defer) throw error; }
-  const needsRepair = cached && cached.mimeVersion !== 2 && (!cached.html && /\[cid:/i.test(cached.body || "") || cached.bodyLoaded === false);
+  const needsRepair = cached && (cached.bodyLoaded === false || (cached.mimeVersion !== 2 && !cached.html && (options.preferOriginalHtml || /\[cid:/i.test(cached.body || ""))));
   if (cached && !needsRepair) return presentMailboxMessage(cached, key);
+  const fallback = cached && presentMailboxMessage(options.preferOriginalHtml ? { ...cached, bodyLoaded: false } : cached, key);
   const { receiveMailboxMessages, withMailboxSyncSessions } = await import("../mailbox-imap.ts");
   const folders = folder === "INBOX" || options.defer ? [] : await savedProviderFolders(mailbox);
   let email: InboxEmailItem | undefined;
@@ -42,8 +43,8 @@ export async function loadMailboxMessageContent(mailbox: WorkspaceMailboxRecord,
     const receive = () => receiveMailboxMessages(mailbox, { uids: [uid], uidValidity, headersOnly: false, folder, kind: folders.find((item) => item.path === folder)?.kind || providerFolderKind(folder, []), preferModernTransport: true });
     [email] = options.defer ? await withMailboxSyncSessions(receive, 8000) : await receive();
   }
-  catch (error) { if (cached) return presentMailboxMessage(cached, key); throw error; }
-  if (!email) { if (cached) return presentMailboxMessage(cached, key); throw new Error("This message is no longer available in the mailbox."); }
+  catch (error) { if (fallback) return fallback; throw error; }
+  if (!email) { if (fallback) return fallback; throw new Error("This message is no longer available in the mailbox."); }
   const save = async () => {
     await admin.from("mailbox_sync_state").upsert({ mailbox_key: key }, { onConflict: "mailbox_key", ignoreDuplicates: true }).throwOnError();
     await admin.from("mailbox_message_content").upsert({ mailbox_key: key, uid_validity: uidValidity, uid, content: { ...email, mimeVersion: 2 } }, { onConflict: "mailbox_key,uid_validity,uid" }).throwOnError();

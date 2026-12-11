@@ -22,6 +22,7 @@ const box = mailboxes.normalizeMailboxRow({ id: "team", type: "workspace", email
 
 test("email backend pages in PostgreSQL and enriches only returned correspondents", async () => {
   let contextComplete = false;
+  let followupReads = 0, automationReads = 0;
   const calls: Array<[string, Record<string, unknown>]> = [], enriched: unknown[][] = [];
   const items = [{ id: "sent-order", direction: "outbound", subject: "Order", contact: "buyer@example.test", company: "Buyer", companyId: "owned-company", body: "Order body", timestamp: "2026-11-27T00:00:00Z", attachments: [{ filename: "quote.pdf", contentType: "application/pdf", size: 10, content: "PRIVATE_ATTACHMENT_CONTENT" }] }];
   const api = load("../lib/data/email-pagination.ts", {
@@ -34,8 +35,8 @@ test("email backend pages in PostgreSQL and enriches only returned correspondent
     "./mailboxes.ts": { mailboxHasImap: () => true, mailboxHasSmtp: () => true },
     "./mailbox-sync.ts": { mailboxSyncKey: () => "key", savedProviderFolders: async () => [], presentMailboxMessage: (item: unknown) => item },
     "./inbox-companies.ts": { listInboxCompanies: async (emails: unknown[], assigned: Map<string, string>) => { enriched.push(emails); assert.equal(assigned.get("buyer@example.test"), "owned-company"); return { companies: [] }; } },
-    "./email-followup-status": { listFollowupActions: async () => [] },
-    "./email-state.ts": { getEmailAutomationSettings: async () => ({ enabled: true, steps: [], queueCount: 61 }) },
+    "./email-followup-status": { listFollowupActions: async () => { followupReads++; return []; } },
+    "./email-state.ts": { getEmailAutomationSettings: async () => { automationReads++; return { enabled: true, steps: [], queueCount: 61 }; } },
     "../email-content.ts": { resolveEmailContentIds: (html: string) => html },
   });
   const result = await api.getEmailInboxPageData({ viewer, mailboxes: [box], mailboxId: "team", request: { page: 2, query: "buyer", tag: "New Inquiries" } }) as { emails: unknown[]; pagination: pagination.EmailPageInfo; automation: { enabled: boolean } };
@@ -50,6 +51,14 @@ test("email backend pages in PostgreSQL and enriches only returned correspondent
   contextComplete = true;
   await api.getEmailInboxPageData({ viewer, mailboxes: [box], mailboxId: "team" });
   assert.equal(enriched.length, 1, "Current databases must not make extra company or avatar requests");
+  contextComplete = false;
+  await api.getEmailInboxPageData({ viewer, mailboxes: [box], mailboxId: "team", mobile: true, thread: "selected-thread" });
+  const [name, mobile] = calls.at(-1)!;
+  assert.equal(name, "crm_email_list_page");
+  assert.equal(mobile.p_thread, "selected-thread");
+  assert.equal(mobile.p_actor, "actor");
+  assert.equal(mobile.p_owner, "actor");
+  assert.deepEqual([followupReads, automationReads, enriched.length], [2, 2, 1], "Mobile skips follow-up, automation and profile lookups");
 });
 
 test("page API rechecks mailbox access and skips all message reads when the revision is unchanged", async () => {

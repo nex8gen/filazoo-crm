@@ -105,6 +105,16 @@ test("inbox drafts show the footer once and keep its edited version when AI rewr
   assert.doesNotMatch(ai.html, /Old text footer|Default name/);
 });
 
+test("adding a personal footer retains rich message content and its authored closing", () => {
+  const text = "See our offer.\n\nBest regards,\nAnna";
+  const html = '<p>See our <a href="https://example.org/offer">offer</a>.</p><p>Best regards,<br>Anna</p>';
+  const footer = { html: "<b>Sales department</b>", text: "Sales department" };
+  const result = appendEmailFooter(text, html, footer);
+  assert.equal(result.text, text + "\n\nSales department");
+  assert.ok(result.html?.startsWith(html));
+  assert.match(result.html!, /<b>Sales department<\/b>/);
+});
+
 test("removed or empty footers stay empty, failed saves clean new uploads, and drafts retain earlier images", async () => {
   const f = setup();
   await f.service.saveUserEmailFooter("alice", signature);

@@ -17,9 +17,9 @@ export function withoutComposerFooter(html: string) {
 
 export function appendEmailFooter(text: string, html: string | undefined, footer: EmailFooter | null) {
   if (!footer?.html || /data-email-footer="true"/.test(html || "")) return { text, html };
-  const body = removeStandardSignoff(text);
-  // Generated sign-offs are replaced by the user's footer. Preserve authored HTML
-  // when it has no generated sign-off to replace (including flow tracking).
-  const bodyHtml = body === text.trim() && html ? html : `<div>${emailTextHtml(body)}</div>`;
+  // Generated plain text can include a default sign-off. Formatted drafts
+  // already contain the author's chosen closing and must keep their markup.
+  const body = html ? text.trim() : removeStandardSignoff(text);
+  const bodyHtml = html || `<div>${emailTextHtml(body)}</div>`;
   return { text: [body, footer.text].filter(Boolean).join("\n\n"), html: `${bodyHtml}<br>${footerSection(footer)}` };
 }
