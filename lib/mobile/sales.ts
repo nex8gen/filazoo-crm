@@ -2,6 +2,7 @@ import "server-only";
 import { analyticsDay } from "../analytics-dashboard";
 import type { WorkspaceViewer } from "../auth";
 import { getWorkspaceSettings } from "../data/workspace-settings";
+import { validHomeDate } from "../home";
 import { activeOrderStatuses } from "../purchase-order-overview";
 import { createSupabaseAdmin } from "../supabase/admin";
 import { monthKeys, orderTotals } from "./sales-summary";
@@ -38,11 +39,17 @@ async function readOrders(input: { from?: string; through: string; companyIds?: 
   }
 }
 
-export async function getMobileSalesOverview(viewer: WorkspaceViewer, scope: Scope) {
+export class MobileOverviewDateError extends Error {}
+
+export async function getMobileSalesOverview(viewer: WorkspaceViewer, scope: Scope, requestedThrough?: string) {
   if (scope === "team" && !canReadMobileTeamOverview(viewer)) throw new Error("Team overview is unavailable for this role.");
   const now = new Date();
   const { timezone } = await getWorkspaceSettings();
   const today = analyticsDay(now, timezone);
+  const through = requestedThrough ?? today;
+  if (!validHomeDate(through) || through > today) {
+    throw new MobileOverviewDateError("Choose a valid reporting date up to today.");
+  }
   const ownerId = scope === "mine" ? viewer.id : undefined;
   const db = createSupabaseAdmin();
   let followupQuery = db.from("pipeline").select("company_id,company:companies!inner(source)", { count: "exact", head: true })
@@ -50,11 +57,11 @@ export async function getMobileSalesOverview(viewer: WorkspaceViewer, scope: Sco
     .lte("next_followup_at", now.toISOString());
   if (ownerId) followupQuery = followupQuery.eq("owner_id", ownerId);
   const [orders, followups] = await Promise.all([
-    readOrders({ from: `${today.slice(0, 7)}-01`, through: today, ownerId, confirmedOnly: true }),
+    readOrders({ from: `${through.slice(0, 7)}-01`, through, ownerId, confirmedOnly: true }),
     followupQuery.throwOnError(),
   ]);
   const totals = orderTotals(orders);
-  return { orderValue: totals.length < 2 ? totals[0]?.value ?? 0 : null, currency: totals.length === 1 ? totals[0].currency : null,
+  return { through, today, orderValue: totals.length < 2 ? totals[0]?.value ?? 0 : null, currency: totals.length === 1 ? totals[0].currency : null,
     targetProgress: null, followups: followups.count ?? 0, orderTotals: totals };
 }
 
