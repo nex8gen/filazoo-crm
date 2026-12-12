@@ -22,9 +22,11 @@ type Post = (request: Request) => Promise<Response>;
 /** Invoke the same first-party handler without an HTTP round trip. No client
  * cookies, authorization headers, background-work preferences or CRM page
  * context are forwarded. The caller supplies a member from withMobileWorkspace. */
-function invoke(request: Request, member: WorkspaceViewer, post: Post, body?: string) {
+function invoke(request: Request, member: WorkspaceViewer, post: Post, body: string) {
   const headers = new Headers({ origin: new URL(request.url).origin, "Content-Type": "application/json" });
-  const internal = new Request(request, { headers, ...(body === undefined ? {} : { body }) });
+  // Build from the URL rather than cloning the incoming NextRequest: Turbopack's
+  // Request class can differ from the launcher's, which breaks private-field access.
+  const internal = new Request(request.url, { method: "POST", headers, body });
   return withVerifiedMobileMember(member, () => post(internal));
 }
 
@@ -59,5 +61,11 @@ export async function mobileChatResponse(request: Request, member: WorkspaceView
 }
 
 export async function mobileImageResponse(request: Request, member: WorkspaceViewer, post: Post) {
-  return privateResponse(await invoke(request, member, post));
+  let body: unknown;
+  try { body = await readChatRequestBody(request); }
+  catch (error) {
+    const tooLarge = error instanceof ChatBodyTooLargeError;
+    return mobileJson({ error: tooLarge ? error.message : "Unable to read the request.", code: tooLarge ? "context_limit" : "invalid_input" }, tooLarge ? 413 : 400);
+  }
+  return privateResponse(await invoke(request, member, post, JSON.stringify(body ?? {})));
 }

@@ -23,11 +23,22 @@ const messages = [
   { role: "user", content: "Review this note.", files: [{ name: "note.txt", mediaType: "text/plain", dataUrl: "data:text/plain;base64,dGVzdA==" }] },
 ];
 const source = { id: "S1", label: "Company", url: "https://company.example", recordedAt: "2026-12-11T00:00:00Z" };
-function incoming(body: unknown) {
-  return new Request("https://crm.test/api/mobile/v1/ai/chat", {
+function incoming(body: unknown, path = "/api/mobile/v1/ai/chat") {
+  const real = new Request(`https://crm.test${path}`, {
     method: "POST", headers: { authorization: "Bearer example", cookie: "session=other", "X-AI-Background-Turn": "1" },
     body: JSON.stringify(body),
   });
+  // Next's route launcher can supply a Request whose private fields belong to a
+  // different class than the route bundle's global Request constructor.
+  class LauncherRequest {
+    #state = real;
+    get url() { return this.#state.url; }
+    get method() { return this.#state.method; }
+    get headers() { return this.#state.headers; }
+    get body() { return this.#state.body; }
+  }
+  Object.setPrototypeOf(LauncherRequest.prototype, Request.prototype);
+  return new LauncherRequest() as unknown as Request;
 }
 
 test("Ein chat binds each bearer identity to nested CRM reads and forwards only permitted messages and tools", async t => {
@@ -66,7 +77,7 @@ test("Ein chat binds each bearer identity to nested CRM reads and forwards only 
   const errorResponse = await mobileChatResponse(incoming({ messages }), member, async () => Response.json({ error: "Workspace chat is off" }, { status: 403 }));
   assert.equal(errorResponse.status, 403);
   assert.deepEqual(await errorResponse.json(), { error: "Workspace chat is off" });
-  const image = await mobileImageResponse(incoming({ prompt: "A red spool" }), member, async request => {
+  const image = await mobileImageResponse(incoming({ prompt: "A red spool" }, "/api/mobile/v1/ai/image"), member, async request => {
     assert.equal(await getWorkspaceViewer(), member);
     assert.deepEqual(await request.json(), { prompt: "A red spool" });
     assert.equal(request.headers.get("origin"), "https://crm.test");
