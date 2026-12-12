@@ -7,10 +7,11 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     const scope = params.get("scope") ?? "mine";
     const through = params.get("through") ?? undefined;
+    const from = params.get("from") ?? undefined;
     if (scope !== "team" && scope !== "mine") return mobileJson({ error: "Unknown overview scope." }, 400);
     if (scope === "team" && !canReadMobileTeamOverview(viewer)) return mobileJson({ error: "Team overview is unavailable for this role." }, 403);
     try {
-      const [summary, canAsk] = await Promise.all([getMobileSalesOverview(viewer, scope, through), canAskMobileOverview(viewer, scope)]);
+      const [summary, canAsk] = await Promise.all([getMobileSalesOverview(viewer, scope, through, from), canAskMobileOverview(viewer, scope)]);
       return mobileJson({ ...summary, canAsk });
     } catch (error) {
       if (error instanceof MobileOverviewDateError) return mobileJson({ error: error.message }, 400);
