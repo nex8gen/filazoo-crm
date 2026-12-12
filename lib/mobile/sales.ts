@@ -103,19 +103,21 @@ export async function getMobileSalesOverview(viewer: WorkspaceViewer, scope: Sco
     .or("source.is.null,source.neq.sample_seed", { referencedTable: "company" }).not("stage", "in", "(won,lost)")
     .lte("next_followup_at", now.toISOString());
   if (ownerId) followupQuery = followupQuery.eq("owner_id", ownerId);
-  // The reporting window is the current month through the chosen date; the previous
-  // period is the equal-length window that ends the day before the month starts.
-  const currentFrom = `${through.slice(0, 7)}-01`;
-  const days = Math.round((Date.parse(through) - Date.parse(currentFrom)) / 86400000) + 1;
-  const previousFrom = shiftDay(currentFrom, -days);
-  const previousTo = shiftDay(currentFrom, -1);
+  // Match the CRM home report window: the seven days through the reporting date,
+  // compared with the seven days before them.
+  const windowDays = 7;
+  const currentFrom = shiftDay(through, -(windowDays - 1));
+  const previousFrom = shiftDay(through, -(windowDays * 2 - 1));
+  const previousTo = shiftDay(through, -windowDays);
+  const days = windowDays;
   const [orders, leads, emails, followups] = await Promise.all([
     readOrders({ from: previousFrom, through, ownerId, confirmedOnly: true }),
     readLeadRows({ from: previousFrom, through, ownerId }),
     readSentEmailRows({ from: previousFrom, through, ownerId }),
     followupQuery.throwOnError(),
   ]);
-  const totals = orderTotals(orders.filter(order => order.date >= currentFrom && order.date <= through));
+  const monthStart = `${through.slice(0, 7)}-01`;
+  const totals = orderTotals(orders.filter(order => order.date >= monthStart && order.date <= through));
   const skeleton: { date: string; previousDate: string; current: number; previous: number }[] = Array.from({ length: days }, (_, index) => ({
     date: shiftDay(currentFrom, index),
     previousDate: shiftDay(previousFrom, index),
