@@ -88,7 +88,7 @@ async function readSentEmailRows(input: { from: string; through: string; ownerId
   }
 }
 
-export async function getMobileSalesOverview(viewer: WorkspaceViewer, scope: Scope, requestedThrough?: string) {
+export async function getMobileSalesOverview(viewer: WorkspaceViewer, scope: Scope, requestedThrough?: string, requestedFrom?: string) {
   if (scope === "team" && !canReadMobileTeamOverview(viewer)) throw new Error("Team overview is unavailable for this role.");
   const now = new Date();
   const { timezone } = await getWorkspaceSettings();
@@ -97,27 +97,31 @@ export async function getMobileSalesOverview(viewer: WorkspaceViewer, scope: Sco
   if (!validHomeDate(through) || through > today) {
     throw new MobileOverviewDateError("Choose a valid reporting date up to today.");
   }
+  // Any period can be selected: from the start date through the reporting date,
+  // defaulting to the month through the reporting date like the CRM home report.
+  if (requestedFrom !== undefined && (!validHomeDate(requestedFrom) || requestedFrom > through)) {
+    throw new MobileOverviewDateError("Choose a valid start date on or before the reporting date.");
+  }
+  const currentFrom = requestedFrom ?? `${through.slice(0, 7)}-01`;
+  const days = Math.round((Date.parse(through) - Date.parse(currentFrom)) / 86400000) + 1;
+  if (days > 366) throw new MobileOverviewDateError("Choose a reporting period of one year or less.");
   const ownerId = scope === "mine" ? viewer.id : undefined;
   const db = createSupabaseAdmin();
   let followupQuery = db.from("pipeline").select("company_id,company:companies!inner(source)", { count: "exact", head: true })
     .or("source.is.null,source.neq.sample_seed", { referencedTable: "company" }).not("stage", "in", "(won,lost)")
     .lte("next_followup_at", now.toISOString());
   if (ownerId) followupQuery = followupQuery.eq("owner_id", ownerId);
-  // Match the CRM home report window: the seven days through the reporting date,
-  // compared with the seven days before them.
-  const windowDays = 7;
-  const currentFrom = shiftDay(through, -(windowDays - 1));
-  const previousFrom = shiftDay(through, -(windowDays * 2 - 1));
-  const previousTo = shiftDay(through, -windowDays);
-  const days = windowDays;
+  // The previous period is the equal-length window that ends the day before the
+  // selected period starts, matching the CRM home comparison.
+  const previousFrom = shiftDay(currentFrom, -days);
+  const previousTo = shiftDay(currentFrom, -1);
   const [orders, leads, emails, followups] = await Promise.all([
     readOrders({ from: previousFrom, through, ownerId, confirmedOnly: true }),
     readLeadRows({ from: previousFrom, through, ownerId }),
     readSentEmailRows({ from: previousFrom, through, ownerId }),
     followupQuery.throwOnError(),
   ]);
-  const monthStart = `${through.slice(0, 7)}-01`;
-  const totals = orderTotals(orders.filter(order => order.date >= monthStart && order.date <= through));
+  const totals = orderTotals(orders.filter(order => order.date >= currentFrom && order.date <= through));
   const skeleton: { date: string; previousDate: string; current: number; previous: number }[] = Array.from({ length: days }, (_, index) => ({
     date: shiftDay(currentFrom, index),
     previousDate: shiftDay(previousFrom, index),
