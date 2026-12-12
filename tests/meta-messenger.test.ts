@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildMetaSignature, normalizeMetaPayload, verifyMetaSignature } from "../lib/meta-messenger.ts";
+process.env.NEXT_PUBLIC_APP_URL ??= "https://crm.test";
+process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://meta-timeout.supabase.co";
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??= "sb_publishable_test";
+process.env.SUPABASE_SECRET_KEY ??= "sb_secret_test";
+process.env.META_FACEBOOK_PAGE_ID ??= "page-123";
+process.env.META_FACEBOOK_PAGE_ACCESS_TOKEN ??= "token-123";
+
+const { buildMetaSignature, normalizeMetaPayload, verifyMetaSignature } = await import("../lib/meta-messenger.ts");
 
 test("buildMetaSignature creates the expected Meta HMAC SHA256 digest", () => {
   const body = JSON.stringify({ object: "page" });
@@ -97,4 +104,38 @@ test("normalizeMetaPayload extracts Page leadgen events", () => {
 
 test("normalizeMetaPayload ignores WhatsApp payloads", () => {
   assert.deepEqual(normalizeMetaPayload({ object: "whatsapp_business_account", entry: [] }), { messages: [], leads: [] });
+});
+
+test("Meta Graph status lookups time out instead of hanging the inbox", async (t) => {
+  const workspaceId = "13cd9c30-0847-4c01-aecb-e1a45e292aab";
+  const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+  const timeouts: number[] = [];
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    timeouts.push(ms);
+    return ms === 8_000 ? AbortSignal.abort(new DOMException("The operation timed out.", "TimeoutError")) : originalTimeout(ms);
+  });
+  let graphSignal: AbortSignal | null | undefined;
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("https://graph.facebook.com/")) {
+      graphSignal = init?.signal;
+      assert.ok(graphSignal);
+      graphSignal.throwIfAborted();
+      return Response.json({ id: "page-123", name: "Filazoo" });
+    }
+    if (url.includes("/rest/v1/workspaces")) return Response.json({ is_legacy: true });
+    if (url.includes("/rest/v1/meta_messages") || url.includes("/rest/v1/meta_leads")) return Response.json([]);
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const [{ getMetaInboxData }, { withWorkspaceContext }] = await Promise.all([
+    import("../lib/meta-messenger.ts"),
+    import("../lib/workspace-context.ts"),
+  ]);
+  const result = await withWorkspaceContext(workspaceId, () => getMetaInboxData());
+  assert.ok(timeouts.includes(8_000), "Graph requests should install an 8s deadline");
+  assert.equal(graphSignal?.aborted, true);
+  assert.equal(result.connection.facebookConfigured, false);
+  assert.match(result.connection.error ?? "", /timed out/i);
+  assert.equal(result.dataError, null);
 });

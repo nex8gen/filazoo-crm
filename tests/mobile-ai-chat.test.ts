@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+import { z } from "zod";
 import type { WorkspaceViewer } from "../lib/auth.ts";
+import * as policyRules from "../lib/ai-policy.ts";
+import * as imageInput from "../lib/ai/image-input.ts";
+import * as imageGeneration from "../lib/ai/image-generation.ts";
+import * as failureServer from "../lib/ai/failure-server.ts";
+import * as workspaceContext from "../lib/workspace-context.ts";
 
 const member: WorkspaceViewer = {
   id: "db43847a-b7da-4d0c-9d3e-8e1da4dd650e", role: "operator", email: null, displayName: "Sales",
@@ -65,4 +74,113 @@ test("Ein chat binds each bearer identity to nested CRM reads and forwards only 
   });
   assert.equal(image.headers.get("content-type"), "image/png");
   assert.deepEqual(new Uint8Array(await image.arrayBuffer()), new Uint8Array([1, 2, 3]));
+});
+
+test("mobile AI routes expose image generation only when allowed and proxy generated image bytes", async () => {
+  const { mobileImageResponse } = await import("../lib/mobile/ai.ts");
+  const policy = policyRules.defaultAiPolicy();
+  let viewer: WorkspaceViewer | null = member;
+  let failSettings = false;
+  let generatedPrompt = "";
+  class NoImageGeneratedError extends Error {
+    static isInstance(error: unknown) { return error instanceof NoImageGeneratedError; }
+  }
+  const settings = {
+    requireAiFeature: async (feature: "chat" | "images") => {
+      policyRules.assertAiFeature(policy, feature);
+      if (feature === "images" && !policy.features.chat && !policy.features.agent) {
+        throw new policyRules.AiPolicyError("Workspace AI conversations are disabled.");
+      }
+      return policy;
+    },
+    getAiSettings: async () => {
+      if (failSettings) throw new Error("settings offline");
+      return { policy };
+    },
+  };
+  const bindings: Record<string, unknown> = {
+    zod: { z },
+    ai: {
+      NoImageGeneratedError,
+      createGateway: () => ({ image: (model: string) => model }),
+      generateImage: async ({ prompt }: { prompt: string }) => {
+        generatedPrompt = prompt;
+        return { image: { mediaType: "image/png", uint8Array: new Uint8Array([137, 80, 78, 71]) } };
+      },
+    },
+    "@/lib/auth": { getWorkspaceViewer: async () => viewer, withWorkspaceViewer: workspaceContext.withWorkspaceViewer },
+    "@/lib/ai/budget-server": { IMAGE_GENERATION_MODEL: "test-image-model", budgetedAiImageFetch: () => fetch },
+    "@/lib/ai/failure-server": failureServer,
+    "@/lib/ai/image-generation": imageGeneration,
+    "@/lib/ai/image-input": imageInput,
+    "@/lib/ai/provider-credentials": { resolveGatewayTokenAsync: async () => "test-gateway-token" },
+    "@/lib/ai-policy": policyRules,
+    "@/lib/data/ai-settings": settings,
+    "@/lib/workspace-context": workspaceContext,
+    "@/lib/mobile/auth": {
+      mobileJson: (body: unknown, status = 200) => Response.json(body, {
+        status, headers: { "Cache-Control": "private, no-store", Vary: "Authorization, X-Workspace-Id" },
+      }),
+      withMobileWorkspace: async (request: Request, handle: (viewer: WorkspaceViewer) => Promise<Response>) => {
+        if (!viewer) return Response.json({ error: "Sign in", code: "UNAUTHENTICATED" }, { status: 401 });
+        return workspaceContext.withWorkspaceViewer(viewer, () => handle(viewer));
+      },
+    },
+    "@/lib/mobile/ai": { mobileImageResponse },
+  };
+  function loadRoute(path: string) {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+    const exports: Record<string, unknown> = {};
+    vm.runInNewContext(compiled, {
+      exports,
+      require: (name: string) => {
+        if (name in bindings) return bindings[name];
+        throw new Error(`Unexpected import ${name} in ${path}`);
+      },
+      Request, Response, Headers, URL, Uint8Array, AbortSignal, DOMException, TextDecoder, console,
+    });
+    return exports;
+  }
+  bindings["@/app/api/ai/image/route"] = loadRoute("app/api/ai/image/route.ts");
+  const toolsRoute = loadRoute("app/api/mobile/v1/ai/tools/route.ts") as { GET: (req: Request) => Promise<Response> };
+  const imageRoute = loadRoute("app/api/mobile/v1/ai/image/route.ts") as { POST: (req: Request) => Promise<Response>; maxDuration: number };
+  const imageUrl = "https://crm.test/api/mobile/v1/ai/image";
+  const toolsUrl = "https://crm.test/api/mobile/v1/ai/tools";
+
+  assert.equal(imageRoute.maxDuration, 90);
+  assert.deepEqual(await (await toolsRoute.GET(new Request(toolsUrl))).json(), {
+    chat: true, attachments: true, webSearch: true, createImage: true,
+  });
+
+  viewer = null;
+  assert.equal((await imageRoute.POST(new Request(imageUrl, { method: "POST", body: JSON.stringify({ prompt: "Spool" }) }))).status, 401);
+  viewer = member;
+  const response = await imageRoute.POST(new Request(imageUrl, { method: "POST", body: JSON.stringify({ prompt: "A red spool" }) }));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/png");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.match(response.headers.get("vary") ?? "", /Authorization, X-Workspace-Id/i);
+  assert.equal(generatedPrompt, "A red spool");
+  assert.deepEqual(Array.from(new Uint8Array(await response.arrayBuffer())), [137, 80, 78, 71]);
+
+  policy.features.images = false;
+  assert.deepEqual(await (await toolsRoute.GET(new Request(toolsUrl))).json(), {
+    chat: true, attachments: false, webSearch: true, createImage: false,
+  });
+  assert.equal((await imageRoute.POST(new Request(imageUrl, { method: "POST", body: JSON.stringify({ prompt: "A red spool" }) }))).status, 403);
+
+  policy.features.images = true;
+  policy.features.chat = false;
+  policy.features.webSearch = false;
+  policy.features.agent = true;
+  assert.deepEqual(await (await toolsRoute.GET(new Request(toolsUrl))).json(), {
+    chat: false, attachments: false, webSearch: false, createImage: true,
+  });
+  policy.enabled = false;
+  assert.deepEqual(await (await toolsRoute.GET(new Request(toolsUrl))).json(), {
+    chat: false, attachments: false, webSearch: false, createImage: false,
+  });
+  failSettings = true;
+  assert.equal((await toolsRoute.GET(new Request(toolsUrl))).status, 503);
 });

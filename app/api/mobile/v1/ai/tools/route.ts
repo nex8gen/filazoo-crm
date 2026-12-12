@@ -9,7 +9,7 @@ export function GET(request: Request) {
       return mobileJson({
         chat, attachments: chat && policy.features.images,
         webSearch: chat && policy.features.webSearch,
-        createImage: false,
+        createImage: policy.enabled && policy.features.images && (chat || policy.features.agent),
       });
     } catch {
       return mobileJson({ error: "Unable to verify the workspace AI settings.", code: "session_unavailable" }, 503);

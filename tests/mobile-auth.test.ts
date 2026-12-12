@@ -40,15 +40,30 @@ test("mobile authorization checks verified claims, revocation, MFA, workspace, r
   }
 
   const row = {
-    id: userId, email: "staff@example.invalid", user_metadata: null, role: "viewer", display_name: "CRM Staff",
+    id: userId, email: "staff@example.invalid", user_metadata: {} as Record<string, string>, role: "viewer", display_name: "CRM Staff",
     workspace_id: workspaceId, workspace_name: "Filazoo Test", owner_id: userId, activated_at: "2026-01-01T00:00:00Z",
     subscription_active: true, mfa_required: false,
   };
   let revoked = false;
   let sessionReads = 0;
+  const filename = "eca0fcea-2c2c-44f0-8de5-d80f82321825.webp";
+  const signPath = `/object/sign/profile-avatars/${userId}/${filename}`;
+  const replacement = "efe5f011-79d5-40c3-b937-652aec5e255a.webp";
+  const replacementPath = `/object/sign/profile-avatars/${userId}/${replacement}`;
+  let signRequests = 0;
+  let storageUnavailable = false;
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     assert.equal(url.origin, origin);
+    if (url.pathname.startsWith("/storage/v1/")) {
+      signRequests++;
+      const requestedPath = url.pathname.slice("/storage/v1".length);
+      assert.ok([signPath, replacementPath].includes(requestedPath));
+      assert.equal(JSON.parse(String(init?.body)).expiresIn, 3600);
+      return storageUnavailable
+        ? Response.json({ message: "Object unavailable" }, { status: 404 })
+        : Response.json({ signedURL: `${requestedPath}?token=test` });
+    }
     if (url.pathname === "/auth/v1/.well-known/jwks.json") {
       return Response.json({ keys: [{ ...publicKey.export({ format: "jwk" }), alg: "ES256", kid: keyId, use: "sig" }] });
     }
@@ -88,10 +103,35 @@ test("mobile authorization checks verified claims, revocation, MFA, workspace, r
   assert.equal(session.status, 200);
   assert.match(session.headers.get("vary") ?? "", /Authorization, X-Workspace-Id/i);
   assert.deepEqual(await session.json(), {
-    user: { id: userId, email: row.email, displayName: row.display_name },
+    user: { id: userId, email: row.email, displayName: row.display_name, avatarPreset: "male", avatarUrl: "/avatars/headphones.webp" },
     workspace: { id: workspaceId, name: row.workspace_name, role: "viewer", subscriptionActive: true },
     workspaces: [{ id: workspaceId, name: row.workspace_name, role: "viewer" }],
   });
+
+  async function expectAvatar(preset: string, url: string) {
+    const session = await readMobileSession(request());
+    assert.equal(session.status, 200);
+    const { user } = await session.json();
+    assert.equal(user.avatarPreset, preset);
+    assert.equal(user.avatarUrl, url);
+  }
+
+  row.user_metadata = { avatar_preset: "curly", avatar_path: `${otherWorkspaceId}/${filename}` };
+  await expectAvatar("curly", "/avatars/black-curls.webp");
+  row.user_metadata.avatar_preset = "lavender";
+  await expectAvatar("lavender", "/avatars/lavender.webp");
+  assert.equal(signRequests, 0);
+  row.user_metadata.avatar_path = `${userId}/${filename}`;
+  await expectAvatar("lavender", `${origin}/storage/v1${signPath}?token=test`);
+  assert.equal(signRequests, 1);
+  row.user_metadata.avatar_path = `${userId}/${replacement}`;
+  await expectAvatar("lavender", `${origin}/storage/v1${replacementPath}?token=test`);
+  storageUnavailable = true;
+  await expectAvatar("lavender", "/avatars/lavender.webp");
+  storageUnavailable = false;
+  delete row.user_metadata.avatar_path;
+  await expectAvatar("lavender", "/avatars/lavender.webp");
+  assert.equal(signRequests, 3);
 
   await expectError(await readMobileSession(request(jwt(), otherWorkspaceId)), 403, "WORKSPACE_ACCESS_DENIED");
   await expectError(await withMobileWorkspace(request(), failIfCalled, ["operator"]), 403, "WORKSPACE_ACCESS_DENIED");

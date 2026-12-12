@@ -232,6 +232,7 @@ async function graphRequest(path: string, init?: RequestInit, options?: { token?
         ...init?.headers,
       },
       cache: "no-store",
+      signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(8_000)]),
     });
   } catch (error) {
     return { ok: false as const, error: error instanceof Error ? error.message : "Meta Graph API could not be reached." };

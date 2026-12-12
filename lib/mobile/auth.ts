@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { readVerifiedWorkspaceSession, verifyWorkspaceSessionClaims, type WorkspaceRole, type WorkspaceViewer } from "../auth.ts";
+import { resolveProfileAvatar } from "../data/member-avatars.ts";
 import { env, hasSupabaseConfig } from "../env.ts";
 import { authFetch } from "../supabase/auth-fetch.ts";
 import { createSupabaseControl } from "../supabase/control.ts";
@@ -63,7 +64,8 @@ export async function readMobileSession(request: Request) {
   const snapshot = await authenticate(request);
   if (snapshot instanceof Response) return snapshot;
   const { viewer, member } = snapshot;
-  const { data, error } = await createSupabaseControl().from("workspace_members")
+  const control = createSupabaseControl();
+  const { data, error } = await control.from("workspace_members")
     .select("role,workspaces!inner(id,name)").eq("user_id", viewer.id).not("activated_at", "is", null)
     .order("created_at").order("workspace_id");
   if (error) return sessionUnavailable();
@@ -74,7 +76,11 @@ export async function readMobileSession(request: Request) {
     return workspace && role.success ? [{ id: workspace.id, name: workspace.name, role: role.data }] : [];
   });
   return mobileJson({
-    user: { id: viewer.id, email: viewer.email, displayName: member?.displayName ?? null },
+    user: {
+      id: viewer.id, email: viewer.email, displayName: member?.displayName ?? null,
+      avatarPreset: member?.avatarPreset,
+      avatarUrl: member ? await resolveProfileAvatar(control, viewer.id, viewer.avatarPath, viewer.avatarPreset) : undefined,
+    },
     workspace: member && { id: member.workspaceId, name: member.workspaceName, role: member.role, subscriptionActive: member.subscriptionActive === true },
     workspaces,
   });
