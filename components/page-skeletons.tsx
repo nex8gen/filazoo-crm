@@ -99,15 +99,24 @@ export function FlowEditorSkeleton() {
 }
 
 export function CompanyDetailsSkeleton() {
-  return <LoadingRegion label="Loading company details">
+  return <LoadingRegion label="Loading company overview">
     <Skeleton className="mb-4 h-8 w-36" />
     <div className="mb-6 flex min-w-0 flex-col gap-3 border-b pb-1 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
-      <div className="order-2 flex min-w-0 gap-2 overflow-hidden sm:order-1"><Skeleton className="h-10 w-14 shrink-0" /><Skeleton className="h-10 w-20 shrink-0" /><Skeleton className="h-10 w-20 shrink-0" /><Skeleton className="h-10 w-28 shrink-0" /></div>
+      <div className="order-2 flex min-w-0 gap-2 overflow-hidden sm:order-1">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-10 w-20 shrink-0" />)}</div>
       <div className="order-1 flex items-center gap-3 pb-2 sm:order-2 sm:shrink-0 sm:pb-0"><Skeleton className="size-8 shrink-0 rounded-full" /><Skeleton className="h-5 w-20" /><Skeleton className="h-8 w-28" /></div>
     </div>
-    <div className="flex h-[min(48rem,calc(100dvh-5rem))] min-h-[32rem] flex-col rounded-lg border bg-card p-6">
-      <div className="flex flex-1 flex-col items-center justify-center gap-4"><Skeleton className="size-14 rounded-2xl" /><Skeleton className="h-6 w-48" /><Skeleton className="h-4 w-64 max-w-full" /><div className="grid w-full max-w-lg gap-2 sm:grid-cols-2">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-12 rounded-xl" />)}</div></div>
-      <Skeleton className="mt-6 h-36 w-full shrink-0 rounded-[20px]" />
+    <div className="grid min-w-0 items-start gap-4 rounded-lg bg-card p-4 sm:p-6 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2.75fr)]">
+      <div className="grid gap-4 rounded-xl border p-4">
+        <Skeleton className="h-4 w-32" />
+        <div className="flex items-center gap-3"><Skeleton className="size-10 shrink-0 rounded-full" /><Skeleton className="h-4 w-28 max-w-full" /></div>
+        {Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-9 w-full" />)}
+        <Skeleton className="h-8 w-full" />
+      </div>
+      <div className="grid min-w-0 gap-4">
+        <Skeleton className="h-24 w-full rounded-xl" />
+        <div className="grid gap-4 sm:grid-cols-2"><Skeleton className="h-48 w-full rounded-xl" /><Skeleton className="h-48 w-full rounded-xl" /></div>
+        <Skeleton className="h-36 w-full rounded-xl" />
+      </div>
     </div>
   </LoadingRegion>;
 }

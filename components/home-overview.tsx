@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, Pencil, RefreshCw } from "lucide-react";
 import { HomeDateRange, homeRangeLabel } from "@/components/home-date-range";
 import { useLanguage } from "@/components/language-provider";
@@ -50,7 +50,7 @@ function Change({ current, previous, locale, noPriorLabel, comparisonLabel }: {
   return <span title={comparisonLabel} className={`text-xs font-medium tabular-nums ${change > 0 ? "text-primary" : change < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{label}</span>;
 }
 
-export function HomeOverview({ data, refreshing, onRangeChange, onRefresh }: { data: HomeData; refreshing: boolean; onRangeChange: (range: HomeRange) => void; onRefresh: () => void }) {
+export function HomeOverview({ data, refreshing, onRangeChange, onRefresh, team }: { data: HomeData; refreshing: boolean; onRangeChange: (range: HomeRange) => void; onRefresh: () => void; team?: ReactNode }) {
   const { language, t } = useLanguage();
   const [editing, setEditing] = useState<HomeMetricId | null>(null);
   const preferences = useHomeMetrics(data.preferenceKey);
@@ -149,23 +149,26 @@ export function HomeOverview({ data, refreshing, onRangeChange, onRefresh }: { d
         <button type="button" onClick={onRefresh} disabled={refreshing} aria-label={t("Refresh Home data")} className="home-overview-refresh"><RefreshCw className={`size-3.5 ${refreshing ? "animate-spin motion-reduce:animate-none" : ""}`} /></button>
       </div>
     </div>
-    <div className="home-overview-metrics" data-group="primary">
-      {renderMetric("sales")}
-      <Card size="sm" className={`${surfaces.surface} gap-0 py-0 ring-0`}>
-        <CardContent className="home-overview-metric">
-          <span className="home-overview-label">{t("Yesterday’s sales")}</span>
-          <span className="home-overview-summary">
-            <span className="home-overview-value"><strong>{salesReady ? money.format(currencySales.yesterdaySales / 100) : "—"}</strong></span>
-            {renderSparkline(currencySales.yesterdaySalesTrend, t("Daily sales for the seven days through yesterday"), salesReady)}
-          </span>
-          <time className="text-xs text-muted-foreground" dateTime={sales.yesterdayDate}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(sales.yesterdayDate))}</time>
-        </CardContent>
-      </Card>
-      {renderMetric("averageOrderValue")}
+    <div className="home-overview-content">
+      <div className="home-overview-metrics" data-group="primary">
+        {renderMetric("sales")}
+        <Card size="sm" className={`${surfaces.surface} gap-0 py-0 ring-0`}>
+          <CardContent className="home-overview-metric">
+            <span className="home-overview-label">{t("Yesterday’s sales")}</span>
+            <span className="home-overview-summary">
+              <span className="home-overview-value"><strong>{salesReady ? money.format(currencySales.yesterdaySales / 100) : "—"}</strong></span>
+              {renderSparkline(currencySales.yesterdaySalesTrend, t("Daily sales for the seven days through yesterday"), salesReady)}
+            </span>
+            <time className="text-xs text-muted-foreground" dateTime={sales.yesterdayDate}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(sales.yesterdayDate))}</time>
+          </CardContent>
+        </Card>
+        {renderMetric("averageOrderValue")}
+      </div>
+      <div className="home-overview-metrics" data-group="secondary">
+        {metrics.map((id, index) => renderMetric(id, index))}
+      </div>
+      <HomeSalesTrend points={currencySales.salesTrend} currentLabel={currentLabel} previousLabel={previousLabel} asOf={data.asOf} currency={currency} available={salesReady} bucketDays={report.bucketDays} selectedTo={range.to} previousTo={previousRange.to} />
+      {team}
     </div>
-    <div className="home-overview-metrics" data-group="secondary">
-      {metrics.map((id, index) => renderMetric(id, index))}
-    </div>
-    <HomeSalesTrend points={currencySales.salesTrend} currentLabel={currentLabel} previousLabel={previousLabel} asOf={data.asOf} currency={currency} available={salesReady} bucketDays={report.bucketDays} selectedTo={range.to} previousTo={previousRange.to} />
   </section>;
 }

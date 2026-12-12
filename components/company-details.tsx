@@ -10,22 +10,26 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import type { CompanyDetails as CompanyDetailsType } from "@/lib/types";
 import "./company-details.css";
 
-export function CompanyDetails({ details, canWrite }: { details: CompanyDetailsType; canWrite: boolean }) {
+export function CopyCompanyEmailButton({ email }: { email: string }) {
+  async function copyEmail() {
+    try {
+      await navigator.clipboard.writeText(email);
+      toast.success("Email copied.");
+    } catch {
+      toast.error("Could not copy the email. Please select and copy it manually.");
+    }
+  }
+
+  return <Button type="button" variant="outline" size="icon-xs" aria-label="Copy business email" title="Copy email" onClick={copyEmail}><Copy /></Button>;
+}
+
+export function CompanyDetails({ details, canWrite, onCompose }: { details: CompanyDetailsType; canWrite: boolean; onCompose?: () => void }) {
   const company = details.company;
   const contactName = company.contact === "No contact yet" ? "" : company.contact;
   const contactRole = company.contactRole === "Role not confirmed" ? "" : company.contactRole;
   const summary = company.summary === "This company has not been profiled yet." ? "" : company.summary;
   const initials = contactName.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase();
   const fieldProps = { companyId: company.id, canWrite };
-
-  async function copyEmail() {
-    try {
-      await navigator.clipboard.writeText(company.email);
-      toast.success("Email copied.");
-    } catch {
-      toast.error("Could not copy the email. Please select and copy it manually.");
-    }
-  }
 
   return <div className="company-details-overview">
     <div className="company-overview-surface">
@@ -54,8 +58,8 @@ export function CompanyDetails({ details, canWrite }: { details: CompanyDetailsT
           <div className="company-contact-email">
             <CompanyInlineField {...fieldProps} name="contactEmail" label="Business email" value={company.email} placeholder="+ Add email" important />
             {company.email ? <div className="company-contact-actions">
-              <Button type="button" variant="outline" size="icon-xs" aria-label="Copy business email" title="Copy email" onClick={copyEmail}><Copy /></Button>
-              {canWrite ? <Link href={`/companies/${encodeURIComponent(company.id)}?tab=email&compose=1`} className={buttonVariants({ variant: "outline", size: "icon-xs" })} aria-label="Compose email to primary contact" title="Compose email"><Mail /></Link> : null}
+              <CopyCompanyEmailButton email={company.email} />
+              {canWrite ? <Link href={`/companies/${encodeURIComponent(company.id)}?tab=conversations&compose=1`} className={buttonVariants({ variant: "outline", size: "icon-xs" })} aria-label="Compose email to primary contact" title="Compose email" onClick={onCompose}><Mail /></Link> : null}
             </div> : null}
           </div>
         </div>

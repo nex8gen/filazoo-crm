@@ -36,7 +36,7 @@ function fixture(): MessengerInboxData {
   };
 }
 
-async function mount(data = fixture(), wide = false) {
+async function mount(data = fixture(), wide = false, initialThreadId?: string) {
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }) });
   const requests: Array<{ url: string; init: RequestInit; resolve: (value: Response) => void }> = [];
   const launches: Array<{ mode: string; prompt: string; submit: boolean }> = [];
@@ -74,8 +74,8 @@ async function mount(data = fixture(), wide = false) {
   });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  const Component = moduleExports.MessengerInbox as React.ComponentType<{ data: MetaInboxData }>;
-  await React.act(() => root.render(React.createElement(Component, { data })));
+  const Component = moduleExports.MessengerInbox as React.ComponentType<{ data: MessengerInboxData; initialThreadId?: string }>;
+  await React.act(() => root.render(React.createElement(Component, { data, initialThreadId })));
   const button = (label: string, scope: ParentNode = host) => {
     const match = [...scope.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.getAttribute("aria-label") === label || item.textContent?.trim() === label);
     assert.ok(match, "Missing button: " + label);
@@ -104,6 +104,19 @@ async function mount(data = fixture(), wide = false) {
     async close() { await React.act(() => root.unmount()); host.remove(); },
   };
 }
+
+test("a company conversation opens the exact thread on small screens", async () => {
+  const data = fixture();
+  const ui = await mount(data, false, data.threads[1].id);
+  try {
+    const workspace = ui.host.querySelector(".messenger-workspace")!;
+    assert.equal(workspace.getAttribute("data-reading"), "true");
+    assert.equal(workspace.hasAttribute("data-ai-conversation-id"), false);
+    assert.match(ui.host.textContent!, /Do you ship internationally\?/);
+    assert.doesNotMatch(ui.host.textContent!, /Draft with AI/);
+    assert.equal(ui.editor().disabled, true, "A reply requires the thread's original WhatsApp sender.");
+  } finally { await ui.close(); }
+});
 
 test("channels keep the requested order and WhatsApp status is independent of Meta setup", async () => {
   const ui = await mount();

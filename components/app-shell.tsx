@@ -27,11 +27,11 @@ const loadAiAssistant = () => import("@/components/workspace-ai-assistant");
 const WorkspaceAiAssistant = lazy(() => loadAiAssistant().then((module) => ({ default: module.WorkspaceAiAssistant })));
 
 const WorkspaceCommandMenu = dynamic(() => import("@/components/workspace-command-menu").then((module) => module.WorkspaceCommandMenu));
-// These controls read browser state and fetch their data after hydration. Keep
-// them out of the initial page scripts so the main workspace renders first.
-const AiLauncher = dynamic(() => import("@/components/ai-launcher").then(module => module.AiLauncher), { ssr: false });
+// Keep these controls in separate chunks while allowing their initial UI to render on the server.
+const AiLauncher = dynamic(() => import("@/components/ai-launcher").then(module => module.AiLauncher), {
+  loading: () => null,
+});
 const FlowActivityBell = dynamic(() => import("@/components/flow-activity-bell").then(module => module.FlowActivityBell), {
-  ssr: false,
   loading: () => <span aria-hidden="true" className="inline-block size-8 shrink-0" />,
 });
 

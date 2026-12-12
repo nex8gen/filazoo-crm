@@ -39,7 +39,7 @@ const fixture: CompanyDetails = {
   commerce: commerceDefaults({ address: "Billing office", shippingAddress: "Warehouse", email: "billing@example.com", currency: "EUR", termsDays: 30 }), contacts: [], activity: [],
 };
 
-async function mount(canWrite = true) {
+async function mount(canWrite = true, overview = false) {
   const calls: Array<{ companyId: string; patch: Record<string, unknown> }> = [];
   const schedules: Array<{ companyId: string; dueAt: string }> = [];
   const notices: string[] = [];
@@ -73,12 +73,20 @@ async function mount(canWrite = true) {
   deps["@/components/company-profile-fields"] = load("components/company-profile-fields.tsx", deps);
   deps["@/components/company-followup-bar"] = load("components/company-followup-bar.tsx", deps);
   deps["@/components/company-commerce-fields"] = load("components/company-commerce-fields.tsx", deps);
-  const { CompanyDetails: Component } = load<{ CompanyDetails: React.ComponentType<{ details: CompanyDetails; canWrite: boolean }> }>("components/company-details.tsx", deps);
+  type ProfileComponent = React.ComponentType<{ details: CompanyDetails; canWrite: boolean }>;
+  const detailsModule = load<{ CompanyDetails: ProfileComponent }>("components/company-details.tsx", deps);
+  let Component = detailsModule.CompanyDetails;
+  if (overview) {
+    deps["@/components/company-details"] = detailsModule;
+    deps["@/components/company-avatar"] = { CompanyAvatar: () => null };
+    deps["@/components/ui/card"] = load("components/ui/card.tsx", deps);
+    Component = load<{ CompanyOverviewPanel: ProfileComponent }>("components/company-overview-panel.tsx", deps).CompanyOverviewPanel;
+  }
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const render = async (details = fixture) => { await React.act(async () => root.render(React.createElement(Component, { details, canWrite }))); };
   await render();
-  return { calls, schedules, notices, render, copied: () => copied, fail: () => { result = { error: "Duplicate email" }; }, offline: () => { throws = true; }, succeed: () => { result = { success: "Saved" }; throws = false; }, defer: () => { gate = new Promise(resolve => { release = resolve; }); }, release: () => release(), close: async () => { await React.act(async () => root.unmount()); host.remove(); } };
+  return { host, calls, schedules, notices, render, copied: () => copied, fail: () => { result = { error: "Duplicate email" }; }, offline: () => { throws = true; }, succeed: () => { result = { success: "Saved" }; throws = false; }, defer: () => { gate = new Promise(resolve => { release = resolve; }); }, release: () => release(), close: async () => { await React.act(async () => root.unmount()); host.remove(); } };
 }
 
 const click = async (selector: string) => { const element = document.querySelector<HTMLElement>(selector); assert.ok(element, selector); await React.act(async () => element.click()); };
@@ -89,6 +97,53 @@ const type = async (selector: string, value: string) => {
   await React.act(async () => { Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(element, value); element.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
 };
 const submit = async (selector: string) => { await React.act(async () => document.querySelector(selector)!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }))); };
+
+test("Overview edits company details inside its tab and restores focus on Back", async () => {
+  const ui = await mount(true, true);
+  try {
+    const overview = ui.host.querySelector<HTMLElement>('[data-company-overview-view="overview"]')!;
+    const trigger = [...overview.querySelectorAll("button")].find(button => button.textContent?.trim() === "Edit details")!;
+    assert.ok(trigger);
+    assert.match(overview.textContent!, /Basic information.*Shopify.*moab1901@gmail.com/);
+    assert.equal(ui.host.querySelector('[aria-label="Edit Company name"]'), null);
+    overview.scrollTop = 72;
+    await React.act(async () => trigger.click());
+    const details = ui.host.querySelector<HTMLElement>('section[data-company-overview-view="details"]')!;
+    assert.match(details.textContent!, /Edit company details.*Billing details.*Shipping details.*Account notes/);
+    assert.equal(overview.hidden, true);
+    assert.equal(details.scrollTop, 0);
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    const back = details.querySelector('[aria-label="Back to overview"]');
+    assert.ok(back);
+    assert.equal(document.activeElement, back);
+    await click('[aria-label="Edit Company name"]');
+    await type('input[name="name"]', "Updated company");
+    await submit('form[aria-label="Edit Company name"]');
+    assert.deepEqual(ui.calls, [{ companyId: fixture.company.id, patch: { name: "Updated company" } }]);
+    overview.scrollTop = 0;
+    await click('[aria-label="Back to overview"]');
+    assert.equal(ui.host.querySelector('[data-company-overview-view="details"]'), null);
+    assert.equal(overview.hidden, false);
+    assert.equal(overview.scrollTop, 72);
+    assert.equal(document.activeElement, trigger);
+  } finally { await ui.close(); }
+});
+
+test("read-only viewers can open company details in Overview and return with Escape", async () => {
+  const ui = await mount(false, true);
+  try {
+    const trigger = [...ui.host.querySelectorAll("button")].find(button => button.textContent?.trim() === "View details")!;
+    assert.ok(trigger);
+    await React.act(async () => trigger.click());
+    const details = ui.host.querySelector('[data-company-overview-view="details"]')!;
+    assert.match(details.textContent!, /Company details.*Billing office.*Warehouse/);
+    assert.equal(details.querySelector('.company-property-value, button[type="submit"]'), null);
+    await React.act(async () => document.activeElement!.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(ui.host.querySelector('[data-company-overview-view="details"]'), null);
+    assert.equal(document.activeElement, trigger);
+    assert.equal(ui.calls.length, 0);
+  } finally { await ui.close(); }
+});
 
 test("billing, shipping and notes are separate always-visible sections with readable values", async () => {
   const ui = await mount();
@@ -247,7 +302,7 @@ test("contact actions copy the email and open the existing compose flow; viewers
   try {
     await click('[aria-label="Copy business email"]');
     assert.equal(ui.copied(), fixture.company.email);
-    assert.equal(document.querySelector('[aria-label="Compose email to primary contact"]')!.getAttribute("href"), `/companies/${fixture.company.id}?tab=email&compose=1`);
+    assert.equal(document.querySelector('[aria-label="Compose email to primary contact"]')!.getAttribute("href"), `/companies/${fixture.company.id}?tab=conversations&compose=1`);
   } finally { await ui.close(); }
   const viewer = await mount(false);
   try {

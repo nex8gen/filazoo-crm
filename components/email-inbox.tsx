@@ -56,7 +56,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import type { InvoiceEmailContext } from "@/components/invoice-create-dialog";
 import { mergeInvoiceAttachment } from "@/lib/invoice-pdf-meta";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   Archive, ArrowLeft, ChevronLeft, ChevronRight, PanelRight, MailOpen, CalendarClock, Check,
   Clock3, FileText, Filter, Forward, Inbox, Languages, Mail, MoreHorizontal,
@@ -74,7 +74,11 @@ import { InboxCalculator } from "@/components/inbox-calculator";
 import { EmailAttachmentMenu } from "@/components/email-attachment-menu";
 import { fillLibraryTemplate, loadLibraryEmailItem } from "@/lib/document-email";
 import type { LibraryDocument } from "@/lib/documents";
-import { EmailMessageList } from "@/components/email-message-list";
+import { EmailMessageList, type MessageListThread } from "@/components/email-message-list";
+import { CompanyChannelIcon, companyChannelLabels } from "@/components/company-conversation-channels";
+import { CompanyMessageReader } from "@/components/company-message-reader";
+import { emailConversationChannel, messageConversationChannel, type CompanyConversationChannel } from "@/lib/company-conversation-channels";
+import type { MessengerThread } from "@/lib/messenger";
 import { EmailAiSummary } from "@/components/email-ai-summary";
 import { EmailFollowupPanel } from "@/components/email-followup-panel";
 import { EmailFollowupFilters } from "@/components/email-followup-filters";
@@ -282,6 +286,7 @@ export function EmailInboxWorkspace({
   canCreateInvoices = false,
   invoiceViewer,
   companyScope,
+  companyMessages,
   initialAgentDraft,
   initialLibraryItem,
   initialLibraryRequest,
@@ -322,6 +327,7 @@ export function EmailInboxWorkspace({
   canCreateInvoices?: boolean;
   invoiceViewer?: { id: string; role: string };
   companyScope?: CompanyEmailScope;
+  companyMessages?: { threads: MessengerThread[]; unavailable: boolean };
   assignedCustomersOnly?: boolean;
   onMailboxChange?: (mailboxId: string) => void;
   onMailboxSnapshot?: (mailboxId: string | null, emails: EmailWorkspaceItem[], readFailed?: boolean, partial?: boolean, pagination?: EmailPageInfo) => void;
@@ -379,6 +385,10 @@ export function EmailInboxWorkspace({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [page, setPage] = useState(initialPage?.request.page ?? 1);
   const [search, setSearch] = useState(initialPage?.request.query ?? "");
+  const [companyChannel, setCompanyChannel] = useState<CompanyConversationChannel | "all">("all");
+  const [companyThreadId, setCompanyThreadId] = useState("");
+  const [companyReadThrough, setCompanyReadThrough] = useState<Record<string, string>>({});
+  const [refreshingConversations, startConversationRefresh] = useTransition();
   const [searchResults, setSearchResults] = useState<EmailWorkspaceItem[]>([]);
   const [searchStatus, setSearchStatus] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<Category | null>((initialPage?.request.tag as Category) || null);
@@ -805,17 +815,34 @@ export function EmailInboxWorkspace({
   const actionView = useMemo(() => followupView(scopedConversations, followupGroups, followupFilter), [scopedConversations, followupGroups, followupFilter]);
   const followupFilterCounts = paginated ? pageSnapshot.pagination.followupCounts : actionView.counts;
   const visible = paginated ? [...conversations].sort((a, b) => Date.parse(b.latest.timestamp) - Date.parse(a.latest.timestamp) || a.id.localeCompare(b.id)) : folder === "followup" ? actionView.conversations : folderConversations;
+  const companyRows = useMemo(() => {
+    if (!companyScope) return null;
+    const query = search.trim().toLowerCase();
+    const linked = (companyMessages?.threads ?? []).flatMap((thread): MessageListThread[] => {
+      if (companyChannel !== "all" && messageConversationChannel(thread) !== companyChannel) return [];
+      const readThrough = companyReadThrough[thread.id];
+      const unread = readThrough ? thread.messages.some(message => message.direction === "inbound" && message.createdAt > readThrough) : thread.unread > 0;
+      if (folder === "unread" && !unread) return [];
+      if (query && ![thread.customer, thread.customerId, thread.contextLabel, ...thread.messages.map(message => message.body)].some(value => value?.toLowerCase().includes(query))) return [];
+      return [{ id: `message:${thread.id}`, thread, unread }];
+    });
+    const emailRows = companyChannel === "all" ? visible : visible.filter(item => emailConversationChannel(item.messages) === companyChannel);
+    const rows: Array<EmailConversation | MessageListThread> = [...emailRows, ...linked];
+    return rows.sort((a, b) => Date.parse("thread" in b ? b.thread.updatedAt : b.latest.timestamp)
+      - Date.parse("thread" in a ? a.thread.updatedAt : a.latest.timestamp) || a.id.localeCompare(b.id));
+  }, [companyScope, companyMessages, companyChannel, companyReadThrough, folder, search, visible]);
+  const selectedMessageThread = companyMessages?.threads.find(thread => thread.id === companyThreadId);
   const selectedConversation = visible.find((item) => item.messages.some((email) => email.id === selectedId));
   const selected = selectedConversation?.latest;
   const reading = mobileReading && Boolean(selected);
   const pageSize = 30;
-  const totalConversations = paginated ? pageSnapshot.pagination.total : visible.length;
+  const totalConversations = paginated ? pageSnapshot.pagination.total : companyRows?.length ?? visible.length;
   const pageCount = Math.max(1, Math.ceil(totalConversations / pageSize));
   const currentPage = paginated ? pageSnapshot.pagination.request.page : Math.min(page, pageCount);
   const pageItems = paginated ? visible : visible.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const checkedVisible = visible.filter((item) => checkedIds.has(item.id));
   const allPageChecked = pageItems.length > 0 && pageItems.every((item) => checkedIds.has(item.id));
-  const selectionScope = [folder, search, sourceFilter, categoryFilter, followupFilter].join("|");
+  const selectionScope = [folder, search, sourceFilter, categoryFilter, followupFilter, companyChannel].join("|");
   const [previousScope, setPreviousScope] = useState(selectionScope);
   if (selectionScope !== previousScope) {
     setPreviousScope(selectionScope);
@@ -1207,7 +1234,7 @@ export function EmailInboxWorkspace({
   function openConversation(item: EmailConversation) {
     setMobileReading(true);
     const position = visible.indexOf(item);
-    if (!paginated && position >= 0) setPage(Math.floor(position / pageSize) + 1);
+    if (!companyScope && !paginated && position >= 0) setPage(Math.floor(position / pageSize) + 1);
     if (!companyScope && !mobileReading && window.matchMedia("(min-width: 1600px)").matches) setDetailsOpen(true);
     const email = item.latest;
     if (item.id !== selectedConversation?.id) clearReplyComposer();
@@ -1221,6 +1248,14 @@ export function EmailInboxWorkspace({
         setNotice(error.message);
       });
     }
+  }
+
+  function markCompanyThreadRead(thread: MessengerThread) {
+    setCompanyReadThrough(current => ({ ...current, [thread.id]: thread.updatedAt }));
+  }
+
+  function refreshCompanyConversations() {
+    startConversationRefresh(() => router.refresh());
   }
 
   async function setCategory(category: Category | null) {
@@ -1674,7 +1709,6 @@ export function EmailInboxWorkspace({
     <div data-ai-mailbox-id={selectedMailboxId || undefined} data-ai-email-id={reading ? selected?.id : undefined} data-ai-company-id={reading ? selected?.companyId || undefined : companyScope?.id} className={`email-workspace flex min-w-0 flex-col overflow-hidden bg-background ${companyScope ? "company-email-workspace min-h-0 flex-1" : "h-full min-h-0 border-t"}`}>
       {notice ? <NotificationToast tone="message">{notice}</NotificationToast> : null}
       {footerError && (replyExpanded || composeOpen) ? <NotificationToast>{footerError}</NotificationToast> : null}
-      {companyScope ? <h3 className="sr-only">Customer mailbox</h3> : null}
       {!companyScope ? <><PageHeaderDetails>
         <nav aria-label="Email accounts" className="flex min-w-0 items-center gap-5 overflow-x-auto">
         {(["personal", "workspace"] as const).map(type => mailboxes.some(mailbox => mailbox.type === type) ? <div key={type} className="flex shrink-0 items-center gap-2.5"><span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">{type === "personal" ? <UserRound className="size-3.5" /> : <UsersRound className="size-3.5" />}{type === "personal" ? "My email" : "Team email"}</span><div className="flex gap-1">
@@ -1696,6 +1730,8 @@ export function EmailInboxWorkspace({
       {mailboxSwitchError ? <NotificationToast>{mailboxSwitchError}</NotificationToast> : null}
       {assignedCustomersOnly && !companyScope ? <p className="border-b px-4 py-2 text-xs text-muted-foreground">Your team inbox shows emails from customers assigned to you. My email shows all senders in your personal accounts.</p> : null}
 
+      {companyScope && selectedMessageThread ? <CompanyMessageReader key={selectedMessageThread.id} thread={selectedMessageThread} companyId={companyScope.id}
+        canReply={canCreateInvoices} onUpdated={refreshCompanyConversations} onBack={() => { markCompanyThreadRead(selectedMessageThread); setCompanyThreadId(""); }} /> :
       <div className="mail-layout" data-reading={reading} data-details={detailsOpen} data-folders={!companyScope} inert={Boolean(switchingMailboxId)} aria-busy={Boolean(switchingMailboxId)}>
         {!companyScope ? <ColumnResizeHandle label="Email folders width" variable="--mail-folder-width" container=".mail-layout" panel=".mail-folders" min={160} max={360} className="mail-folder-resize" /> : null}
         {!companyScope ? <ColumnResizeHandle label="Conversation list width" variable="--mail-list-width" container=".mail-layout" panel=".mail-list" min={220} max={600} storageKey="mail-list" className="mail-list-resize" /> : null}
@@ -1710,16 +1746,25 @@ export function EmailInboxWorkspace({
           <Tooltip><TooltipTrigger render={<Link href="/workflow?flow=default" aria-label="Follow-up workflow" className="mail-folder-workflow-shortcut mx-auto size-10 shrink-0 items-center justify-center rounded-md text-ai-foreground hover:bg-muted dark:text-ai-foreground"><Workflow aria-hidden="true" className="size-4" /></Link>} /><TooltipContent side="right" sideOffset={12}>Follow-up workflow</TooltipContent></Tooltip>
         </aside> : null}
 
-        <section className="mail-list" aria-label="Email list" aria-hidden={companyScope && reading ? true : undefined} inert={Boolean(companyScope && reading)}>
+        <section className="mail-list" aria-label={companyScope ? "Company conversations" : "Email list"} aria-hidden={companyScope && reading ? true : undefined} inert={Boolean(companyScope && reading)}>
           {showFollowupFilters ? <>
             <EmailFollowupFilters value={folder === "followup" ? followupFilter : null} counts={followupFilterCounts} loading={followupFiltersLoading} onChange={value => { changeFolder("followup"); setFollowupFilter(value); }} />
             {folder === "followup" && followupFilter === "nurture" ? <div className="border-b bg-ai-soft px-4 py-3 text-xs leading-5 text-ai-foreground dark:bg-ai-soft dark:text-ai-foreground"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">Dormant customer nurture</p><Link href="/workflow" className="font-medium underline underline-offset-2">Manage workflows</Link></div><p>Includes one-time AI follow-ups and inactive-customer workflows. Stops when the customer replies.</p></div> : null}
             {followupFiltersError ? <NotificationToast>{followupFiltersError} <button type="button" onClick={() => setFollowupFiltersRetry(value => value + 1)} className="font-medium underline">Retry</button></NotificationToast> : null}
           </> : null}
 {companyScope ? <div className="space-y-3 border-b p-4">
-  <div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">Conversations <span className="ml-1 font-normal text-muted-foreground">{conversations.length}</span></h3><div className="flex items-center gap-1"><button type="button" aria-label="Refresh customer emails" title="Refresh" disabled={syncing || !inboxConfigured} onClick={() => void syncInbox(false, true)} className="rounded-md p-2 text-muted-foreground hover:bg-muted disabled:opacity-40"><RefreshCw className={syncing ? "size-4 animate-spin" : "size-4"} /></button><button type="button" onClick={openComposer} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-2.5 text-xs font-medium text-background"><Plus className="size-3.5" />New email</button></div></div>
-  <div className="mail-search" role="search"><Search className="size-4 shrink-0 text-muted-foreground" /><input aria-label="Search customer emails" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" />{search ? <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X className="size-3.5" /></button> : null}</div>
-  <div className="flex gap-1" aria-label="Customer email filter">{([{ id: "all", label: "All" }, { id: "unread", label: "Unread" }] as const).map((item) => <button key={item.id} type="button" aria-pressed={folder === item.id} onClick={() => changeFolder(item.id)} className={"rounded-md px-3 py-1 text-xs font-medium " + (folder === item.id ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50")}>{item.label}</button>)}</div>
+  <div className="flex items-center justify-between gap-3">
+    <h3 className="text-sm font-semibold">Conversations <span className="ml-1 font-normal text-muted-foreground">{totalConversations}</span></h3>
+    <div className="flex items-center gap-1">
+      <button type="button" aria-label="Refresh conversations" title="Refresh conversations" disabled={syncing || refreshingConversations} onClick={() => { refreshCompanyConversations(); if (inboxConfigured) void syncInbox(false, true); }} className="rounded-md p-2 text-muted-foreground hover:bg-muted disabled:opacity-40"><RefreshCw className={syncing || refreshingConversations ? "size-4 animate-spin" : "size-4"} /></button>
+      {invoiceViewer?.role !== "viewer" ? <button type="button" onClick={openComposer} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-2.5 text-xs font-medium text-background"><Plus className="size-3.5" />New email</button> : null}
+    </div>
+  </div>
+  <div className="mail-search" role="search"><Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><input aria-label="Search conversations" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" />{search ? <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X className="size-3.5" /></button> : null}</div>
+  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Conversation channels">
+    {(Object.keys(companyChannelLabels) as Array<keyof typeof companyChannelLabels>).map(channel => <button key={channel} type="button" aria-pressed={companyChannel === channel} onClick={() => setCompanyChannel(channel)} className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium ${companyChannel === channel ? "border-primary/30 bg-primary/10 text-primary" : "border-transparent text-muted-foreground hover:bg-muted"}`}><CompanyChannelIcon channel={channel} className="size-4 shrink-0" />{companyChannelLabels[channel]}</button>)}
+  </div>
+  <div className="flex gap-1" role="group" aria-label="Conversation status">{([{ id: "all", label: "All" }, { id: "unread", label: "Unread" }] as const).map((item) => <button key={item.id} type="button" aria-pressed={folder === item.id} onClick={() => changeFolder(item.id)} className={"rounded-md px-3 py-1 text-xs font-medium " + (folder === item.id ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50")}>{item.label}</button>)}</div>
 </div> : <>
           <div className="border-b p-3"><label className="mail-folder-select mb-3 items-center gap-2 text-xs">Folder<Select value={folder} onValueChange={(value) => { if (value === null) return; return changeFolder(value as Folder); }}><SelectTrigger aria-label="Email folder" size="sm" className="min-w-0 flex-1"><SelectValue /></SelectTrigger><SelectContent>{folderItems.map((item) => <SelectItem key={item.id} value={item.id}>{item.label} ({folderCounts[item.id]})</SelectItem>)}</SelectContent></Select></label>
             <div className="mb-2 flex items-center justify-between px-1"><div><h2 className="text-sm font-semibold">{folderItems.find((item) => item.id === folder)?.label}</h2>{categoryFilter ? <p className="text-xs text-muted-foreground">{categoryFilter}</p> : null}</div><DropdownMenu><DropdownMenuTrigger aria-label="Filter email by tag" className={`rounded-md p-2 outline-none hover:bg-muted ${categoryFilter ? "text-primary" : "text-muted-foreground"}`}><Filter className="size-4" /></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-72"><DropdownMenuGroup><DropdownMenuLabel>Filter by tag</DropdownMenuLabel></DropdownMenuGroup><DropdownMenuItem onClick={() => setCategoryFilter(null)}>{!categoryFilter ? <Check /> : <span className="size-4" />}All tags</DropdownMenuItem><DropdownMenuSeparator />{categoryOptions.map((category) => <DropdownMenuItem key={category} onClick={() => setCategoryFilter(category)}>{categoryFilter === category ? <Check /> : <span className="size-4" />}<CustomerTagBadge tag={category} /></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu></div>
@@ -1738,16 +1783,17 @@ export function EmailInboxWorkspace({
 
 </>}
           {companyScope && inboxConfigured ? <div className="flex shrink-0 items-center justify-end border-b px-3 py-1"><EmailSyncStatus health={Object.values(syncHealth)} lastSuccessAt={lastSuccessfulSync} error={syncError} partialSnapshot={partialSnapshot} /></div> : null}
+          {companyMessages?.unavailable ? <p role="status" className="px-4 py-2 text-xs text-muted-foreground">Some messaging channels could not be loaded. Refresh to try again.</p> : null}
           {searchStatus ? <p role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">{searchStatus}</p> : null}
           {paginated && pages.error ? <div role="alert" className="flex items-center gap-2 border-b p-3 text-xs text-destructive">{pages.error}<button type="button" className="underline" onClick={() => void pages.retry()}>Retry</button></div> : null}
           <div aria-busy={pageLoading} className="mail-message-list min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
 {pageLoading || switchingMailboxId ? <EmailListSkeleton /> : folder === "drafts" ? <div className="divide-y">{Object.values(savedDrafts.drafts).length ? Object.values(savedDrafts.drafts).map((value) => <div key={value.id} className="flex items-center gap-3 px-4 py-4"><button type="button" onClick={() => resumeDraft(value)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-medium">{value.subject || "(No subject)"}</span><span className="block truncate text-xs text-muted-foreground">{value.to || "No recipient"} · {value.bodyText.slice(0, 100)}</span></button><button type="button" onClick={() => { savedDrafts.remove(value); if (value.id === composeDraftId) { setComposeDraftId(""); setComposeTo(""); setComposeCc(""); setComposeBcc(""); setComposeBody(""); setComposeSubject(""); setComposeAttachments([]); setComposeProviderDraft(undefined); } }} aria-label={"Discard draft " + value.subject} className="rounded p-2 text-muted-foreground"><Trash2 className="size-4" /></button></div>) : <p className="p-5 text-sm text-muted-foreground">No saved drafts.</p>}<EmailMessageList emptyIcon={FileText} conversations={pageItems} categories={visibleCategories} compact={reading} activeId={selectedConversation?.id} checked={checkedIds} readMessages={readMessages} starred={starred} onCheck={() => undefined} onOpen={openConversation} onStar={toggleStar} /></div> : folder === "scheduled" ? <div className="divide-y">{scheduledError ? <NotificationToast>{scheduledError}</NotificationToast> : null}{scheduledEmails.map((value) => <div key={value.id} className="p-4"><p className="font-medium">{value.payload.subject || "(No subject)"}</p><p className="mt-1 text-xs text-muted-foreground">{value.payload.to?.join(", ")} · {new Date(value.scheduled_at).toLocaleString()} · {value.status}</p>{value.error ? <p className="mt-2 text-xs text-red-600">{value.error}</p> : null}{value.status === "scheduled" ? <button type="button" className="mt-2 text-xs underline" onClick={async () => { const response = await fetch("/api/email/scheduled", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: value.id }) }); const result = await response.json(); if (response.ok) setScheduledEmails((current) => current.filter((item) => item.id !== value.id)); else setScheduledError(result.error); }}>Cancel scheduled send</button> : null}{["scheduled", "failed"].includes(value.status) ? <button type="button" className="ml-4 mt-2 text-xs underline" onClick={() => void editScheduledEmail(value)}>Edit scheduled email</button> : null}</div>)}{!scheduledEmails.length && !scheduledError ? <p className="p-5 text-sm text-muted-foreground">No scheduled emails.</p> : null}</div> : <>
-            <EmailMessageList unavailable={mailboxUnavailable} followups={selectedMailboxId && followupActions?.mailboxId === selectedMailboxId ? conversationActions : undefined} emptyIcon={folderItems.find((item) => item.id === folder)?.icon} conversations={pageItems} categories={visibleCategories} compact={reading} simple={Boolean(companyScope)} activeId={reading ? selectedConversation?.id : undefined} checked={checkedIds} readMessages={readMessages} starred={starred} onCheck={(id) => setCheckedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })} onOpen={openConversation} onStar={toggleStar} /></>}
+            <EmailMessageList unavailable={mailboxUnavailable && (!companyScope || companyChannel === "all" || companyChannel === "email")} followups={selectedMailboxId && followupActions?.mailboxId === selectedMailboxId ? conversationActions : undefined} emptyIcon={folderItems.find((item) => item.id === folder)?.icon} conversations={companyRows ? companyRows.slice((currentPage - 1) * pageSize, currentPage * pageSize) : pageItems} categories={visibleCategories} compact={reading} simple={Boolean(companyScope)} activeId={reading ? selectedConversation?.id : undefined} checked={checkedIds} readMessages={readMessages} starred={starred} onCheck={(id) => setCheckedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })} onOpen={openConversation} onOpenThread={thread => { markCompanyThreadRead(thread); setCompanyThreadId(thread.id); }} onStar={toggleStar} /></>}
 
           </div>
           <div className="flex min-h-12 items-center justify-end gap-3 border-t px-3 text-xs text-muted-foreground">
             <span>{totalConversations ? (currentPage - 1) * pageSize + 1 : 0}–{Math.min(currentPage * pageSize, totalConversations)} of {totalConversations}</span>
-            <button type="button" aria-label="Previous email page" disabled={pageLoading || currentPage === 1} onClick={() => setPage(currentPage - 1)} className="rounded p-1.5 hover:bg-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button><span>{currentPage} / {pageCount}</span><button type="button" aria-label="Next email page" disabled={pageLoading || currentPage === pageCount} onClick={() => setPage(currentPage + 1)} className="rounded p-1.5 hover:bg-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
+            <button type="button" aria-label={companyScope ? "Previous conversations page" : "Previous email page"} disabled={pageLoading || currentPage === 1} onClick={() => setPage(currentPage - 1)} className="rounded p-1.5 hover:bg-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button><span>{currentPage} / {pageCount}</span><button type="button" aria-label={companyScope ? "Next conversations page" : "Next email page"} disabled={pageLoading || currentPage === pageCount} onClick={() => setPage(currentPage + 1)} className="rounded p-1.5 hover:bg-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
           </div>
         </section>
 
@@ -1930,7 +1976,7 @@ export function EmailInboxWorkspace({
             </section>
           </div>
         </aside> : null}
-      </div>
+      </div>}
       <Dialog open={composeOpen} onOpenChange={(open) => { if (!composeSending) setComposeOpen(open); }}>
         <DialogContent className="mail-compose-dialog gap-0 overflow-hidden p-0">
           <form onSubmit={sendNewEmail} className="mail-compose-form">

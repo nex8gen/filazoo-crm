@@ -96,7 +96,12 @@
   width: 0;
   height: 0;
 }
-.company-profile-content .company-workspace[data-company-tab="email"] > .company-workspace-email {
+.company-profile-content .company-workspace[data-company-tab="profile"] > .company-workspace-overview {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.company-profile-content .company-workspace[data-company-tab="conversations"] > .company-workspace-conversations {
   display: flex;
   min-height: 0;
   flex-direction: column;

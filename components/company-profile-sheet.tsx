@@ -55,7 +55,7 @@ export function CompanyProfileSheet({ children, closeHref }: { children: ReactNo
     }}>
       <SheetContent side="right" className="company-profile-sheet" overlayClassName="company-profile-overlay" aria-describedby={undefined}
         render={<m.div initial={{ x: reduceMotion ? 0 : "100%" }} animate={{ x: open || reduceMotion ? 0 : "100%" }} transition={{ duration: reduceMotion ? 0 : open ? 0.42 : 0.32, ease: open ? [0.22, 1, 0.36, 1] : [0.4, 0, 1, 1] }} onAnimationComplete={() => { if (!open) finishClose(); }} />}>
-        <SheetTitle className="sr-only">Company profile</SheetTitle>
+        <SheetTitle className="sr-only">Company overview</SheetTitle>
         <div className="company-profile-scroll" onClickCapture={navigateWithinProfile}><div className="company-profile-content">{children}</div></div>
       </SheetContent>
     </Sheet>

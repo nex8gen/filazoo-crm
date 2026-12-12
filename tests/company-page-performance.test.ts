@@ -119,7 +119,8 @@ test("BD company history checks assignment before reading contacts, events, or b
   await assert.rejects(profileFixture({ role: "bd_manager", failure: "pipeline" }).api.getCompanyDetails(id), /Unable to verify company assignment/);
 });
 
-const sectionNames = { analyse: "CompanyAnalysis", invoices: "CompanyPurchaseOrders", "customer-portal": "CompanyCustomerPortal", email: "CompanyEmails", "purchase-orders": "CompanyPurchaseOrders", history: "CompanyTimeline" };
+const sectionNames = { analyse: "CompanyAnalysis", invoices: "CompanyPurchaseOrders", "customer-portal": "CompanyCustomerPortal", email: "CompanyEmails", conversations: "CompanyEmails", "purchase-orders": "CompanyPurchaseOrders", history: "CompanyTimeline" };
+const portalSkeleton = () => null;
 async function renderPage(tab?: string, role = "admin", compose?: string, invoiceId?: string, query: Record<string, string | string[] | undefined> = {}) {
   const rendered: Array<{ name: string; props: Record<string, unknown> }> = [];
   const reads: string[] = [];
@@ -138,10 +139,10 @@ async function renderPage(tab?: string, role = "admin", compose?: string, invoic
     "@/components/company-order-badge": { CompanyOrderBadge: leaf("CompanyOrderBadge") },
     "@/components/company-workspace": { CompanyWorkspace: (props: Record<string, unknown>) => { rendered.push({ name: "CompanyWorkspace", props }); return [props.toolbar, props.profile, props.section]; } },
     "@/components/page-skeletons": { CompanyDetailsSkeleton: leaf("skeleton") },
-    "@/components/company-section-skeleton": { CompanySectionSkeleton: leaf("skeleton") },
+    "@/components/company-section-skeleton": { CompanySectionSkeleton: leaf("skeleton"), CompanyPortalSkeleton: portalSkeleton },
     "lucide-react": { ArrowLeft: leaf("icon") },
   };
-  for (const [file, name] of Object.entries({ "company-analysis": "CompanyAnalysis", "company-invoices": "CompanyInvoices", "company-customer-portal": "CompanyCustomerPortal", "company-emails": "CompanyEmails", "company-purchase-orders": "CompanyPurchaseOrders", "company-timeline": "CompanyTimeline", "company-details": "CompanyDetails", "assigned-owner": "AssignedOwner", "company-avatar": "CompanyAvatar", "company-actions-menu": "CompanyActionsMenu" })) deps["@/components/" + file] = { [name]: leaf(name) };
+  for (const [file, name] of Object.entries({ "company-analysis": "CompanyAnalysis", "company-invoices": "CompanyInvoices", "company-customer-portal": "CompanyCustomerPortal", "company-emails": "CompanyEmails", "company-purchase-orders": "CompanyPurchaseOrders", "company-timeline": "CompanyTimeline", "company-overview": "CompanyOverview", "assigned-owner": "AssignedOwner", "company-avatar": "CompanyAvatar", "company-actions-menu": "CompanyActionsMenu" })) deps["@/components/" + file] = { [name]: leaf(name) };
   const page = load("../components/company-page.tsx", deps);
   async function visit(node: unknown): Promise<void> {
     if (Array.isArray(node)) { for (const child of node) await visit(child); return; }
@@ -160,15 +161,18 @@ test("opening the default or unknown company tab does not execute history or any
     assert.deepEqual(result.reads, ["profile"]);
     assert.ok(!result.rendered.some(item => Object.values(sectionNames).includes(item.name)));
     assert.equal(result.rendered.find(item => item.name === "CompanyWorkspace")?.props.initialTab, "profile");
-    assert.ok(result.rendered.some(item => item.name === "CompanyDetails"));
+    assert.equal(result.rendered.find(item => item.name === "CompanyOverview")?.props.active, true);
   }
 });
 
 for (const [tab, name] of Object.entries(sectionNames)) test(`company tab ${tab} renders only its requested section`, async () => {
   const { rendered, reads } = await renderPage(tab);
-  const section = rendered.find(item => item.name === "CompanyWorkspace")!.props.section as { props: { fallback: { props: { tab: string } } } };
-  assert.equal(section.props.fallback.props.tab, companyTab(tab), "the streaming fallback matches the selected tab");
+  const section = rendered.find(item => item.name === "CompanyWorkspace")!.props.section as { props: { fallback: { type: unknown; props: { tab?: string } } } };
+  const fallback = section.props.fallback;
+  if (tab === "customer-portal") assert.equal(fallback.type, portalSkeleton);
+  else assert.equal(fallback.props.tab, companyTab(tab), "the streaming fallback matches the selected tab");
   assert.deepEqual(rendered.filter(item => Object.values(sectionNames).includes(item.name)).map(item => item.name), [name]);
+  assert.equal(rendered.find(item => item.name === "CompanyOverview")?.props.active, false);
   assert.deepEqual(reads, tab === "history" ? ["profile", "history"] : ["profile"]);
 });
 
@@ -194,25 +198,32 @@ test("company PO tabs forward draft, filter, sort, page and selected-order query
   assert.equal(invalid.rendered.find(item => item.name === "CompanyPurchaseOrders")!.props.orderId, undefined);
 });
 
-test("email compose and selected-invoice links preserve inputs and viewer restrictions", async () => {
-  const compose = await renderPage("email", "admin", "1");
+test("conversation compose and selected-invoice links preserve inputs and viewer restrictions", async () => {
+  const compose = await renderPage("conversations", "admin", "1");
   assert.equal(compose.rendered.find(item => item.name === "CompanyEmails")?.props.composeTo, contact.email);
   const viewer = await renderPage("email", "viewer", "1");
   assert.equal(viewer.rendered.find(item => item.name === "CompanyEmails")?.props.composeTo, undefined);
-  assert.equal(viewer.rendered.find(item => item.name === "CompanyDetails")?.props.canWrite, false);
-  const portal = await renderPage("customer-portal", "viewer", undefined, "invoice-1");
-  assert.equal(portal.rendered.find(item => item.name === "CompanyCustomerPortal")?.props.invoiceId, "invoice-1");
-  assert.equal(portal.rendered.find(item => item.name === "CompanyCustomerPortal")?.props.canWrite, false);
+  assert.equal((viewer.rendered.find(item => item.name === "CompanyOverview")?.props.viewer as { role?: string } | undefined)?.role, "viewer");
+  for (const portal of [await renderPage("customer-portal", "viewer", undefined, "invoice-1"), await renderPage("purchase-orders", "viewer", undefined, "invoice-1", { view: "portal" })]) {
+    assert.equal(portal.rendered.find(item => item.name === "CompanyWorkspace")?.props.initialTab, "purchase-orders");
+    assert.equal(portal.rendered.find(item => item.name === "CompanyCustomerPortal")?.props.invoiceId, "invoice-1");
+    assert.equal(portal.rendered.find(item => item.name === "CompanyCustomerPortal")?.props.canWrite, false);
+  }
 });
 
-test("tab URLs preserve invoice context, clear compose outside email, and stay on company routes", () => {
+test("tab URLs preserve billing context, clear compose outside conversations, and stay on company routes", () => {
   for (const tab of companyTabs) assert.equal(companyTab(tab), tab);
+  assert.equal(companyTab("email"), "conversations");
+  assert.equal(companyTab("customer-portal"), "purchase-orders");
   assert.equal(companyTab(["email"]), "profile");
   assert.equal(companyTab("javascript:alert(1)"), "profile");
-  const invoices = new URL(companyTabHref(id, "?tab=email&compose=1&invoiceId=selected", "invoices"), "http://localhost");
+  const invoices = new URL(companyTabHref(id, "?tab=email&compose=1&invoiceId=selected", "purchase-orders"), "http://localhost");
   assert.equal(invoices.searchParams.get("invoiceId"), "selected");
   assert.equal(invoices.searchParams.get("compose"), null);
-  assert.equal(invoices.searchParams.get("tab"), "invoices");
+  assert.equal(invoices.searchParams.get("tab"), "purchase-orders");
+  assert.equal(companyTabHref(id, "?tab=email&compose=1", "conversations"), `/companies/${id}?tab=conversations&compose=1`);
+  assert.equal(companyTabHref(id, "?tab=customer-portal&invoiceId=selected", "conversations"), `/companies/${id}?tab=conversations`);
+  assert.equal(companyTabHref(id, "?tab=purchase-orders&view=portal&invoiceId=selected", "profile"), `/companies/${id}`);
   assert.equal(companyTabHref(id, "?tab=email&compose=1", "profile"), "/companies/" + id);
   assert.ok(companyTabHref("../elsewhere", "", "history").startsWith("/companies/..%2Felsewhere?"));
 });

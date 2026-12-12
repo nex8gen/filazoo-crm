@@ -74,11 +74,16 @@ function Avatar({ thread, large = false }: { thread: MessengerThread; large?: bo
   return <div className="relative shrink-0" aria-hidden="true"><ContactAvatar size={large ? "lg" : "default"}><AvatarFallback>{initials(thread.customer)}</AvatarFallback></ContactAvatar><span className="absolute -bottom-1 -right-1 rounded-full border-2 border-background"><ChannelMark channel={thread.channel} size="sm" /></span></div>;
 }
 
-export function MessengerInbox({ data }: { data: MessengerInboxData }) {
+export function MessengerInbox({ data, initialThreadId, linkedThreadUnavailable = false }: {
+  data: MessengerInboxData;
+  initialThreadId?: string;
+  linkedThreadUnavailable?: boolean;
+}) {
   const { language, t } = useLanguage();
+  const initialThread = initialThreadId ? data.threads.find(thread => thread.id === initialThreadId) : undefined;
   const [threads, setThreads] = useState(data.threads);
-  const [selectedId, setSelectedId] = useState(data.threads[0]?.id ?? "");
-  const [activeChannel, setActiveChannel] = useState<Channel>("all");
+  const [selectedId, setSelectedId] = useState(initialThread?.id ?? data.threads[0]?.id ?? "");
+  const [activeChannel, setActiveChannel] = useState<Channel>(initialThread?.channel ?? "all");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [search, setSearch] = useState("");
   const [sortNewest, setSortNewest] = useState(true);
@@ -92,8 +97,8 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
   const [guestConnected, setGuestConnected] = useState(data.connection.webGuestConfigured);
   const [websiteCanReply, setWebsiteCanReply] = useState(data.canReply);
   const [websiteError, setWebsiteError] = useState(data.websiteError);
-  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
-  const [mobileReading, setMobileReading] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(linkedThreadUnavailable ? { text: "This company conversation is no longer available.", error: true } : null);
+  const [mobileReading, setMobileReading] = useState(Boolean(initialThread));
   const [detailsMode, setDetailsMode] = useState<"open" | "closed">("closed");
   const detailsOpen = detailsMode === "open";
   const [quickRepliesOpen, setQuickRepliesOpen] = useState(false);
@@ -122,6 +127,8 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
   const unreadThreads = channelThreads.filter((thread) => thread.unread > 0).length;
   const isResolved = Boolean(selectedThread && resolvedIds.has(selectedThread.id));
   const guestChat = Boolean(selectedThread?.guestThreadId);
+  const linkedCompanyThread = Boolean(initialThread && selectedThread?.id === initialThread.id);
+  const assistantAvailable = !guestChat && !linkedCompanyThread;
   const replyWindowOpen = Boolean(selectedThread && ((selectedThread.channel === "web" && !guestChat) || (selectedThread.replyWindowOpen && (!selectedThread.replyWindowEndsAt || Date.parse(selectedThread.replyWindowEndsAt) > now))));
   const channelConnected = (channel: Channel): boolean => channel === "all"
     ? websiteConnected || guestConnected || data.connection.facebookConfigured || data.connection.instagramConfigured || data.connection.whatsappConfigured
@@ -129,7 +136,8 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
     : channel === "instagram" ? data.connection.instagramConfigured
     : channel === "whatsapp" ? data.connection.whatsappConfigured : websiteConnected || guestConnected;
   const connectedCount = channelOptions.filter((option) => option.id !== "all" && channelConnected(option.id)).length;
-  const conversationConnected = Boolean(selectedThread && (selectedThread.channel === "web" ? (guestChat ? guestConnected : websiteConnected) : channelConnected(selectedThread.channel)));
+  const conversationConnected = Boolean(selectedThread && (selectedThread.channel === "web" ? (guestChat ? guestConnected : websiteConnected) : channelConnected(selectedThread.channel))
+    && (!linkedCompanyThread || selectedThread.channel !== "whatsapp" || selectedThread.pageId === data.connection.whatsappSender));
   const canReply = Boolean(selectedThread && data.canReply && (selectedThread.channel !== "web" || websiteCanReply) && conversationConnected && replyWindowOpen && !isResolved);
   const lastInbound = selectedThread?.messages.findLast((message) => message.direction === "inbound");
   const firstMessage = selectedThread?.messages[0];
@@ -247,7 +255,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
     catch { setNotice({ text: "Customer ID: " + selectedThread.customerId }); }
   }
   function openAssistant(translate = false) {
-    if (!selectedThread || selectedThread.guestThreadId) return;
+    if (!selectedThread || !assistantAvailable) return;
     setDetailsMode("closed");
     launchWorkspaceAi({ mode: translate || selectedThread.channel === "web" ? "chat" : "agent", submit: false, prompt: translate
       ? "Translate the latest incoming message in conversation " + selectedThread.id + " into " + (language === "zh-CN" ? "Chinese" : "English") + ":\n" + (lastInbound?.body ?? "")
@@ -294,7 +302,7 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
   }
 
   return (
-    <div ref={workspaceRef} className={cx("messenger-workspace h-full min-h-0 min-w-0 overflow-hidden border-t bg-background", styles.workspace)} data-reading={mobileReading} data-ai-conversation-id={guestChat ? undefined : selectedThread?.id} data-ai-company-id={selectedThread?.companyId || undefined}>
+    <div ref={workspaceRef} className={cx("messenger-workspace h-full min-h-0 min-w-0 overflow-hidden border-t bg-background", styles.workspace)} data-reading={mobileReading} data-ai-conversation-id={assistantAvailable ? selectedThread?.id : undefined} data-ai-company-id={linkedCompanyThread ? undefined : selectedThread?.companyId || undefined}>
       <PageHeaderDetails>
         <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label="Messaging channels">
           {channelOptions.map((channel) => {
@@ -382,9 +390,9 @@ export function MessengerInbox({ data }: { data: MessengerInboxData }) {
               <InputGroup className="h-auto flex-col items-stretch overflow-hidden">
                 <InputGroupTextarea ref={composerRef} aria-label="Message" value={draft} maxLength={selectedThread.channel === "web" ? 4000 : undefined} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }} disabled={!canReply || sending} placeholder={canReply ? "Write a reply…" : "Replies unavailable"} rows={3} className="min-h-24 max-h-48 resize-none text-sm" />
                 <InputGroupAddon align="block-end" className="flex-wrap gap-1 border-t bg-muted/20 px-2 py-2">
-                  {!guestChat && <Button type="button" size="xs" variant="ghost" className="text-xs text-ai-foreground dark:text-ai-foreground" onClick={() => openAssistant()} disabled={!canReply || sending}><AiIcon className="size-3.5" />Draft with AI</Button>}
+                  {assistantAvailable && <Button type="button" size="xs" variant="ghost" className="text-xs text-ai-foreground dark:text-ai-foreground" onClick={() => openAssistant()} disabled={!canReply || sending}><AiIcon className="size-3.5" />Draft with AI</Button>}
                   <Button type="button" size="icon-xs" variant="ghost" aria-label="Add emoji" title="Add emoji" disabled={!canReply || sending} onClick={() => { setDraft(draft + " 😊"); composerRef.current?.focus(); }}><Smile /></Button>
-                  {!guestChat && <Button type="button" size="icon-xs" variant="ghost" aria-label="Translate latest incoming message" title="Translate latest message" disabled={!lastInbound} onClick={() => openAssistant(true)}><Languages /></Button>}
+                  {assistantAvailable && <Button type="button" size="icon-xs" variant="ghost" aria-label="Translate latest incoming message" title="Translate latest message" disabled={!lastInbound} onClick={() => openAssistant(true)}><Languages /></Button>}
                   <Button type="button" size="icon-xs" variant="ghost" aria-label="Quick replies" title="Quick replies" aria-expanded={quickRepliesOpen} onClick={() => setQuickRepliesOpen((open) => !open)} disabled={!canReply || sending}><MessageCircleMore /></Button>
                   <Button type="button" size="xs" className="ml-auto" onClick={() => void handleSend()} disabled={sending || !draft.trim() || !canReply}><SendHorizonal />{sending ? "Sending…" : "Send"}</Button>
                 </InputGroupAddon>

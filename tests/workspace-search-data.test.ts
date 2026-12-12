@@ -7,6 +7,7 @@ import * as search from "../lib/workspace-search.ts";
 import * as personalization from "../lib/product-personalization.ts";
 import * as invoices from "../lib/invoices.ts";
 import * as invoiceLinks from "../lib/order-invoice-links.ts";
+import * as companyPortal from "../lib/company-portal.ts";
 
 type Call = { table: string; method: string; args: unknown[] };
 function load(options: { role?: string; denied?: boolean; failed?: string } = {}) {
@@ -22,6 +23,7 @@ function load(options: { role?: string; denied?: boolean; failed?: string } = {}
       let data: unknown[] = [];
       if (table === "companies") data = [{ id: "company", name: "Acme", domain: "acme.test" }];
       if (table === "invoices") data = [{ id: "invoice", number: 42, customer_name: "Acme", reference: "Order", companies: null }];
+      if (table === "customer_portal_shipments") data = [{ invoice_id: "invoice", tracking_number: "TRACK-123", carrier: "DHL", invoices: { company_id: "company", customer_name: "Acme" } }];
       if (table === "products") data = [{ sku: "PLA", name: "Original Acme PLA", active: true }, { sku: "PETG", name: "Acme hidden", active: true }];
       if (table === "user_product_overrides") data = fields.includes("products!") ? [{ product_sku: "PLA", data: { name: "Acme personal PLA" }, products: { sku: "PLA", name: "Original PLA", active: true } }]
         : [{ product_sku: "PLA", data: { name: "Acme personal PLA" }, updated_at: "now" }, { product_sku: "PETG", data: { active: false }, updated_at: "now" }];
@@ -30,7 +32,7 @@ function load(options: { role?: string; denied?: boolean; failed?: string } = {}
     return query;
   } };
   const deps: Record<string, unknown> = {
-    "../invoices.ts": invoices, "../order-invoice-links.ts": invoiceLinks,
+    "../invoices.ts": invoices, "../order-invoice-links.ts": invoiceLinks, "../company-portal.ts": companyPortal,
     "../workspace-search.ts": search, "../product-personalization.ts": personalization,
     "../auth.ts": { requireWorkspaceMember: async () => { if (options.denied) throw new Error("Denied"); authorized = true; return { id: "viewer", role: options.role ?? "operator" }; } },
     "../supabase/admin.ts": { createSupabaseAdmin: () => db },
@@ -52,6 +54,7 @@ test("workspace search scopes every BD customer result and personal source", asy
     assert.ok(calls.some(call => call.table === table && call.method === "eq" && call.args[0] === column && call.args[1] === "viewer"), `${table}.${column}`);
   }
   assert.equal(result.results.filter(item => item.kind === "invoice").length, 1);
+  assert.equal(result.results.find(item => item.kind === "shipment")?.href, companyPortal.companyPortalHref("company", "invoice"));
   assert.ok(calls.filter(call => call.method === "select" && call.table === "companies").every(call => String(call.args[0]).includes("pipeline!inner")));
 });
 test("workspace search applies only the viewer's product names and active settings", async () => {

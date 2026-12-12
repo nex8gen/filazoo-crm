@@ -11,7 +11,7 @@ export type CompanyPortalData = {
   balances: { currency: string; outstanding_minor: number; paid_minor: number }[];
 };
 export function companyPortalHref(companyId: string, invoiceId?: string) {
-  const query = new URLSearchParams({ tab: "customer-portal" });
+  const query = new URLSearchParams({ tab: "purchase-orders", view: "portal" });
   if (invoiceId) query.set("invoiceId", invoiceId);
   return `/companies/${encodeURIComponent(companyId)}?${query}`;
 }

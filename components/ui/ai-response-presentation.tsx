@@ -35,10 +35,10 @@ function ConversationRow({ companyId, thread }: { companyId: string; thread: Cus
       {error ? <button type="button" className="ai-result-show-more" onClick={() => void load()}>Unable to load conversation. Retry</button> : null}
       {messages?.messages.map(message => <article key={message.id} data-direction={message.direction}>
         <header><span data-no-translate>{message.sender}</span><time dateTime={message.timestamp} data-no-translate>{conversationDate.format(new Date(message.timestamp))}</time></header>
-        {message.available ? <p data-no-translate>{message.body}</p> : <a href={`/companies/${companyId}?tab=email`}>Open message in email</a>}
-        {message.truncated ? <a href={`/companies/${companyId}?tab=email`}>Open full message</a> : null}
+        {message.available ? <p data-no-translate>{message.body}</p> : <a href={`/companies/${encodeURIComponent(companyId)}?tab=conversations`}>Open in conversations</a>}
+        {message.truncated ? <a href={`/companies/${encodeURIComponent(companyId)}?tab=conversations`}>Open full message</a> : null}
       </article>)}
-      {messages?.more ? <a href={`/companies/${companyId}?tab=email`}>View full conversation</a> : null}
+      {messages?.more ? <a href={`/companies/${encodeURIComponent(companyId)}?tab=conversations`}>View full conversation</a> : null}
     </div>
   </details>;
 }
@@ -48,7 +48,7 @@ function ConversationList({ customers }: { customers: CustomerConversations[] })
     {customers.length > 1 ? <h3 data-no-translate>{customer.companyName}</h3> : null}
     {customer.threads.map(thread => <ConversationRow key={thread.id} companyId={customer.companyId} thread={thread} />)}
     {!customer.threads.length ? <p className="ai-result-empty">{customer.state === "unavailable" ? "Conversations unavailable." : "No saved conversations."}</p> : null}
-    {customer.more ? <a className="ai-conversation-more" href={`/companies/${customer.companyId}?tab=email`} aria-label={`View all ${customer.companyName} conversations`}><ArrowUpRight aria-hidden="true" /></a> : null}
+    {customer.more ? <a className="ai-conversation-more" href={`/companies/${encodeURIComponent(customer.companyId)}?tab=conversations`} aria-label={`View all ${customer.companyName} conversations`}><ArrowUpRight aria-hidden="true" /></a> : null}
   </section>)}</div>;
 }
 

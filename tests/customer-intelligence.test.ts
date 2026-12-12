@@ -70,7 +70,7 @@ function fixture() {
     "../supabase/admin": { createSupabaseAdmin: () => db }, "../email-threading": { threadKeyForEmail }, "../company-email": { emailParticipantAddresses },
     "./customer-intelligence.ts": intelligence,
     "./customer-email-history": {
-      customerEmailHref: (companyId: string) => `/companies/${companyId}?tab=email`,
+      customerEmailHref: (companyId: string) => `/companies/${companyId}?tab=conversations`,
       isCustomerHistoryMessage: (email: { direction: string; status: string }) => email.direction === "inbound" || /^sent$/i.test(email.status),
       loadCustomerEmailBody: async (_viewer: unknown, _id: string, email: unknown) => email,
       loadCustomerEmailHistories: async (_viewer: unknown, ids: string[], context: { companyEmails?: Map<string, Promise<unknown>> }) => {
@@ -124,7 +124,7 @@ test("customer briefs join both conversation directions, notes and sales with so
   assert.equal(account.id, id); assert.equal(account.email.messages, 2); assert.equal(account.email.conversations, 1);
   assert.equal(account.email.inbound, 1); assert.equal(account.email.outbound, 1);
   assert.equal(account.email.records[1].body.text, "We want 500 rolls of black PLA.");
-  assert.equal(account.email.records[0].href, `/companies/${id}?tab=email`);
+  assert.equal(account.email.records[0].href, `/companies/${id}?tab=conversations`);
   assert.equal(account.assignedTo.name, "Enphany");
   assert.equal(account.assignedTo.userId, viewer.id);
   assert.equal(account.email.replyState, "awaiting_customer");

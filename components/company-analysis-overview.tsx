@@ -101,7 +101,7 @@ export function CompanyAnalysisOverview({ companyId, data, analysis, range, loca
     </div>
     <div className={styles.details}>
       <section className={surfaces.card} aria-label={copy("Customer activity", "客户动态")}>
-        <h3 className={surfaces.title}><Link href={`/companies/${companyId}?tab=email`}>{copy("Customer activity", "客户动态")}</Link></h3>
+        <h3 className={surfaces.title}><Link href={`/companies/${encodeURIComponent(companyId)}?tab=conversations`}>{copy("Customer activity", "客户动态")}</Link></h3>
         <dl className={surfaces.breakdown}>{activity.map(row => <div key={row.label} title={row.title}><dt>{row.label}</dt><dd>{row.email && !email.available ? "—" : row.value}</dd></div>)}</dl>
       </section>
       <section className={surfaces.card} aria-label={copy("Top products", "主要产品")}>

@@ -9,6 +9,7 @@ import * as React from "react";
 import ts from "typescript";
 import { JSDOM } from "jsdom";
 import { emailPageRequestSchema } from "../lib/email-pagination.ts";
+import type { MessengerThread } from "../lib/messenger.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "https://crm.test", pretendToBeVisual: true });
 for (const key of ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent"] as const)
@@ -25,7 +26,7 @@ type Props = Record<string, unknown> & { children?: React.ReactNode };
 const Empty = () => null;
 const Container = ({ children }: Props) => React.createElement(React.Fragment, {}, children);
 
-async function mount(paginated = false, canSync = false) {
+async function mount(paginated = false, canSync = false, companyMode = false) {
   let backgroundRefresh: () => Promise<void> = async () => {};
   const requests: Array<{ url: string; init?: RequestInit; resolve: (response: Response) => void }> = [];
   const cache = new Map<string, unknown>();
@@ -54,6 +55,10 @@ async function mount(paginated = false, canSync = false) {
     "@/components/ui/dialog": new Proxy({}, { get: (_target, name) => name === "Dialog" ? ({ open, children }: Props) => open ? children : null : Container }),
   };
   const realComponents = new Set(["components/email-inbox.tsx", "components/use-cached-page.ts", "components/email-list-skeleton.tsx", "components/use-email-reply-operation.ts", "components/email-reply-status.tsx", "components/ui/notification-toast.tsx", "components/ui/sonner.tsx", "components/ui/ai-failure.tsx", "components/ui/button.tsx"]);
+  if (companyMode) {
+    delete componentMocks["@/components/email-message-list"];
+    for (const file of ["email-message-list", "company-conversation-channels", "company-message-reader"]) realComponents.add(`components/${file}.tsx`);
+  }
   const fetchMock: typeof fetch = async (url, init) => {
     if (String(url) === "/api/email/state") return Response.json({ ok: true });
     if (String(url).startsWith("/api/email/follow-up?")) return Response.json({ actions: [] });
@@ -73,6 +78,7 @@ async function mount(paginated = false, canSync = false) {
         if (name === "next/navigation") return { useRouter: () => ({ refresh() {} }) };
         if (name === "next-themes") return { useTheme: () => ({ resolvedTheme: "light" }) };
         if (name === "next/link") return Container;
+        if (name === "next/image") return Empty;
         if (name === "next/dynamic") return () => Empty;
         if (name === "@/lib/billing/credit-events") return { notifyAiCreditsChanged() {} };
         if (name in componentMocks) return componentMocks[name];
@@ -95,9 +101,17 @@ async function mount(paginated = false, canSync = false) {
   document.body.append(host);
   const root = createRoot(host);
   const messages = Array.from({ length: paginated ? 30 : 2 }, (_, i) => i + 1).map(index => ({ id: `message-${index}`, threadId: `thread-${index}`, ...(paginated ? { listConversationKey: `thread-${index}` } : {}), messageId: `<message-${index}@example.test>`, direction: "inbound" as const, status: "received", subject: `Question ${index}`, contact: `buyer${index}@example.test`, company: "Buyer", body: "What colors are available?", preview: "What colors are available?", timestamp: new Date(Date.parse("2026-11-25T00:00:00Z") - index * 60000).toISOString(), bodyLoaded: true, read: true }));
+  const shopifyInquiry = { ...messages[1], source: "shopify" as const, threadId: "shopify:enquiry-1", subject: "Shopify enquiry" };
+  const shopifyReply = { ...shopifyInquiry, id: "reply-1", messageId: "<reply-1@example.test>", source: "mailbox" as const, subject: "Re: Shopify enquiry", timestamp: "2026-11-25T00:30:00Z" };
+  const shopifyLead = { ...shopifyInquiry, id: "shopify-lead-1", messageId: "<shopify-lead-1@example.test>", threadId: "shopify:lead-1", subject: "Shopify lead" };
+  const chatTime = "2026-11-25T01:00:00Z";
+  const threads: MessengerThread[] = [{ id: "web:invoice-1", channel: "web", invoiceId: "invoice-1", companyId: "company-1", contextLabel: "INV-000001", customer: "Buyer", customerId: "buyer1@example.test", pageId: "invoice-1", status: "New", unread: 1, lastMessage: "Can you update my delivery?", updatedAt: chatTime, replyWindowOpen: true, replyWindowEndsAt: null,
+    messages: [{ id: "chat-1", direction: "inbound", body: "Can you update my delivery?", type: "text", status: "received", createdAt: chatTime }] }];
   const pagination = { request: emailPageRequestSchema.parse({}), total: 65, pageSize: 30, revision: "fixture", folderCounts: { inbox: 65 }, followupCounts: { all: 0, ai: 0, manual: 0, completed: 0, nurture: 0 } };
   await React.act(() => root.render(React.createElement(React.Fragment, {}, React.createElement(EmailInboxWorkspace, {
-    initialEmails: messages, initialThreadId: "thread-1", initialReplyOpen: false,
+    initialEmails: companyMode ? [messages[0], shopifyInquiry, shopifyReply, shopifyLead] : messages,
+    initialThreadId: companyMode ? undefined : "thread-1", initialReplyOpen: false,
+    ...(companyMode ? { companyScope: { id: "company-1", name: "Buyer", emails: messages.map(message => message.contact) }, companyMessages: { threads, unavailable: false }, canCreateInvoices: true } : {}),
     initialPage: paginated ? pagination : undefined,
     mailboxConfigured: true, sendConfigured: true, inboxConfigured: canSync, inboxError: null, aiConfigured: true,
     defaultMailboxEmail: "sales@example.test", mailboxes: [{ id: "sales", email: "sales@example.test", type: "personal", sendConfigured: true, inboxConfigured: false }], selectedMailboxId: paginated ? "sales" : null, defaultSenderId: "sales", dataMode: "live",
@@ -116,6 +130,31 @@ async function mount(paginated = false, canSync = false) {
     async close() { await React.act(() => root.unmount()); host.remove(); },
   };
 }
+
+test("company conversations show Shopify inquiries and replies as email and keep invoice chats outside Website", async () => {
+  const ui = await mount(false, false, true);
+  try {
+    const rowLabels = () => [...ui.host.querySelectorAll(".mail-row-open")].map(row => row.getAttribute("aria-label"));
+    const emailRows = ["Open Email conversation: Re: Shopify enquiry", "Open Email conversation: Question 1", "Open Email conversation: Shopify lead"];
+    assert.deepEqual(rowLabels(), ["Open Invoice chat conversation: INV-000001", ...emailRows]);
+    await ui.click("Email");
+    assert.deepEqual(rowLabels(), emailRows);
+    await ui.click("Website");
+    assert.deepEqual(rowLabels(), []);
+    await ui.click("Invoice chat");
+    assert.deepEqual(rowLabels(), ["Open Invoice chat conversation: INV-000001"]);
+    await ui.click("Open Invoice chat conversation: INV-000001");
+    assert.match(ui.host.querySelector('[role="log"][aria-label="Invoice chat messages"]')?.textContent ?? "", /Can you update my delivery/);
+    await ui.click("Conversations");
+    await ui.click("Unread");
+    assert.deepEqual(rowLabels(), []);
+    await ui.click("All");
+    await ui.click("WhatsApp");
+    assert.deepEqual(rowLabels(), []);
+    await ui.click("All channels");
+    assert.equal(rowLabels().length, 4);
+  } finally { await ui.close(); }
+});
 
 test("inbox AI reply opens the composer with a draft skeleton and inserts only its current result", async () => {
   const ui = await mount();

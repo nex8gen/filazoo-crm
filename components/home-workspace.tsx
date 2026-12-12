@@ -23,10 +23,10 @@ export function HomeWorkspace({ data }: { data: HomeData }) {
 
       {data.unavailable.length ? <NotificationToast tone="warning"><p>Some data could not be loaded: {data.unavailable.join(", ")}. Affected totals are unavailable.</p><button type="button" onClick={() => startRefresh(() => router.refresh())} disabled={refreshing} className="font-medium underline">Try again</button></NotificationToast> : null}
 
-      <HomeAiComposer key={`${data.preferenceKey}:${data.isWorkspaceOwner}:${data.isBdManager}`} name={data.name} asOf={data.asOf} isWorkspaceOwner={data.isWorkspaceOwner} isBdManager={data.isBdManager} sales={<>
-        <HomeOverview data={data} refreshing={refreshing} onRangeChange={changeRange} onRefresh={() => startRefresh(() => router.refresh())} />
-        {data.isAdmin ? <HomeTeamPerformance data={data} refreshing={refreshing} /> : null}
-      </>} />
+      <HomeAiComposer key={`${data.preferenceKey}:${data.isWorkspaceOwner}:${data.isBdManager}`} name={data.name} asOf={data.asOf} isWorkspaceOwner={data.isWorkspaceOwner} isBdManager={data.isBdManager} sales={
+        <HomeOverview data={data} refreshing={refreshing} onRangeChange={changeRange} onRefresh={() => startRefresh(() => router.refresh())}
+          team={data.isAdmin ? <HomeTeamPerformance data={data} refreshing={refreshing} /> : null} />
+      } />
     </div>
   </div>;
 }

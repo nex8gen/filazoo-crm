@@ -17,7 +17,7 @@ export type CustomerEmailHistoryContext = {
   searchBodies?: Map<string, Promise<(InboxEmailItem & { companyId: string })[]>>;
 };
 
-/** Request-local only. Both AI tools use the same source as the company Email tab. */
+/** Request-local only. Both AI tools use the same email source as the company Conversations tab. */
 export async function loadCustomerEmailHistories(viewer: WorkspaceViewer, companyIds: string[], context: CustomerEmailHistoryContext = {}): Promise<Map<string, EmailInboxBackendData | null>> {
   await requireAiData("emails", "customers");
   const accessViewer = `${viewer.workspaceId}:${viewer.id}:${viewer.role}`;
@@ -97,7 +97,7 @@ export async function loadCustomerEmailBody(viewer: WorkspaceViewer, companyId: 
   return cache.get(key)!;
 }
 
-export const customerEmailHref = (companyId: string) => `/companies/${encodeURIComponent(companyId)}?tab=email`;
+export const customerEmailHref = (companyId: string) => `/companies/${encodeURIComponent(companyId)}?tab=conversations`;
 
 /** Resolve customers from completed CRM reads, never from generated names or email bodies. */
 export async function loadConversationPresentation(viewer: WorkspaceViewer, evidence: readonly RecordEvidence[], context: CustomerEmailHistoryContext, fallbackCompanyId?: string, answer = ""): Promise<CustomerConversations[]> {

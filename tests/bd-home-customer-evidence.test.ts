@@ -58,7 +58,7 @@ function fixture(options: { tables?: Record<string, object[]>; emails?: Record<s
     "../workspace-context.ts": { withWorkspaceViewer: (viewer: WorkspaceViewer, work: () => unknown) => { scopes.push(viewer.workspaceId); return work(); } },
     "./customer-access.ts": { AiCustomerAccessError, assignedAiCustomerIds: async () => options.assigned ?? [atlas.id, berlin.id] },
     "./customer-email-history.ts": {
-      customerEmailHref: (id: string) => `/companies/${id}?tab=email`,
+      customerEmailHref: (id: string) => `/companies/${id}?tab=conversations`,
       isCustomerHistoryMessage: () => true,
       loadCustomerEmailHistories: async (_viewer: WorkspaceViewer, companyIds: string[]) => {
         lookups.push([...companyIds]);
@@ -142,7 +142,7 @@ test("BD reply triage prioritizes the latest unanswered customer emails and rech
   assert.equal(evidence.coverage.conversations.status, "partial");
   assert.deepEqual(json(lookups), [[atlas.id, berlin.id, revoked.id]], "the loader saw the prior assignment and the return check accounts for reassignment");
   assert.deepEqual(json(evidence.items.map(row => [row.subject, row.urgency])), [["Urgent delivery issue", "subject"], ["Check the sample", "starred"], ["Updated quantities", "waiting"]]);
-  assert.equal(evidence.items[0].href, `/companies/${atlas.id}?tab=email`);
+  assert.equal(evidence.items[0].href, `/companies/${atlas.id}?tab=conversations`);
   checkPresentation(evidence, ["metrics", "table", "text"]);
 });
 

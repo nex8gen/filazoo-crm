@@ -33,8 +33,8 @@ function handlers(file: string, overrides: Record<string, unknown> = {}, role = 
 const context = (id = invoiceId) => ({ params: Promise.resolve({ id }) });
 const post = (url: string, body: unknown, origin = "https://crm.example") => new Request(`https://crm.example${url}`, { method: "POST", headers: { origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-test("profile shortcuts select the correct invoice and portal tab", () => {
-  assert.equal(companyPortalHref(companyA, invoiceId), `/companies/${companyA}?tab=customer-portal&invoiceId=${invoiceId}`);
+test("profile shortcuts open the selected invoice portal inside purchase orders", () => {
+  assert.equal(companyPortalHref(companyA, invoiceId), `/companies/${companyA}?tab=purchase-orders&view=portal&invoiceId=${invoiceId}`);
 });
 test("staff sign-in preserves the selected portal tab and invoice", async () => {
   const { NextRequest, NextResponse } = require("next/server");

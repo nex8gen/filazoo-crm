@@ -13,7 +13,7 @@ const subscribe = () => () => {};
 const clientSnapshot = () => true;
 const serverSnapshot = () => false;
 
-export function CompanyFollowupBar({ companyId, nextFollowupAt, canWrite }: { companyId: string; nextFollowupAt: string | null; canWrite: boolean }) {
+export function CompanyFollowupBar({ companyId, nextFollowupAt, canWrite, actionOnly = false }: { companyId: string; nextFollowupAt: string | null; canWrite: boolean; actionOnly?: boolean }) {
   const clientReady = useSyncExternalStore(subscribe, clientSnapshot, serverSnapshot);
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
@@ -47,11 +47,9 @@ export function CompanyFollowupBar({ companyId, nextFollowupAt, canWrite }: { co
     save(date.toISOString());
   }
 
-  return <div className="company-followup-bar">
-    <Clock3 aria-hidden="true" className="company-followup-icon" />
-    <div className="company-followup-label"><span>Next follow-up</span>{current ? <time dateTime={current}>{clientReady ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(current)) : "Scheduled"}</time> : <strong>Not scheduled</strong>}</div>
-    {canWrite ? <Popover open={open} onOpenChange={next => { if (pending) return; setOpen(next); if (next) { setCustom(false); setDraft(followupLocalTime(current)); setError(""); } }}>
-      <PopoverTrigger render={<Button type="button" variant="default" size="sm" disabled={pending} />} className="company-followup-trigger">{pending ? <Loader2 className="animate-spin" /> : current ? <CalendarDays /> : <Plus />}{current ? "Reschedule" : "Schedule"}</PopoverTrigger>
+  const triggerLabel = actionOnly ? (current ? "Reschedule follow-up" : "Create follow-up task") : (current ? "Reschedule" : "Schedule");
+  const action = canWrite ? <Popover open={open} onOpenChange={next => { if (pending) return; setOpen(next); if (next) { setCustom(false); setDraft(followupLocalTime(current)); setError(""); } }}>
+      <PopoverTrigger render={<Button type="button" variant="default" size="sm" disabled={pending} />} className="company-followup-trigger">{pending ? <Loader2 className="animate-spin" /> : current ? <CalendarDays /> : <Plus />}{triggerLabel}</PopoverTrigger>
       <PopoverContent align="end" className="company-followup-popover" aria-label="Schedule follow-up">
         <PopoverTitle>Schedule follow-up</PopoverTitle>
         {custom ? <form onSubmit={event => { event.preventDefault(); const instant = followupInstant(draft); if (instant) save(instant); }} className="space-y-3">
@@ -66,6 +64,13 @@ export function CompanyFollowupBar({ companyId, nextFollowupAt, canWrite }: { co
         </div>}
         {error ? <p role="alert" className="text-xs leading-5 text-destructive">{error}</p> : null}
       </PopoverContent>
-    </Popover> : null}
+    </Popover> : null;
+
+  if (actionOnly) return action;
+
+  return <div className="company-followup-bar">
+    <Clock3 aria-hidden="true" className="company-followup-icon" />
+    <div className="company-followup-label"><span>Next follow-up</span>{current ? <time dateTime={current}>{clientReady ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(current)) : "Scheduled"}</time> : <strong>Not scheduled</strong>}</div>
+    {action}
   </div>;
 }

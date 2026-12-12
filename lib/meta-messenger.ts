@@ -457,7 +457,7 @@ async function getMetaConnectionStatus(): Promise<MetaConnectionStatus> {
   };
 }
 
-function mapThreadRows(rows: UnknownRecord[]): MetaConversationThread[] {
+export function mapMetaThreadRows(rows: UnknownRecord[]): MetaConversationThread[] {
   const byThread = new Map<string, MetaConversationThread>();
   for (const row of [...rows].reverse()) {
     const threadId = String(row.thread_id ?? row.id);
@@ -529,7 +529,7 @@ export async function getMetaInboxData(): Promise<MetaInboxData> {
     ownerName: row.owner_id ? ownerNames.get(String(row.owner_id)) || "BD Sales Manager" : "Unassigned",
   }));
   return {
-    threads: mapThreadRows((messagesResult.data ?? []) as UnknownRecord[]),
+    threads: mapMetaThreadRows((messagesResult.data ?? []) as UnknownRecord[]),
     leads,
     connection,
     dataError: errors.length > 0 ? errors.join(" ") : null,

@@ -1,6 +1,7 @@
 import "server-only";
 import { invoiceLabel } from "../invoices.ts";
 import { orderInvoiceHref } from "../order-invoice-links.ts";
+import { companyPortalHref } from "../company-portal.ts";
 import { requireWorkspaceMember } from "../auth.ts";
 import { createSupabaseAdmin } from "../supabase/admin.ts";
 import { personalizeProductRows, type PersonalProductOverride } from "../product-personalization.ts";
@@ -88,7 +89,7 @@ export async function readWorkspaceSearch(client: ReturnType<typeof createSupaba
       if (assigned) request = request.eq("invoices.companies.pipeline.owner_id", viewer.id);
       return (await rows<{ invoice_id: string; tracking_number: string; carrier: string; invoices: Relation<Pick<Invoice, "company_id" | "customer_name">> }>(request.order("updated_at", { ascending: false }).order("invoice_id").limit(12).abortSignal(signal)))
         .map(row => { const invoice = first(row.invoices); return { id: row.invoice_id, kind: "shipment", title: row.tracking_number, detail: [row.carrier, invoice?.customer_name].filter(Boolean).join(" · "),
-          href: invoice?.company_id ? `${companyHref(invoice.company_id)}?tab=customer-portal&invoiceId=${encodeURIComponent(row.invoice_id)}` : `/invoices/${encodeURIComponent(row.invoice_id)}` }; });
+          href: invoice?.company_id ? companyPortalHref(invoice.company_id, row.invoice_id) : `/invoices/${encodeURIComponent(row.invoice_id)}` }; });
     }),
   ]);
   return { query, results: rankWorkspaceResults(groups.flat(), query), unavailable: workspaceSearchLabelsOrder(unavailable) };

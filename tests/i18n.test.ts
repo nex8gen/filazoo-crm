@@ -16,6 +16,14 @@ test("preserves whitespace and translates dynamic CRM counts", () => {
   assert.equal(translateUiText("12 companies", "zh-CN"), "12 家企业");
 });
 
+test("localizes company overview headings and keeps company location distinct from stock location", () => {
+  assert.equal(translateUiText("Overview", "zh-CN"), "概览");
+  assert.equal(translateUiText("Company location", "zh-CN"), "企业所在地");
+  assert.equal(translateUiText("Location", "zh-CN"), "库存地点");
+  assert.equal(translateUiText("Overall assessment", "zh-CN"), "综合评估");
+  assert.equal(translateUiText("Development recommendations", "zh-CN"), "客户拓展建议");
+});
+
 test("keeps English and unknown business data unchanged", () => {
   assert.equal(translateUiText("Pipeline", "en"), "Pipeline");
   assert.equal(translateUiText("Acme Industrial GmbH", "zh-CN"), "Acme Industrial GmbH");

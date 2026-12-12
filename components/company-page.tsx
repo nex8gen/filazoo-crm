@@ -10,9 +10,9 @@ import { CompanyAnalysis } from "@/components/company-analysis";
 import { CompanyCustomerPortal } from "@/components/company-customer-portal";
 import { CompanyEmails } from "@/components/company-emails";
 import { CompanyPurchaseOrders } from "@/components/company-purchase-orders";
-import { CompanyDetails } from "@/components/company-details";
+import { CompanyOverview } from "@/components/company-overview";
 import { CompanyDetailsSkeleton } from "@/components/page-skeletons";
-import { CompanySectionSkeleton } from "@/components/company-section-skeleton";
+import { CompanyPortalSkeleton, CompanySectionSkeleton } from "@/components/company-section-skeleton";
 import { CompanyTimeline } from "@/components/company-timeline";
 import { AssignedOwner } from "@/components/assigned-owner";
 import { CompanyAvatar } from "@/components/company-avatar";
@@ -35,6 +35,7 @@ async function CompanyPageContent({ params, searchParams }: CompanyPageProps) {
   const [{ id }, viewer, query] = await Promise.all([params, requireWorkspaceMember(["admin", "operator", "bd_manager", "viewer"]), searchParams]);
   const { tab, compose, invoiceId, orderId } = query;
   const activeTab = companyTab(tab);
+  const portalView = activeTab === "purchase-orders" && (tab === "customer-portal" || query.view === "portal");
   const [{ details }, managers] = await Promise.all([
     getCompanyProfile(id),
     viewer.role === "admin" ? listBdSalesManagers({ withAvatars: false }) : Promise.resolve([]),
@@ -57,21 +58,22 @@ async function CompanyPageContent({ params, searchParams }: CompanyPageProps) {
           </div>
           {viewer.role === "viewer" ? <span className="text-[11px] text-muted-foreground">Read-only</span> : null}
         </div>}
-      profile={<CompanyDetails key={id} details={details} canWrite={viewer.role !== "viewer"} />}
-      section={activeTab === "profile" ? null : <Suspense key={`${activeTab}:${compose || ""}:${invoiceId || ""}:${orderId || ""}:${activeTab === "purchase-orders" ? JSON.stringify(query) : ""}`} fallback={<CompanySectionSkeleton tab={activeTab} />}><CompanySection tab={activeTab} id={id} details={details} viewer={viewer} compose={compose} invoiceId={invoiceId} orderId={orderId} purchaseOrderParams={query} /></Suspense>}
+      profile={<CompanyOverview key={id} details={details} viewer={viewer} active={activeTab === "profile"} />}
+      section={activeTab === "profile" ? null : <Suspense key={`${activeTab}:${compose || ""}:${invoiceId || ""}:${orderId || ""}:${activeTab === "purchase-orders" ? JSON.stringify(query) : ""}`} fallback={portalView ? <CompanyPortalSkeleton /> : <CompanySectionSkeleton tab={activeTab} />}><CompanySection tab={activeTab} id={id} details={details} viewer={viewer} compose={compose} invoiceId={invoiceId} orderId={orderId} portalView={portalView} purchaseOrderParams={query} /></Suspense>}
     />
   </div>;
 }
 
-async function CompanySection({ tab, id, details, viewer, compose, invoiceId, orderId, purchaseOrderParams }: {
-  tab: CompanyTab; id: string; details: CompanyDetailsData; viewer: WorkspaceViewer; compose?: string; invoiceId?: string; orderId?: string; purchaseOrderParams?: CompanySearchParams;
+async function CompanySection({ tab, id, details, viewer, compose, invoiceId, orderId, portalView, purchaseOrderParams }: {
+  tab: CompanyTab; id: string; details: CompanyDetailsData; viewer: WorkspaceViewer; compose?: string; invoiceId?: string; orderId?: string; portalView: boolean; purchaseOrderParams?: CompanySearchParams;
 }) {
   const canWrite = viewer.role !== "viewer";
   switch (tab) {
     case "analyse": return <CompanyAnalysis companyId={id} canWrite={canWrite} preferredCurrency={details.commerce?.currency || details.company.currency} />;
-    case "customer-portal": return <CompanyCustomerPortal companyId={id} companyName={details.company.name} invoiceId={invoiceId} canWrite={canWrite} />;
-    case "email": return <CompanyEmails company={{ id, name: details.company.name, ownerId: details.company.ownerId, emails: [...new Set([details.company.email, ...details.contacts.map(contact => contact.email)])] }} viewer={{ id: viewer.id, role: viewer.role }} composeTo={compose === "1" && canWrite ? details.company.email : undefined} />;
-    case "purchase-orders": return <CompanyPurchaseOrders companyId={id} companyName={details.company.name} canWrite={canWrite} params={purchaseOrderParams} orderId={orderId && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(orderId) ? orderId : undefined} />;
+    case "conversations": return <CompanyEmails company={{ id, name: details.company.name, ownerId: details.company.ownerId, emails: [...new Set([details.company.email, ...details.contacts.map(contact => contact.email)])] }} viewer={{ id: viewer.id, role: viewer.role }} composeTo={compose === "1" && canWrite ? details.company.email : undefined} />;
+    case "purchase-orders": return portalView
+      ? <CompanyCustomerPortal companyId={id} companyName={details.company.name} invoiceId={invoiceId} canWrite={canWrite} />
+      : <CompanyPurchaseOrders companyId={id} companyName={details.company.name} canWrite={canWrite} params={purchaseOrderParams} orderId={orderId && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(orderId) ? orderId : undefined} />;
     case "history": {
       const { details: history } = await getCompanyDetails(id);
       return <CompanyTimeline companyId={id} activity={history?.activity ?? []} canWrite={canWrite} viewerName={viewer.displayName || viewer.email || "Staff"} />;

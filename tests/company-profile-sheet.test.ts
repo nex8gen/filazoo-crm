@@ -84,7 +84,7 @@ test("company profiles use a right-side drawer and retain drafts when server sec
     assert.equal(popup.getAttribute("data-side"), "right");
     assert.ok(popup.classList.contains("company-profile-sheet"));
     assert.ok(document.querySelector(".company-profile-overlay"));
-    assert.equal(document.getElementById(popup.getAttribute("aria-labelledby")!)?.textContent, "Company profile");
+    assert.equal(document.getElementById(popup.getAttribute("aria-labelledby")!)?.textContent, "Company overview");
     const input = document.querySelector("input")!;
     input.value = "Unsaved company name";
     await ui.render("Email");
